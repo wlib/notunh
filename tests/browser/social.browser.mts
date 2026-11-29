@@ -583,7 +583,7 @@ test("a permit set or removed on one of two linked devices reaches the other, an
   const parking = `${fixture.origin}/map/parking/Kingsbury+Hall`
   const permitOf = (on: Page) => on.locator(".view .parking-ask summary")
   /** The device's id, as its storage keeps it */
-  const deviceOf = (on: Page) => on.evaluate(async () => (await (await (await caches.open("reminders-v1")).match("/reminders.json"))?.json())?.device?.id as string | undefined)
+  const deviceOf = (on: Page) => on.evaluate(async () => (await (await (await caches.open("reminders-v1")).match("/state.json"))?.json())?.document?.local?.device?.id as string | undefined)
   /** The page opened again until it says what's asked, as the other device's write reaches the Worker within a moment */
   const reaches = (on: Page, text: string) =>
     expect(async () => {

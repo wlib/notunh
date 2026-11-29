@@ -14,7 +14,7 @@ import { Head } from "./Pages.tsx"
 /** Every route, shown on the map or not, and which is picked out */
 const RouteList = () =>
   <ul class="routes" aria-label="Routes">
-    {r(() => state.feed.value.routes.map(({ id, long }) => {
+    {() => state.feed.value.routes.map(({ id, long }) => {
       const count = r(() => state.liveCounts.value.get(id) ?? 0)
       const isRunning = r(() => state.runningToday.value.has(id))
       const isPicked = r(() => state.pickedRoute.value === id)
@@ -46,16 +46,16 @@ const RouteList = () =>
             <RouteBadge route={route(id)} />
             <span>{long}</span>
             <span class="route-status">
-              {r(() =>
+              {() =>
                 count.value     ? <><Count value={count.value} /> live</> :
                 isRunning.value ? "None out now" :
                                   "Not today"
-              )}
+              }
             </span>
           </button>
         </li>
       )
-    }))}
+    })}
   </ul>
 
 /** How live the buses are, in a few words */
@@ -67,13 +67,13 @@ export const Status = () => {
   )
   return (
     <span class="status">
-      {r(() => {
+      {() => {
         if (state.isLiveDown.value)
           return "Live updates unavailable"
         if (state.lastUpdate.value === undefined)
           return "Connecting…"
         return <><span class="dot" /><Counted value={count.value} one="bus live" other="buses live" /></>
-      })}
+      }}
     </span>
   )
 }

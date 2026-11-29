@@ -5,7 +5,8 @@
 // laundry rooms you've starred are the laundry page's own, remembered under the same key, so either side follows the
 // other. Reactive values only, no DOM
 
-import { r, watch, type DerivativeNode } from "bruh/reactive"
+import { getScope, r, runIn, type Read } from "bruh/reactive"
+import { type Observed, poll, resource } from "bruh/time"
 import { type Status, status } from "../../dining/hours.mts"
 import { type Hall, type Meal, fileUrl } from "../../dining/menus.mts"
 import { diningNow, mealHour } from "../../dining/now.mts"
@@ -16,15 +17,19 @@ import type { Building } from "../../places/buildings.mts"
 import { arrayOf, getJson } from "../../shared/json.mts"
 import { slug } from "../../shared/slug.mts"
 import { localDay, localMinutes } from "../../shared/time.mts"
-import { jsonOf, loadImmutable } from "../../shell/load.mts"
-import { live, poll } from "../../shell/poll.mts"
-import { type Own, distinct, remembered, toggled } from "../../shell/state.mts"
+import { LIVE, LOADING, jsonOf, loadFile, reported } from "../../shell/observed.mts"
+import { isVisible } from "../../shell/lifecycle.mts"
+import { toggled } from "../../shell/state.mts"
+import { synced } from "../../shell/sync.mts"
 import type { MapData } from "./data.mts"
 
 // The collector's counts are cached for 5 minutes, so asking sooner would only hear the same answer
 const COUNTS_POLL_MS = 5 * 60_000
 
-const MEALS = jsonOf(arrayOf<Meal>())
+const MEALS = loadFile(jsonOf(arrayOf<Meal>()), () => {})
+
+/** What a live source last answered, and when it was received, if ever, and whether the last ask of it failed */
+export type Live<T> = { value?: T, received?: number, isFailing: boolean }
 
 /** The meal a clock hour is for, as the dining page opens on it (src/dining/state.mts) */
 export const mealAt = (hour: number) =>
@@ -39,28 +44,30 @@ export type HallNow = Hall & { standing?: Status, meal?: Meal }
 /** A laundry room with the building it's in, which the map marks */
 export type Laundry = { room: Room, building?: Building }
 
-export const createCampus = ({ menus, buildings, now }: Pick<MapData, "menus" | "buildings"> & { now: DerivativeNode<number> }, own: Own) => {
+export const createCampus = ({ menus, buildings, now }: Pick<MapData, "menus" | "buildings"> & { now: Read<number> }) => {
+  const scope = getScope()
   /** Whether anything shows the halls' meals or the rooms' counts yet, so a visit that never looks costs nothing */
   const wantsMeals = r(false)
   const wantsCounts = r(false)
 
   /** Durham's clock to the minute, so what follows it is made again no oftener */
-  const minute = distinct(() => Math.floor(now.value / 60))
-  const day = distinct(() => localDay(minute.value * 60_000))
+  const minute = r(() => Math.floor(now.value / 60))
+  const day = r(() => localDay(minute.value * 60_000))
 
-  /** Each hall's meals today, by hall, as they load */
-  const served = r<Record<string, Meal[]>>({})
-  own(watch(() => {
-    if (!wantsMeals.value)
-      return
-    const loading = new AbortController()
-    for (const hall of menus.value.halls) {
-      const file = menus.value.days[hall.id]?.[day.value]?.file
-      if (file)
-        void loadImmutable(fileUrl(file), MEALS, { signal: loading.signal }).then(meals => served.value = { ...served.value, [hall.id]: meals }, () => {})
-    }
-    return () => loading.abort()
-  }))
+  /**
+   * Each hall's meals today, as a resource of its own (bruh/time) of today's menu file, loaded however many tries it
+   * takes once anything shows the halls' meals, each as it loads, the day before's kept until today's has
+   */
+  const loads = new Map<string, Observed<Meal[] | undefined>>()
+  const servedAt = (id: string) => {
+    let found = loads.get(id)
+    if (!found)
+      loads.set(id, found = runIn(scope, () => resource(r(() => {
+        const file = wantsMeals.value ? menus.value.days[id]?.[day.value]?.file : undefined
+        return file && fileUrl(file)
+      }), async (url, signal) => url ? MEALS(url, signal) : undefined, LOADING)))
+    return found.last.value?.value
+  }
 
   /** Durham's wall clock at the minute */
   const wall = r(() => ({ day: day.value, minute: localMinutes(minute.value * 60_000) }))
@@ -69,7 +76,7 @@ export const createCampus = ({ menus, buildings, now }: Pick<MapData, "menus" | 
   const halls = r((): HallNow[] =>
     menus.value.halls.map(hall => {
       const hours = menus.value.hours[hall.id]
-      const meals = served.value[hall.id] ?? []
+      const meals = servedAt(hall.id) ?? []
       const standing = hours && status(hours, wall.value)
       const wanted = mealAt(mealHour(standing, wall.value))
       return {
@@ -83,15 +90,16 @@ export const createCampus = ({ menus, buildings, now }: Pick<MapData, "menus" | 
   /** What dining is doing now, as one shape for everything that says so */
   const dining = r(() => diningNow(halls.value, wall.value))
 
-  /** Every laundry room's counts, as last answered, and how asking is going */
-  const counted = live<Summaries>()
-  own(watch([wantsCounts], () => {
-    if (wantsCounts.value)
-      return poll(signal => getJson<Summaries>("/api/laundry/rooms", { signal }), COUNTS_POLL_MS, state => counted.value = state)
-  }))
+  /** Every laundry room's counts, as last answered while something shows them and the page is in view, and how asking is going */
+  const polled = poll(r(), reported((_, signal) => getJson<Summaries>("/api/laundry/rooms", { signal })), {
+    active: r(() => wantsCounts.value && isVisible.value),
+    every:  COUNTS_POLL_MS,
+    ...LIVE
+  })
+  const counted = r((): Live<Summaries> => ({ value: polled.last.value?.value, received: polled.last.value?.received, isFailing: polled.error.value !== undefined }))
 
   /** The rooms starred, as the laundry page stars them */
-  const starred = remembered(STARRED, readStarred, set => [...set])
+  const starred = synced(STARRED, readStarred, set => [...set])
 
   /** Every laundry room with its building, those starred first */
   const laundry = r((): Laundry[] =>
@@ -112,6 +120,6 @@ export const createCampus = ({ menus, buildings, now }: Pick<MapData, "menus" | 
     countsOf: (id: string): RoomSummary | undefined => counted.value.value?.rooms[id],
     laundry,
     starredRooms: starred,
-    toggleStarred: (id: string) => starred.value = toggled(starred.value, id)
+    toggleStarred: (id: string) => void starred.edit(set => toggled(set, id))
   }
 }

@@ -17,7 +17,7 @@
 // The list of programs, searched by title, opens one, and given a course, leads with those naming it
 
 import type { BruhChild } from "bruh/browser"
-import { type DerivativeNode, r, watch } from "bruh/reactive"
+import { type Read, r, watch } from "bruh/reactive"
 import { type Program, type Role, type Row, listedUnder, rolesOf } from "../../programs/program.mts"
 import { type Graph, type Pool, byTerm, chainOf, graphOf, isPool } from "../../programs/graph.mts"
 import type { Prereqs } from "../../programs/prereqs.mts"
@@ -68,7 +68,7 @@ const Picker = ({ course }: { course?: string }) => {
     <>
       <Head title={course ? `Programs with ${course}` : "Programs"} name="Programs" />
       <label class="field">{field}</label>
-      {r(() => {
+      {() => {
         const list = state.programs.value
         if (list === undefined)
           return <p class="muted">Loading programs…</p>
@@ -88,7 +88,7 @@ const Picker = ({ course }: { course?: string }) => {
             </>}
           </>
         )
-      })}
+      }}
       <p class="view-foot muted">Durham's undergraduate programs, from UNH's catalog</p>
     </>
   )
@@ -116,10 +116,7 @@ const drawEdges = (canvas: HTMLElement, svg: SVGSVGElement, graph: Graph, open: 
     const [sx, sy, tx, ty] = [x1 - origin.left, y1 - origin.top, x2 - origin.left, y2 - origin.top]
     const bend = isAcross ? `C ${(sx + tx) / 2} ${sy} ${(sx + tx) / 2} ${ty}` : `C ${sx} ${(sy + ty) / 2} ${tx} ${(sy + ty) / 2}`
     const isOn = chain !== undefined && ((chain.needs.has(from) && chain.needs.has(to)) || ((from === focus || chain.unlocks.has(from)) && chain.unlocks.has(to)))
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path")
-    path.setAttribute("d", `M ${sx} ${sy} ${bend} ${tx} ${ty}`)
-    path.setAttribute("class", ["edge", isAlternative && "alternative", isOn && "on"].filter(Boolean).join(" "))
-    return [path]
+    return [<path d={`M ${sx} ${sy} ${bend} ${tx} ${ty}`} class={{ edge: true, alternative: isAlternative, on: isOn }} />]
   })
   svg.replaceChildren(...paths)
 }
@@ -155,7 +152,7 @@ const Focused = ({ program, prereqs, graph, code, roles, set }: { program: Progr
 const Offered = ({ code }: { code: string }) => {
   state.wantCourses()
   state.wantLater()
-  return r(() => {
+  return () => {
     const terms = [...state.courses.value?.terms ?? [], ...state.later.value ?? []]
       .filter(term => term.sections.some(section => courseOf(section) === code))
     if (!state.courses.value)
@@ -165,13 +162,13 @@ const Offered = ({ code }: { code: string }) => {
         <Go to={{ kind: "course", code }}>{terms.length ? <List items={terms.map(term => term.name)} /> : "None listed"} ›</Go>
       </Line>
     )
-  })
+  }
 }
 
 type Layout = "levels" | "terms"
 
 /** The graph: its lanes of courses and pools, the edges between, and the chain focused on */
-const GraphView = ({ program, prereqs, page, layout }: { program: Program, prereqs: Prereqs, page: DerivativeNode<ProgramPage>, layout: DerivativeNode<Layout> }) => {
+const GraphView = ({ program, prereqs, page, layout }: { program: Program, prereqs: Prereqs, page: Read<ProgramPage>, layout: Read<Layout> }) => {
   const levels = graphOf(program, code => prereqs.courses[code]?.needs)
   const graph = r(() => layout.value === "terms" ? byTerm(levels, program) : levels)
   const roles = rolesOf(program)
@@ -213,7 +210,7 @@ const GraphView = ({ program, prereqs, page, layout }: { program: Program, prere
           class={`node ${roles.get(code) ?? "needed"}`}
           data-code={code}
           data-chain={standing(code)}
-          aria-pressed={r(() => String(focus.value === code))}
+          aria-pressed={r(() => focus.value === code ? "true" : "false")}
           onclick={() => set(focus.peek() === code ? undefined : code)}
         >
           <strong>{code}</strong>
@@ -221,7 +218,7 @@ const GraphView = ({ program, prereqs, page, layout }: { program: Program, prere
         </button>
       </li>
       {/* The focused course's card follows it on a phone, where the wide screen's card at the top is hidden */}
-      {r(() => focus.value === code && <li class="focus-inline">{card(code)}</li>)}
+      {() => focus.value === code && <li class="focus-inline">{card(code)}</li>}
     </>
 
   const PoolNode = ({ pool }: { pool: Pool }) =>
@@ -231,28 +228,26 @@ const GraphView = ({ program, prereqs, page, layout }: { program: Program, prere
         class="node pool"
         data-code={pool.id}
         data-chain={standing(pool.id)}
-        aria-expanded={r(() => String(open.value.has(pool.id)))}
+        aria-expanded={r(() => open.value.has(pool.id) ? "true" : "false")}
         onclick={() => toggle(pool.id)}
       >
         <strong>{pool.lead ? <>{pool.lead} <span class="muted">· {pool.note}</span></> : pool.note}</strong>
         {/* Credits as the catalog writes them, "3-4" as often as "4", so they're its words, not a number to format */}
         <span>{pool.header && <>{pool.header} · </>}<Counted value={pool.members.length + pool.texts.length} one="choice" other="choices" />{pool.credits && <> · {pool.credits} cr</>}</span>
       </button>
-      {r(() => open.value.has(pool.id) &&
+      {() => open.value.has(pool.id) &&
         <ul class="nodes members" aria-label={pool.note}>
           {pool.texts.map(text => <li><p class="muted node-text">{text}</p></li>)}
           {pool.members.map(code => <Course code={code} />)}
         </ul>
-      )}
+      }
     </li>
 
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg")
-  svg.setAttribute("class", "edges")
-  svg.setAttribute("aria-hidden", "true")
+  const svg = <svg class="edges" aria-hidden="true" />
   const canvas: HTMLElement =
     <div class="graph-canvas">
       {svg}
-      {r(() =>
+      {() =>
         <ol class="levels" style={`--lanes: ${graph.value.lanes.length}`}>
           {graph.value.lanes.map((lane, i) =>
             <li class="level">
@@ -263,7 +258,7 @@ const GraphView = ({ program, prereqs, page, layout }: { program: Program, prere
             </li>
           )}
         </ol>
-      )}
+      }
     </div> as HTMLElement
 
   const redraw = () =>
@@ -284,7 +279,7 @@ const GraphView = ({ program, prereqs, page, layout }: { program: Program, prere
   })
   return (
     <div class="graph-view">
-      {r(() => focus.value && <div class="focus-top">{card(focus.value)}</div>)}
+      {() => focus.value && <div class="focus-top">{card(focus.value)}</div>}
       <div class={r(() => focus.value ? "graph focused" : "graph")} role="group" aria-label={r(() => layout.value === "terms" ? "Courses by term" : "Courses by prerequisite level")}>{canvas}</div>
       {also.length > 0 &&
         <div class="program-also">
@@ -334,11 +329,11 @@ const Named = ({ program }: { program: Program }) =>
 type View = Layout | "list"
 
 /** A program's page: its graph by level or by term, or the courses named, its lists as the catalog has them, and the catalog's page */
-const Loaded = ({ program, page }: { program: Program, page: DerivativeNode<ProgramPage> }) => {
+const Loaded = ({ program, page }: { program: Program, page: Read<ProgramPage> }) => {
   const view = r<View>("levels")
   const layout = r<Layout>(() => view.value === "terms" ? "terms" : "levels")
   const Chip = ({ is, children }: { is: View, children?: BruhChild }) =>
-    <button type="button" class="chip" aria-pressed={r(() => String(view.value === is))} onclick={() => view.value = is}>{children}</button>
+    <button type="button" class="chip" aria-pressed={r(() => view.value === is ? "true" : "false")} onclick={() => view.value = is}>{children}</button>
   return (
     <>
       <Head kind={<>{KINDS[program.kind]} · Catalog {program.year}</>} title={program.title} name={program.title.replace(/\s*\(.*\)$/, "")} />
@@ -349,12 +344,12 @@ const Loaded = ({ program, page }: { program: Program, page: DerivativeNode<Prog
               {program.plan && <Chip is="terms">By term</Chip>}
               <Chip is="list">As listed</Chip>
             </div>
-            {r(() => {
+            {() => {
               const prereqs = state.prereqs.value
               if (view.value === "list")
                 return <Rows program={program} rows={program.rows!} />
               return prereqs ? <GraphView program={program} prereqs={prereqs} page={page} layout={layout} /> : <p class="muted">Loading prerequisites…</p>
-            })}
+            }}
           </>
         : <Named program={program} />}
       <p class="view-foot muted">Not a degree audit · <a class="go" href={program.url} target="_blank" rel="noopener">UNH's {program.year} catalog ›</a></p>
@@ -370,25 +365,21 @@ export const ProgramView = ({ page }: { page: ProgramPage }) => {
   const asked = shown(page)
   if (!page.slug)
     return <Picker course={page.course} />
-  const program = r<Program | null>()
-  watch([state.programs], () => {
-    const listed = state.programs.value?.programs.find(({ slug }) => slug === page.slug)
-    if (state.programs.value === null || (state.programs.value && !listed))
-      program.value = null
-    else if (listed)
-      state.programIn(listed.file).then(loaded => program.value = loaded, () => program.value = null)
+  const program = r((): Program | null | undefined => {
+    const list = state.programs.value
+    const listed = list?.programs.find(({ slug }) => slug === page.slug)
+    return list === null || (list && !listed) ? null : listed && state.programIn(listed.file).value
   })
-  return r(() =>
+  return () =>
     program.value === undefined ? <p class="muted">Loading the program…</p> :
     program.value === null      ? <><Head title={page.slug!} /><p class="muted">No such program in this build.</p></> :
                                   <Loaded program={program.value} page={asked} />
-  )
 }
 
 /** A course's programs, as its page's line: the one naming it, opened focused on it, or how many, which the list of them shows */
 export const ProgramsLine = ({ code }: { code: string }) => {
   state.wantPrograms()
-  return r(() => {
+  return () => {
     const list = state.programs.value
     if (!list)
       return null
@@ -398,12 +389,12 @@ export const ProgramsLine = ({ code }: { code: string }) => {
     return naming.length === 1
       ? <LinkLine to={{ kind: "program", slug: naming[0].slug, course: code }}>In {naming[0].title}</LinkLine>
       : <LinkLine to={{ kind: "program", course: code }}>In <Counted value={naming.length} one="program" other="programs" /></LinkLine>
-  })
+  }
 }
 
 /** Search's programs: those whose titles have every word typed */
-export const ProgramResults = ({ query }: { query: DerivativeNode<string> }) =>
-  r(() => {
+export const ProgramResults = ({ query }: { query: Read<string> }) =>
+  () => {
     const text = query.value.trim()
     if (text.length < 3)
       return null
@@ -411,4 +402,4 @@ export const ProgramResults = ({ query }: { query: DerivativeNode<string> }) =>
     const list = state.programs.value
     const found = list ? matching(list.programs, text) : []
     return found.length > 0 && <Group label="Programs">{found.slice(0, 3).map(program => <ProgramRow program={program} />)}</Group>
-  })
+  }

@@ -39,7 +39,7 @@ export const targetsOf = (visits: readonly Visit[], offset: number, locate: Loca
 /** A reminder moved on to a target not planned yet, to be set with the Worker under its id, and the queue after it */
 const movedTo = (kept: Kept, [target, ...next]: Target[], complete: boolean, now: number): Kept => {
   const queue = kept.queue!
-  return { ...unplanned(kept.id, kept.from, target, queue.travel, kept.headsUp), state: "setting", queue: { ...queue, next, complete, since: now } }
+  return { ...unplanned(kept.id, kept.from, target, queue.travel, kept.headsUp), queue: { ...queue, next, complete, since: now } }
 }
 
 /** Whether a reminder is done with the visit it's for: told of it, or past it */
@@ -49,11 +49,11 @@ const isDone = (kept: Kept, now: number) =>
 /**
  * A class reminder as of epoch seconds `now`, moved on from the visit it's for to the next still to come, once a push
  * of it came (`wake`) or it's done with; else as it was. A push from before the current visit was moved on to is of
- * one gone before, so going on is idempotent, a queue drained stays on its last, and one being cancelled stays so
+ * one gone before, so going on is idempotent, and a queue drained stays on its last
  */
 export const movedOn = (kept: Kept, now: number, wake?: Wake): Kept => {
   const queue = kept.queue
-  if (!queue || kept.state === "cancelling" || (wake ? wake.at <= queue.since : !isDone(kept, now)))
+  if (!queue || (wake ? wake.at <= queue.since : !isDone(kept, now)))
     return kept
   const next = queue.next.filter(({ visit }) => thereBy(visit) > now * 1000)
   return next.length ? movedTo(kept, next, queue.complete, now) : kept
@@ -62,11 +62,10 @@ export const movedOn = (kept: Kept, now: number, wake?: Wake): Kept => {
 /**
  * A class reminder topped up from its section's visits as they stand, as of epoch seconds `now`: the queue replaced
  * by them, and the visit it's for too where that's no longer the next, as for a room or time changed, set with the
- * Worker under the same id. One whose section has nothing left keeps its last visit, which ends it, and one being
- * cancelled stays so
+ * Worker under the same id. One whose section has nothing left keeps its last visit, which ends it
  */
 export const toppedUp = (kept: Kept, visits: readonly Visit[], locate: Locate, now: number): Kept => {
-  if (!kept.queue || !kept.visit || kept.state === "cancelling")
+  if (!kept.queue || !kept.visit)
     return kept
   const isCurrent = (target: Target) => isSameOccasion(target.visit, kept.visit!)
   const { targets, complete } = targetsOf(visits, kept.visit.offset, locate, now)

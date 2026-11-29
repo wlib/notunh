@@ -1,22 +1,25 @@
 // Reminders, one SQLite-backed Durable Object per device: its push subscription, and each reminder's watch on a run
-// (src/reminders/watch.mts). Its one alarm is always the soonest check. A check forecasts every due run at once with
-// the model from the Worker's own samples (src/reminders/forecast.mts): the last minutes of fixes and the latest
-// predictions from D1, the buses followed across every route, and buildRuns on the whole timetable, with the
-// timetable and model the site serves, read once an hour and parsed once a release for every object in the isolate.
-// A device's object forgets everything 30 days after its last reminder, at once when its push service says the
-// subscription's gone, or when asked
+// (src/reminders/watch.mts), a row each in its own SQLite. It decides what the phone proposes, by its own checks:
+// the phone numbers its commands, and each is decided once however often it's sent (bruh/propose's `decide`), the
+// object keeping only the number they're decided through and the refusals not yet heard, as one value of its storage. Its one alarm is always
+// the soonest check. A check forecasts every due run at once with the model from the Worker's own samples
+// (src/reminders/forecast.mts): the last minutes of fixes and the latest predictions from D1, the buses followed
+// across every route, and buildRuns on the whole timetable, with the timetable and model the site serves, read once
+// an hour and parsed once a release for every object in the isolate. A device's object forgets everything 30 days
+// after its last reminder, at once when its push service says the subscription's gone, or when asked
 
 import * as v from "valibot"
+import { type Decided, type Decision, type Sent, decide, propose, toSend } from "bruh/propose"
 import { type Feed, loadFeed } from "../src/transit/feed.mts"
 import { type Model, asModel } from "../src/transit/models/model.mts"
 import type { Run } from "../src/transit/models/forecast.mts"
 import { type ObservedRow, decode, observe } from "../src/transit/observations/raw.mts"
 import { NO_FORECAST, forecastOfSample } from "../src/transit/observations/predictions.mts"
 import { runsAt, scheduledOnly, scheduledRuns, seenOf } from "../src/reminders/forecast.mts"
-import { type Seen, type Wake, type Watched, FURTHEST, FURTHEST_FIXED, GONE, WAKE_VERSION, Watch, check, pushOf, replaced, retried } from "../src/reminders/watch.mts"
+import { type Seen, type Subscription, type Wake, type Watch, type Watched, type Watches, Command, FURTHEST, FURTHEST_FIXED, GONE, WAKE_VERSION, check, commanded, pushOf, replaced, retried } from "../src/reminders/watch.mts"
 import { localDay } from "../src/shared/time.mts"
 import { getOrCreate } from "../src/shared/group.mts"
-import { type Vapid, Subscription, push } from "./push.mts"
+import { type Vapid, push } from "./push.mts"
 import type { Env } from "./env.mts"
 import { dataOf, siteBuild } from "./site.mts"
 import { SITE } from "../src/shared/site.mts"
@@ -33,13 +36,18 @@ export const SITE_RETRY_MS = 60_000
 /** ms before checking again when the Worker has no push keys, which a deploy may yet set */
 const NO_KEYS_MS = 3600_000
 
-export const Setting = v.object({ subscription: Subscription, watch: Watch })
+/** The most of a phone's commands decided for one request, and the most one may be, as JSON */
+const LIMITS = { pending: 32, bytes: 1024 }
 
-/** What the object is asked, by the Worker's routes (api.mts), each with the device's secret */
+/**
+ * What the object is asked, by the Worker's procedures (api.mts), each as the device and with its secret: the
+ * phone's pending commands, with the subscription pushes reach it by now, if it has one; one command alone, as a
+ * page of a version before sends it (legacy.mts); or to forget the device
+ */
 export type Ask =
-  | { kind: "set", id: string, secret: string } & v.InferOutput<typeof Setting>
-  | { kind: "cancel", id: string, secret: string }
-  | { kind: "forget", secret: string }
+  | { kind: "sync", device: string, secret: string, sent: Sent<unknown>, subscription?: Subscription }
+  | { kind: "command", device: string, secret: string, command: unknown, subscription?: Subscription }
+  | { kind: "forget", device: string, secret: string }
 
 const sha256 = async (text: string) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))].map(byte => byte.toString(16).padStart(2, "0")).join("")
@@ -192,41 +200,80 @@ export class Reminders implements DurableObject {
   }
 
   /**
-   * The first reminder from a device sets its secret, which every ask after goes by, as its SHA-256. A device it
-   * doesn't know can only set one, and asking it anything else leaves nothing behind
+   * A command taken: a watch set in place of any of its id, with the subscription given, else the one kept, as a
+   * watch moved on by a push comes without one, and on the same run going on as the phone was told, so it isn't
+   * woken twice for one bus; or one cancelled
+   */
+  private apply = (command: Command, hash: string, subscription: Subscription | undefined, now: number) => {
+    if (command.kind === "cancel") {
+      if (this.isKnown())
+        this.ctx.storage.sql.exec("delete from reminders where id = ?", command.id)
+      return
+    }
+    const device = this.device()
+    this.ctx.storage.sql.exec(TABLES)
+    const { endpoint, keys } = subscription ?? { endpoint: device!.endpoint, keys: device! }
+    this.ctx.storage.sql.exec(
+      "insert or replace into device (id, secret, endpoint, p256dh, auth, touched) values (1, ?, ?, ?, ?, ?)",
+      hash, endpoint, keys.p256dh, keys.auth, now
+    )
+    const was = this.reminders().find(row => row.id === command.id)?.watched
+    this.save({ id: command.id, stamp: crypto.randomUUID(), watched: replaced(was, command.watch, now / 1000) })
+  }
+
+  /**
+   * What the phone proposes, decided, by the object's rules: a watch is set only while there are fewer than
+   * MAX_REMINDERS, its time still to come but for a bus just gone, not too far ahead, with a subscription to push it
+   * to, given now or before; a cancel always. The first set from a device makes it, with its secret, which every ask
+   * after goes by, as its SHA-256; a device the object doesn't know is left without a trace by anything else. Every
+   * refusal is in words the phone shows as they are
    */
   async fetch(request: Request) {
     const ask = await request.json<Ask>()
     const hash = await sha256(ask.secret)
     const now = Date.now()
     const device = this.device()
-    if (device ? device.secret !== hash : ask.kind !== "set")
+    if (device && device.secret !== hash)
       return new Response("Not this device's", { status: 403 })
-    if (ask.kind === "forget")
+    if (ask.kind === "forget") {
       await this.forget()
-    else if (ask.kind === "cancel") {
-      this.ctx.storage.sql.exec("delete from reminders where id = ?", ask.id)
-      await this.schedule()
+      return new Response(null, { status: 204 })
     }
-    else {
-      if (device && this.reminders().filter(({ id }) => id !== ask.id).length >= MAX_REMINDERS)
-        return new Response(`At most ${MAX_REMINDERS} reminders at once`, { status: 409 })
-      if (ask.watch.at + GONE < now / 1000)
-        return new Response("The time has gone", { status: 400 })
-      if (ask.watch.at > now / 1000 + (ask.watch.run ? FURTHEST : FURTHEST_FIXED))
-        return new Response("Too far ahead", { status: 400 })
-      const { endpoint, keys } = ask.subscription
-      this.ctx.storage.sql.exec(TABLES)
-      this.ctx.storage.sql.exec(
-        "insert or replace into device (id, secret, endpoint, p256dh, auth, touched) values (1, ?, ?, ?, ?, ?)",
-        hash, endpoint, keys.p256dh, keys.auth, now
-      )
-      // Set again on the same run, as the phone plans a kept trip afresh, it goes on as told
-      const was = this.reminders().find(({ id }) => id === ask.id)?.watched
-      this.save({ id: ask.id, stamp: crypto.randomUUID(), watched: replaced(was, ask.watch, now / 1000) })
-      await this.schedule()
+    const watches: Watches = Object.fromEntries(this.reminders().map(({ id, watched: { at, lead, run } }) => [id, { at, lead, ...run && { run } }]))
+    // A command that isn't one throws, as v.parse does, and is refused with why
+    const deciding = (watches: Watches, proposed: unknown): Decision<Watches> => {
+      const command = v.parse(Command, proposed)
+      const { watch } = command.kind === "set" ? command : {}
+      const refusal =
+        !watch                                                                      ? undefined :
+        Object.keys(watches).filter(id => id !== command.id).length >= MAX_REMINDERS ? `At most ${MAX_REMINDERS} reminders at once` :
+        watch.at + GONE < now / 1000                                                ? "The time has gone" :
+        watch.at > now / 1000 + (watch.run ? FURTHEST : FURTHEST_FIXED)             ? "Too far ahead" :
+        !ask.subscription && !device                                                ? "No subscription to push to" :
+                                                                                      undefined
+      return refusal ? { refused: refusal } : { state: commanded(watches, command) }
     }
-    return new Response(null, { status: 204 })
+    // Versioned by the object's clock, so an object that forgot everything is still later, and never below the last
+    // version it answered, so a machine whose clock reads behind is still later. One command alone, as a page of a version before sends it (legacy.mts), is decided as from a proposer the
+    // object keeps nothing of, so each is decided afresh, as old pages ask
+    const proposer = this.ctx.storage.kv.get<NonNullable<Decided<Watches>["proposers"]>[string]>("proposer")
+    const decided: Decided<Watches> = { state: watches, v: Math.max(now, this.ctx.storage.kv.get<number>("v") ?? 0), ...proposer && { proposers: { [ask.device]: proposer } } }
+    const { decided: next, answer, accepted } = ask.kind === "sync"
+      ? decide(decided, ask.device, ask.sent, deciding, LIMITS)
+      : decide(decided, "", toSend(propose({ state: watches, as: "" }, "old page", ask.command)), deciding, LIMITS)
+    for (const command of accepted)
+      this.apply(v.parse(Command, command), hash, ask.subscription, now)
+    const after = next.proposers?.[ask.device]
+    if (after && after !== proposer && this.isKnown())
+      this.ctx.storage.kv.put("proposer", after)
+    if (next.v !== decided.v && this.isKnown())
+      this.ctx.storage.kv.put("v", next.v)
+    if (this.isKnown())
+      await this.schedule()
+    if (ask.kind === "sync")
+      return Response.json(answer)
+    const refusal = answer.refused?.[1]
+    return refusal === undefined ? new Response(null, { status: 204 }) : new Response(refusal, { status: 400 })
   }
 
   /** A due reminder checked against what's foretold of its run, and saved as it goes on, owing a push if the check made one */
@@ -250,14 +297,14 @@ export class Reminders implements DurableObject {
     // Of no use once the bus is long gone, and a newer push of the same reminder replaces it while it waits
     const ttl = Math.max(60, Math.max(wake.seen.time, row.watched.at) + GONE - at)
     const sent = await push(subscription, pushOf(wake), vapid, { ttl, topic: row.id.slice(0, 32) }, at)
-    if (sent.sent === "gone") {
+    if (sent.kind === "gone") {
       if (this.device()?.endpoint === device.endpoint)
         await this.forget()
       return
     }
     const current = this.unchanged(row)
     if (current)
-      this.save({ ...current, watched: sent.sent === "retry" ? retried(current.watched, at, sent.after) : { ...current.watched, owed: undefined } })
+      this.save({ ...current, watched: sent.kind === "retry" ? retried(current.watched, at, sent.after) : { ...current.watched, owed: undefined } })
   }
 
   /**

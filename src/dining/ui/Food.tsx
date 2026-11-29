@@ -2,12 +2,13 @@
 
 // A food in a menu or search results, opening to its ingredients and nutrition
 
-import { bruhChildrenToNodes, type BruhChild } from "bruh/browser"
+import type { BruhChild } from "bruh/browser"
+import { r } from "bruh/reactive"
 import uFuzzy from "@leeoniya/ufuzzy"
 import { NUTRIENTS, type Food, type FoodSummary } from "../menus.mts"
 import { nameOf, partsOf, type Ingredient } from "../ingredients.mts"
 import type { Match } from "../search.mts"
-import { focusedFood, loadFood } from "../state.mts"
+import { focusedFood, foodOf } from "../state.mts"
 import { Count, List, Quantity } from "../../shell/intl.tsx"
 
 /** Text with uFuzzy's matched ranges marked */
@@ -85,21 +86,28 @@ const FoodDetails = ({ food, found }: { food: Food, found: Match["ingredients"] 
 
 export const FoodItem = ({ food, match, children }: { food: FoodSummary, match?: Match, children?: BruhChild }) => {
   const found = match?.ingredients ?? new Map()
-  // Details are only loaded once opened, since most never are
-  const body = <div class="food-details" /> as HTMLElement
-  const show = (child: BruhChild) => body.replaceChildren(...bruhChildrenToNodes([child]))
-  /** Loading or loaded, so opening it again does nothing */
-  let isStarted = false
+  // Details are only loaded once opened, since most never are, and kept once they have been
+  const full = foodOf(food.file)
+  const isOpened = r(false)
+  const body =
+    <div class="food-details">
+      {() => {
+        if (!isOpened.value)
+          return
+        const loaded = full.last.value?.value
+        return (
+          loaded                          ? <FoodDetails food={loaded} found={found} /> :
+          full.error.value !== undefined ? <p class="muted">Couldn't load this food's details yet. Trying again…</p> :
+                                           <p class="muted">Loading…</p>
+        )
+      }}
+    </div>
   const details: HTMLDetailsElement =
     <details
       class="food"
       ontoggle={() => {
-        if (!details.open || isStarted)
-          return
-        isStarted = true
-        show(<p class="muted">Loading…</p>)
-        loadFood(food.file, () => show(<p class="muted">Couldn't load this food's details yet. Trying again…</p>))
-          .then(full => show(<FoodDetails food={full} found={found} />))
+        if (details.open)
+          isOpened.value = true
       }}
     >
       <summary>

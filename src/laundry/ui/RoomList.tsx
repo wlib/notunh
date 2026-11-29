@@ -4,6 +4,7 @@
 // run down
 
 import { r } from "bruh/reactive"
+import { MemoMap } from "bruh/components/misc"
 import { KINDS, type Counts, type Kind } from "../infer.mts"
 import { ROOMS, pathOf } from "../rooms.mts"
 import { COUNTS_FRESH_MS, counted, favorites, open, summaryOf } from "../state.mts"
@@ -41,10 +42,10 @@ const Row = ({ id, name }: { id: string, name: string }) =>
         <strong>{name}</strong>
         <Usually id={id} />
       </span>
-      {r(() => {
+      {() => {
         const summary = summaryOf(id, now.value)
         return KINDS.map(kind => <Cell kind={kind} counts={summary?.[kind]} />)
-      })}
+      }}
     </a>
     <Star id={id} />
   </li>
@@ -57,19 +58,19 @@ export const RoomList = () =>
         <span>Washers free</span>
         <span>Dryers free</span>
       </li>
-      {r(() =>
-        ROOMS
-          .toSorted((a, b) => +favorites.value.has(b.id) - +favorites.value.has(a.id))
-          .map(room => <Row {...room} />)
-      )}
+      {/* Each room's row is kept as favorites move it, rather than every row made again */}
+      <MemoMap items={r(() => ROOMS.toSorted((a, b) => +favorites.value.has(b.id) - +favorites.value.has(a.id)))}>
+        {room => <Row {...room} />}
+      </MemoMap>
     </ul>
     <footer class="muted">
-      {r(() => {
+      {() => {
         // As fresh as when the counts were made, which a failing ask, or one not made for a while, leaves behind
-        const { value, isFailing } = counted.value
+        const value = counted.last.value?.value
+        const isFailing = counted.error.value !== undefined
         return value && (isFailing || now.value - value.at > COUNTS_FRESH_MS)
           ? <>{isFailing ? "Couldn't refresh the counts. " : ""}Showing counts from <ClockTime at={new Date(value.at)} />. Select a room to see its machines.</>
           : <>Counts update every few minutes. Select a room to see the latest machine status and remaining times.</>
-      })}
+      }}
     </footer>
   </>

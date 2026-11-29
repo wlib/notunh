@@ -3,7 +3,6 @@
 // One room: its washers and dryers by number, so yours is easy to find, and when the room is usually busy. When none
 // of a kind is free, they're shown soonest first with a wait bar each, so the wall answers whether to walk over now
 
-import { r } from "bruh/reactive"
 import { KINDS, assessRoom } from "../infer.mts"
 import { roomName } from "../rooms.mts"
 import { rooms, summaries } from "../state.mts"
@@ -15,8 +14,10 @@ import { UsualView } from "./Usual.tsx"
 import { Free, Star, Usually } from "./common.tsx"
 
 const Machines = ({ id }: { id: string }) =>
-  r(() => {
-    const { value: room, isFailing } = rooms.value[id] ?? { isFailing: false }
+  () => {
+    const live = rooms.value[id]
+    const room = live?.last.value?.value
+    const isFailing = live !== undefined && live.error.value !== undefined
     // Until the live word comes, the counts as the collector last saw them, which the list already had
     if (!room) {
       const summary = summaries.value[id]
@@ -67,7 +68,7 @@ const Machines = ({ id }: { id: string }) =>
         </footer>
       </>
     )
-  })
+  }
 
 export const RoomView = ({ id }: { id: string }) =>
   <article class="room">

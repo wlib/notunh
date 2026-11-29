@@ -1,16 +1,13 @@
 // Pins, marks, going, reports, device links, UNH email verification, and your things kept for you (docs/social.md):
-// the social routes, every write a command checked here and run against D1 as the device by its secret, borne as a
-// bearer token or, where the device's own storage has lost it, by the cookie the Worker keeps it in (session.mts). A
+// the social procedures (api.mts), every write a command checked here and run against D1 as the device by its id and
+// secret, borne as a bearer token or, where the device's own storage has lost them, by the cookie the Worker keeps
+// them in (session.mts). A
 // device's first command sets its secret, as the reminders object does, and makes it a person of its own; linking,
 // or verifying a UNH address another device of yours verified, moves it to that person. Reads are public, and answer
 // what the asking device has to do with a pin when it asks as itself. Every pin is read back as one Pin
 // (src/social/event.mts); one whose time is to pick takes marks until its host sets a time, which asks those who
 // marked it "Going?" (src/social/marks.mts, src/social/ask.mts)
 
-import { Hono } from "hono/tiny"
-import type { Context, MiddlewareHandler } from "hono"
-import { sValidator } from "@hono/standard-validator"
-import type { StandardSchemaV1 } from "@standard-schema/spec"
 import { type SQL, and, eq, gt, inArray, isNotNull, lt, notInArray, or, sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/d1"
 import * as v from "valibot"
@@ -19,18 +16,16 @@ import { isSameTime, isUnset, sortedTimes, spanOf, timesToEdit } from "../src/so
 import { askOf } from "../src/social/ask.mts"
 import { LINK_TTL, codeOf, parseCode } from "../src/social/link.mts"
 import { SITE } from "../src/shell/pages.mts"
-import { describeIssues } from "../src/shared/json.mts"
 import { DAY, Day, dayStart } from "../src/shared/time.mts"
 import type { Env } from "./env.mts"
+import { type Call, call, limit, parsed, refused } from "./procedure.mts"
 import { send } from "./mail.mts"
 import { Subscription, push } from "./push.mts"
 import { vapidOf } from "./reminders.mts"
 import { devices, emails, going, links, marks, pins, reports, state } from "./schema.mts"
-import { type Credential, cookieOf, credentialFrom } from "./session.mts"
-import { type Key, Entries, FEED, isSynced } from "../src/shared/sync.mts"
+import { type Credential, bearerFrom, credentialFrom } from "./session.mts"
+import { type Entries, type Key, FEED, SentEntries, absorbedByVersion } from "../src/shared/sync.mts"
 import { type Format, readKept } from "../src/shared/format.mts"
-
-type Worker = { Bindings: Env, Variables: { who: Who, credential: Credential } }
 
 /** The device asking, and the person it belongs to */
 type Who = { device: string, person: string }
@@ -49,43 +44,55 @@ const UNH = /^[^\s@]+@(unh\.edu|wildcats\.unh\.edu)$/
 /** The social features, each switched off by naming it in SOCIAL_OFF */
 export type Feature = "pins" | "link" | "email" | "sync"
 
-export const social = new Hono<Worker>()
+/**
+ * What a person can be refused for doing what they meant to, as others may have changed the event or the code
+ * since: returned, as a value the page shows, not thrown. Each with the status the routes of before answered it with
+ * (legacy.mts). A malformed request, a wrong secret, a feature switched off, and too much at once are still thrown
+ */
+export const REFUSALS = {
+  "An event is for the coming weeks":              400,
+  "Listing an event takes a verified UNH address": 403,
+  "No such event":                                 404,
+  "Not your event":                                403,
+  "The time's still to pick":                      409,
+  "Full":                                          409,
+  "The time's set":                                409,
+  "No such time":                                  400,
+  "More are going than that":                      409,
+  "No such code, or it's expired":                 404,
+  "That device is already yours":                  409,
+  "No code to check; ask for another":             404,
+  "Too many tries; ask for another code":          403,
+  "Not the code":                                  403
+} as const
+
+export type Refusal = { refused: keyof typeof REFUSALS }
+
+const no = (refused: Refusal["refused"]): Refusal =>
+  ({ refused })
 
 const sha256 = async (text: string) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))].map(byte => byte.toString(16).padStart(2, "0")).join("")
-
-const valid = <S extends StandardSchemaV1, T extends "json" | "query" | "param" = "json">(schema: S, target = "json" as T) =>
-  sValidator(target, schema, (result, c) => result.success ? undefined : c.text(describeIssues(result.error), 400))
 
 const ID = v.pipe(v.string(), v.regex(/^[\w-]{16,64}$/))
 const Text = (max: number) => v.pipe(v.string(), v.trim(), v.maxLength(max))
 const Instant = v.pipe(v.number(), v.integer())
 
-/** A feature's switch: 503 while it's named in SOCIAL_OFF */
-const on = (feature: Feature): MiddlewareHandler<Worker> => async (c, next) =>
-  c.env.SOCIAL_OFF?.split(/[\s,]+/).includes(feature) ? c.text(`${{ pins: "Events are", link: "Linking devices is", email: "Email verification is", sync: "Keeping your things is" }[feature]} off for now`, 503) : next()
-
-/** Only so many commands a minute from one address, by the Rate Limiting binding where it's bound */
-export const limited: MiddlewareHandler<Worker> = async (c, next) => {
-  const address = c.req.header("cf-connecting-ip")
-  if (c.env.RATE_LIMIT && address && !(await c.env.RATE_LIMIT.limit({ key: address })).success)
-    return c.text("Too much from here at once; try again in a minute", 429)
-  return next()
+/** A feature's switch: refused with 503 while it's named in SOCIAL_OFF */
+const on = (c: Call, feature: Feature) => {
+  if (c.env.SOCIAL_OFF?.split(/[\s,]+/).includes(feature))
+    throw refused(`${{ pins: "Events are", link: "Linking devices is", email: "Email verification is", sync: "Keeping your things is" }[feature]} off for now`, 503)
 }
 
-type Asking = { env: Env, req: { url: string, header(name: string): string | undefined, query(name: string): string | undefined } }
+/** Only so many commands a minute from one address */
+const limited = (c: Call) =>
+  limit(c, "Too much from here at once; try again in a minute")
 
-/**
- * The credential a request bears: the secret as a bearer token for the device it names, else the cookie's, for the
- * device it names if it names one. byCookie takes the cookie's alone
- */
-const credentialOf = (c: Asking, named: string | undefined, byCookie = false): Credential | undefined => {
-  const secret = c.req.header("authorization")?.match(/^Bearer (\S{16,200})$/)?.[1]
-  if (secret && named && !byCookie)
-    return { device: named, secret }
-  const cookie = credentialFrom(c.req.header("cookie"))
-  return cookie && (!named || cookie.device === named) ? cookie : undefined
-}
+type Asking = { env: Env, req: { header(name: string): string | undefined } }
+
+/** The credential a request bears: as a bearer token, else as the cookie keeps it. byCookie takes the cookie's alone */
+const credentialOf = (c: Asking, byCookie = false): Credential | undefined =>
+  (byCookie ? undefined : bearerFrom(c.req.header("authorization"))) ?? credentialFrom(c.req.header("cookie"))
 
 /**
  * Who's asking, by a credential: a device's first ask sets its secret and makes it a person of its own; a secret
@@ -105,27 +112,19 @@ const whoIs = async (env: Env, { device, secret }: Credential): Promise<Who | un
   return row?.secret === await sha256(secret) ? { device, person: row.person } : undefined
 }
 
-const isSecure = (c: Asking) =>
-  new URL(c.req.url).protocol === "https:"
-
-/** Asked as the device the body names, else 401; the cookie that keeps its credential is set, or renewed, with the answer */
-const asDevice: MiddlewareHandler<Worker> = async (c, next) => {
-  const { device } = await c.req.json<{ device: string }>()
-  const credential = credentialOf(c, device)
+/** Asked as the device the request bears, else refused with 401; the cookie that keeps its credential is set, or renewed, with the answer (api.mts) */
+const asDevice = async (c: Call): Promise<Who> => {
+  const credential = credentialOf(c)
   const who = await asked(c.env, credential)
   if (!who)
-    return c.text("Not this device's", 401)
-  c.set("who", who)
-  c.set("credential", credential!)
-  await next()
-  c.header("set-cookie", cookieOf(credential!, isSecure(c)))
+    throw refused("Not this device's", 401)
+  c.set("credential", credential)
+  return who
 }
 
-/** Asked as the device the query names, if it is, which a read is answered more fully for */
-const maybeDevice = async (c: Asking) => {
-  const device = c.req.query("device")
-  return device && v.is(ID, device) ? asked(c.env, credentialOf(c, device)) : undefined
-}
+/** Asked as the device the request bears, if it is one, which a read is answered more fully for */
+const maybeDevice = (c: Call) =>
+  asked(c.env, credentialOf(c))
 
 //#region Pins
 
@@ -201,7 +200,6 @@ const Candidate = v.pipe(v.object({ start: Instant, end: Instant }), v.check(tim
  * ordinary event, or up to three to pick from
  */
 const NewPin = v.object({
-  device:      ID,
   id:          ID,
   title:       v.pipe(Text(SHORT), v.minLength(1)),
   description: Text(LONG),
@@ -213,117 +211,137 @@ const NewPin = v.object({
 })
 type NewPin = v.InferOutput<typeof NewPin>
 
-/** A pin as its host edits it: what it's made with, under the id in its path */
+/** A pin as its host edits it: what it's made with, under its id */
 const EditedPin = v.omit(NewPin, ["id"])
 
 /**
- * Why a pin can't be as given, as answered, or none: times given, which an edit gives only where they're new, are for
- * the coming weeks, and only a verified UNH address lists it
+ * Why a pin can't be as given, if it can't: times given, which an edit gives only where they're new, are for the
+ * coming weeks, and only a verified UNH address lists it
  */
-const refusal = async (c: Context<Worker>, db: Db, who: Who, times: readonly Time[] | undefined, visibility: NewPin["visibility"], now: number) =>
-  times && (times[0].start < now - DAY || times.at(-1)!.start > now + FURTHEST) ? c.text("An event is for the coming weeks", 400) :
-  visibility === "public" && !await verifiedOf(db, who.person, now) ? c.text("Listing an event takes a verified UNH address", 403) :
-  undefined
+const refusalOf = async (db: Db, who: Who, times: readonly Time[] | undefined, visibility: NewPin["visibility"], now: number) => {
+  if (times && (times[0].start < now - DAY || times.at(-1)!.start > now + FURTHEST))
+    return no("An event is for the coming weeks")
+  if (visibility === "public" && !await verifiedOf(db, who.person, now))
+    return no("Listing an event takes a verified UNH address")
+}
 
-social.post("/api/pins", on("pins"), limited, valid(NewPin), asDevice, async c => {
-  const { device: _, times: given, spots, ...made } = c.req.valid("json")
-  const who = c.get("who")
+const makePin = async (made: v.InferInput<typeof NewPin>): Promise<Pin | Refusal> => {
+  const c = call()
+  on(c, "pins")
+  await limited(c)
+  const { times: given, spots, ...pin } = parsed(NewPin, made)
+  const who = await asDevice(c)
   const db = drizzle(c.env.DB)
   const now = Date.now()
   const times = sortedTimes(given)
-  const refused = await refusal(c, db, who, times, made.visibility, now)
-  if (refused)
-    return refused
+  const refusal = await refusalOf(db, who, times, pin.visibility, now)
+  if (refusal)
+    return refusal
   const [{ n }] = await db.select({ n: sql<number>`count(*)` }).from(pins).where(and(eq(pins.person, who.person), gt(pins.created, now - DAY)))
   if (n >= MAX_PINS_A_DAY)
-    return c.text(`At most ${MAX_PINS_A_DAY} events a day`, 429)
+    throw refused(`At most ${MAX_PINS_A_DAY} events a day`, 429)
   await db.insert(pins).values({
-    ...made,
+    ...pin,
     ...spanOf(times),
     times:   times.length > 1 ? times : [],
     spots:   spots ?? null,
     person:  who.person,
     created: now
   }).onConflictDoNothing()
-  const [row] = await db.select({ person: pins.person }).from(pins).where(eq(pins.id, made.id))
+  const [row] = await db.select({ person: pins.person }).from(pins).where(eq(pins.id, pin.id))
   if (row.person !== who.person)
-    return c.text("That id is another's", 409)
-  return c.json(await readPin(db, made.id, who), 201)
-})
+    throw refused("That id is another's", 409)
+  return (await readPin(db, pin.id, who))!
+}
 
-// The public pins on a Durham day, or on some days from it, soonest first
-social.get("/api/pins", on("pins"), valid(v.object({ day: Day, days: v.optional(v.pipe(v.string(), v.digits(), v.transform(Number), v.minValue(1), v.maxValue(PINS_AHEAD)), "1") }), "query"), async c => {
+const Days = v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(PINS_AHEAD))
+
+/** The public pins on a Durham day, or on some days from it, soonest first */
+const pinsFrom = async (from: string, count = 1): Promise<Pin[]> => {
+  const c = call()
+  on(c, "pins")
+  const day = parsed(Day, from)
+  const days = parsed(Days, count)
   const db = drizzle(c.env.DB)
-  const { day, days } = c.req.valid("query")
   const now = Date.now()
   const found = (await rowsWhere(db, and(eq(pins.visibility, "public"), lt(pins.start, dayStart(day) + days * DAY), gt(pins.end, dayStart(day) - LINGER))!))
     .filter(({ reports }) => reports < HIDE)
   const counts = await marksOf(db, found.map(({ row }) => row))
-  const listed = found.map(({ row, going }) => pinOf(row, counts.get(row.id)!, going)).filter(pin => isOn(pin, day, now, days)).sort((a, b) => a.start - b.start)
-  return c.json(listed, 200, { "cache-control": "no-store" })
-})
+  return found.map(({ row, going }) => pinOf(row, counts.get(row.id)!, going)).filter(pin => isOn(pin, day, now, days)).sort((a, b) => a.start - b.start)
+}
 
-const PinId = valid(v.object({ id: ID }), "param")
-
-social.get("/api/pins/:id", on("pins"), PinId, async c => {
-  const pin = await readPin(drizzle(c.env.DB), c.req.valid("param").id, await maybeDevice(c))
-  return pin ? c.json(pin, 200, { "cache-control": "no-store" }) : c.notFound()
-})
-
-type Body<S extends v.GenericSchema> = { out: { json: v.InferOutput<S> } }
+/** A pin by its id, as the asking device has it, or none while there's no such pin to show */
+const pin = async (id: string): Promise<Pin | undefined> => {
+  const c = call()
+  on(c, "pins")
+  return readPin(drizzle(c.env.DB), parsed(ID, id), await maybeDevice(c))
+}
 
 /**
- * A command on one pin, by its id in the path: its body checked by the schema, as the device, then run as the pin's
- * host if `byHost`, else as anyone, with the pin's row, for one that's there and not hidden
+ * A command on one pin, by its id, as the device: run as the pin's host if `byHost`, else as anyone, with the pin's
+ * row, for one that's there and not hidden
  */
-const onPin = <S extends v.GenericSchema>(schema: S, byHost: boolean, run: (c: Context<Worker, string, Body<S>>, row: Row, who: Who, db: Db) => Promise<Response>) => [
-  PinId,
-  valid(schema),
-  asDevice,
-  (async c => {
-    const db = drizzle(c.env.DB)
-    const who = c.get("who")
-    const [found] = await rowsWhere(db, eq(pins.id, c.req.param("id")!))
-    if (!found || found.reports >= HIDE)
-      return c.notFound()
-    if (byHost && found.row.person !== who.person)
-      return c.text("Not your event", 403)
-    return run(c, found.row, who, db)
-  }) as MiddlewareHandler<Worker, string, Body<S>>
-] as const
+const onPin = async (c: Call, id: string, byHost: boolean): Promise<{ row: Row, who: Who, db: Db } | Refusal> => {
+  const pin = parsed(ID, id)
+  const who = await asDevice(c)
+  const db = drizzle(c.env.DB)
+  const [found] = await rowsWhere(db, eq(pins.id, pin))
+  if (!found || found.reports >= HIDE)
+    return no("No such event")
+  if (byHost && found.row.person !== who.person)
+    return no("Not your event")
+  return { row: found.row, who, db }
+}
 
-const Device = v.object({ device: ID })
 const Index = v.pipe(v.number(), v.integer(), v.minValue(0))
 
-// Going, or not, once there's a time, taking a spot where there are spots, if one's left
-social.post("/api/pins/:id/going", on("pins"), limited, ...onPin(v.object({ ...Device.entries, going: v.boolean() }), false, async (c, row, who, db) => {
+/** Going, or not, once there's a time, taking a spot where there are spots, if one's left */
+const setGoing = async (id: string, wants: boolean): Promise<Pin | Refusal> => {
+  const c = call()
+  on(c, "pins")
+  await limited(c)
+  parsed(v.boolean(), wants)
+  const found = await onPin(c, id, false)
+  if ("refused" in found)
+    return found
+  const { row, who, db } = found
   if (isUnset(row))
-    return c.text("The time's still to pick", 409)
-  const { going: wants } = c.req.valid("json")
+    return no("The time's still to pick")
   if (!wants)
     await db.delete(going).where(and(eq(going.pin, row.id), eq(going.device, who.device)))
   else
     await db.run(sql`insert into ${going} ("pin", "device") select ${row.id}, ${who.device} where ${row.spots === null ? sql`1` : sql`(select count(*) from ${going} where ${going.pin} = ${row.id}) < ${row.spots}`} on conflict do nothing`)
   const pin = (await readPin(db, row.id, who))!
-  return wants && !pin.isGoing ? c.text("Full", 409) : c.json(pin)
-}))
+  return wants && !pin.isGoing ? no("Full") : pin
+}
 
-// A mark on a time, or none, which says the time works for this device; with a push subscription, so it's asked
-// "Going?" if the host sets that time
-social.post("/api/pins/:id/marks", on("pins"), limited, ...onPin(v.object({ ...Device.entries, time: Index, marked: v.boolean(), subscription: v.optional(Subscription) }), false, async (c, row, who, db) => {
-  const { time, marked, subscription } = c.req.valid("json")
+/**
+ * A mark on a time, or none, which says the time works for this device; with a push subscription, so it's asked
+ * "Going?" if the host sets that time
+ */
+const mark = async (id: string, at: number, isMarked: boolean, pushed?: v.InferInput<typeof Subscription>): Promise<Pin | Refusal> => {
+  const c = call()
+  on(c, "pins")
+  await limited(c)
+  const time = parsed(Index, at)
+  const marked = parsed(v.boolean(), isMarked)
+  const subscription = parsed(v.optional(Subscription), pushed)
+  const found = await onPin(c, id, false)
+  if ("refused" in found)
+    return found
+  const { row, who, db } = found
   if (!isUnset(row))
-    return c.text("The time's set", 409)
+    return no("The time's set")
   if (time >= row.times.length)
-    return c.text("No such time", 400)
+    return no("No such time")
   await db.batch([
     marked
       ? db.insert(marks).values({ pin: row.id, device: who.device, time }).onConflictDoNothing()
       : db.delete(marks).where(and(eq(marks.pin, row.id), eq(marks.device, who.device), eq(marks.time, time))),
     ...subscription ? [db.update(devices).set({ push: subscription }).where(eq(devices.id, who.device))] : []
   ])
-  return c.json(await readPin(db, row.id, who))
-}))
+  return (await readPin(db, row.id, who))!
+}
 
 /** Asks each device that marked a pin's time, now set, "Going?", where it gave a subscription, forgetting those gone */
 const ask = async (env: Env, db: Db, pin: Pin) => {
@@ -335,38 +353,54 @@ const ask = async (env: Env, db: Db, pin: Pin) => {
   const message = JSON.stringify(askOf(pin))
   const now = Date.now()
   await Promise.all(asked.map(async ({ id, push: subscription }) => {
-    const { sent } = await push(subscription!, message, vapid, { ttl: Math.max(60, (pin.start - now) / 1000), topic: pin.id.slice(0, 32) }, now / 1000)
-    if (sent === "gone")
+    const { kind } = await push(subscription!, message, vapid, { ttl: Math.max(60, (pin.start - now) / 1000), topic: pin.id.slice(0, 32) }, now / 1000)
+    if (kind === "gone")
       await db.update(devices).set({ push: null }).where(eq(devices.id, id))
   }))
 }
 
-// The host sets one of the times, which makes it an ordinary event, and asks whoever marked it
-social.post("/api/pins/:id/set", on("pins"), limited, ...onPin(v.object({ ...Device.entries, time: Index }), true, async (c, row, who, db) => {
-  const { time } = c.req.valid("json")
+/** The host sets one of the times, which makes it an ordinary event, and asks whoever marked it */
+const setTime = async (id: string, at: number): Promise<Pin | Refusal> => {
+  const c = call()
+  on(c, "pins")
+  await limited(c)
+  const time = parsed(Index, at)
+  const found = await onPin(c, id, true)
+  if ("refused" in found)
+    return found
+  const { row, who, db } = found
   if (!isUnset(row))
-    return c.text("The time's set", 409)
+    return no("The time's set")
   if (time >= row.times.length)
-    return c.text("No such time", 400)
+    return no("No such time")
   await db.update(pins).set({ ...row.times[time], chosen: time }).where(eq(pins.id, row.id))
   const pin = (await readPin(db, row.id, who))!
   await ask(c.env, db, pin)
-  return c.json(pin)
-}))
+  return pin
+}
 
-// The host edits what an event says, its spots, who can find it, and its times, checked as when it was made. Times as
-// they were change nothing of its marks, its set time or who's going. One time makes it an ordinary event at that
-// time, keeping who's going; several are to pick from again, each mark kept where its time is, and nobody going.
-// Spots never drop below those going, checked by each statement of the batch, so a Going taken meanwhile can't be
-// overrun
-social.put("/api/pins/:id", on("pins"), limited, ...onPin(EditedPin, true, async (c, row, who, db) => {
-  const { device: _, times: given, spots = null, ...edited } = c.req.valid("json")
-  const times = sortedTimes(given)
+/**
+ * The host edits what an event says, its spots, who can find it, and its times, checked as when it was made. Times
+ * as they were change nothing of its marks, its set time or who's going. One time makes it an ordinary event at that
+ * time, keeping who's going; several are to pick from again, each mark kept where its time is, and nobody going.
+ * Spots never drop below those going, checked by each statement of the batch, so a Going taken meanwhile can't be
+ * overrun
+ */
+const editPin = async (id: string, given: v.InferInput<typeof EditedPin>): Promise<Pin | Refusal> => {
+  const c = call()
+  on(c, "pins")
+  await limited(c)
+  const { times: unsorted, spots = null, ...edited } = parsed(EditedPin, given)
+  const found = await onPin(c, id, true)
+  if ("refused" in found)
+    return found
+  const { row, who, db } = found
+  const times = sortedTimes(unsorted)
   const was = timesToEdit(row)
   const isSame = times.length === was.length && times.every((time, i) => isSameTime(time, was[i]))
-  const refused = await refusal(c, db, who, isSame ? undefined : times, edited.visibility, Date.now())
-  if (refused)
-    return refused
+  const refusal = await refusalOf(db, who, isSame ? undefined : times, edited.visibility, Date.now())
+  if (refusal)
+    return refusal
   const isPicking = !isSame && times.length > 1
   /** Each mark's time kept to pick from, by its index before and after */
   const kept = isPicking ? row.times.flatMap((time, before) => { const after = times.findIndex(other => isSameTime(time, other)); return after < 0 ? [] : [[before, after] as const] }) : []
@@ -385,8 +419,10 @@ social.put("/api/pins/:id", on("pins"), limited, ...onPin(EditedPin, true, async
       db.delete(going).where(eq(going.pin, row.id))
     ] : [db.delete(marks).where(and(eq(marks.pin, row.id), fits))]
   ])
-  return updated.length ? c.json(await readPin(db, row.id, who)) : c.text("More are going than that", 409)
-}))
+  if (!updated.length)
+    return no("More are going than that")
+  return (await readPin(db, row.id, who))!
+}
 
 /** Everything of a pin, dropped together */
 const dropPins = (db: Db, where: SQL) => {
@@ -399,40 +435,57 @@ const dropPins = (db: Db, where: SQL) => {
   ] as const
 }
 
-social.delete("/api/pins/:id", on("pins"), ...onPin(Device, true, async (c, row, _, db) => {
-  await db.batch(dropPins(db, eq(pins.id, row.id)))
-  return c.body(null, 204)
-}))
+const deletePin = async (id: string): Promise<Refusal | undefined> => {
+  const c = call()
+  on(c, "pins")
+  const found = await onPin(c, id, true)
+  if ("refused" in found)
+    return found
+  await found.db.batch(dropPins(found.db, eq(pins.id, found.row.id)))
+}
 
-social.post("/api/pins/:id/reports", on("pins"), limited, ...onPin(Device, false, async (c, row, who, db) => {
+const report = async (id: string): Promise<{ hidden: boolean } | Refusal> => {
+  const c = call()
+  on(c, "pins")
+  await limited(c)
+  const found = await onPin(c, id, false)
+  if ("refused" in found)
+    return found
+  const { row, who, db } = found
   await db.insert(reports).values({ pin: row.id, device: who.device }).onConflictDoNothing()
   const [{ n }] = await db.select({ n: sql<number>`count(*)` }).from(reports).where(eq(reports.pin, row.id))
-  return c.json({ hidden: n >= HIDE })
-}))
+  return { hidden: n >= HIDE }
+}
 
 //#endregion
 
 //#region Linking devices
 
 /** The version a value kept says it is, as versionOf in src/shared/format.mts reads it: a safe whole number above 0 under version, else 0 */
-const versionSql = (value: SQL) =>
-  sql`iif(json_type(${value}, '$.version') = 'integer' and json_extract(${value}, '$.version') between 1 and 9007199254740991, json_extract(${value}, '$.version'), 0)`
+const versionSql = (value: string) =>
+  `iif(json_type(${value}, '$.version') = 'integer' and json_extract(${value}, '$.version') between 1 and 9007199254740991, json_extract(${value}, '$.version'), 0)`
+
+const [WRITTEN, THERE] = [versionSql(`excluded."value"`), versionSql(`state."value"`)]
 
 /**
- * Whether a row written to state is newer than the one there, as isNewer in src/shared/sync.mts decides: of a newer
- * version, else of the same and written later, or as late by a device that sorts after
+ * Whether a row written to state is newer than the one there, as absorbedByVersion in src/shared/sync.mts decides: of a
+ * newer version, else of the same and, as bruh/merge decides, a device's own rewrite by its own stamp of it
+ * (`wrote`), anything else by the stamp. So two requests of one device at once, as from two tabs, keep its later
+ * write whichever lands first
  */
-const isNewerRow = (() => {
-  const [written, there] = [versionSql(sql`excluded."value"`), versionSql(sql`${state.value}`)]
-  return sql`${written} > ${there} or (${written} = ${there} and (excluded."at" > ${state.at} or (excluded."at" = ${state.at} and excluded."by" > ${state.by})))`
-})()
-
-/** A row written to state in place of the one there, which isNewerRow allows */
-const keptIfNewer = { value: sql`excluded."value"`, at: sql`excluded."at"`, by: sql`excluded."by"` }
+const IS_NEWER = `${WRITTEN} > ${THERE} or (${WRITTEN} = ${THERE} and case when excluded."by" = state."by" then excluded."wrote" > state."wrote" else excluded."at" > state."at" or (excluded."at" = state."at" and excluded."by" > state."by") end)`
+/**
+ * The stamp of a row written over the one there: a newer version's as it came, and of the same version, a device's
+ * rewrite still stamped later than what it replaces
+ */
+const NEWER_AT = `case when ${WRITTEN} > ${THERE} then excluded."at" else max(excluded."at", state."at" + (excluded."by" = state."by")) end`
 
 /**
- * Everything of one person moved to another, as linking a device, or recovering one by its UNH address, does: its
- * devices, pins and addresses, and each of its things kept, where it's newer than the other's
+ * Everything of one person moved to another, as linking a device, or recovering one by its UNH address, does, in
+ * the caller's one batch: its devices, pins and addresses, and each of its things, where it's newer than the
+ * other's (bruh/merge's `merged`, as one statement). A write by one of its devices meanwhile is made as whoever
+ * the device belongs to the moment it's written (syncState), so it lands on one side of the move or the other,
+ * never on a person nobody is any more
  */
 const join = (db: Db, was: string, into: string) => [
   db.update(devices).set({ person: into }).where(eq(devices.person, was)),
@@ -440,47 +493,60 @@ const join = (db: Db, was: string, into: string) => [
   db.update(emails).set({ person: into }).where(eq(emails.person, was)),
   db.update(emails).set({ pending: into }).where(eq(emails.pending, was)),
   db.insert(state)
-    .select(db.select({ person: sql<string>`${into}`.as("person"), key: state.key, value: state.value, at: state.at, by: state.by }).from(state).where(eq(state.person, was)))
-    .onConflictDoUpdate({ target: [state.person, state.key], set: keptIfNewer, setWhere: isNewerRow }),
+    .select(db.select({ person: sql<string>`${into}`.as("person"), key: state.key, value: state.value, at: state.at, by: state.by, wrote: state.wrote }).from(state).where(eq(state.person, was)))
+    .onConflictDoUpdate({ target: [state.person, state.key], set: { value: sql`excluded."value"`, at: sql.raw(NEWER_AT), by: sql`excluded."by"`, wrote: sql`excluded."wrote"` }, setWhere: sql.raw(IS_NEWER) }),
   db.delete(state).where(eq(state.person, was))
 ] as const
 
-// The new device asks for a code, which it shows; the device that has the identity approves it, which moves the new
-// device, and everything of the person it was, to the approver's person
-social.post("/api/link", on("link"), limited, valid(Device), asDevice, async c => {
+/**
+ * The new device asks for a code, which it shows; the device that has the identity approves it, which moves the new
+ * device, and everything of the person it was, to the approver's person
+ */
+const linkCode = async () => {
+  const c = call()
+  on(c, "link")
+  await limited(c)
+  const who = await asDevice(c)
   const db = drizzle(c.env.DB)
   const now = Date.now()
   const code = parseCode(codeOf(crypto.getRandomValues(new Uint8Array(8))))!
   await db.batch([
     db.delete(links).where(lt(links.expires, now)),
-    db.insert(links).values({ code, device: c.get("who").device, expires: now + LINK_TTL })
+    db.insert(links).values({ code, device: who.device, expires: now + LINK_TTL })
   ])
-  return c.json({ code, expires: now + LINK_TTL }, 201)
-})
+  return { code, expires: now + LINK_TTL }
+}
 
 const Code = v.pipe(v.string(), v.transform(parseCode), v.string("Not a code"))
 
-social.post("/api/link/:code", on("link"), limited, valid(v.object({ code: Code }), "param"), valid(Device), asDevice, async c => {
+const approve = async (shown: string): Promise<{ linked: true } | Refusal> => {
+  const c = call()
+  on(c, "link")
+  await limited(c)
+  const code = parsed(Code, shown)
+  const who = await asDevice(c)
   const db = drizzle(c.env.DB)
-  const who = c.get("who")
-  const [link] = await db.select().from(links).where(and(eq(links.code, c.req.valid("param").code), gt(links.expires, Date.now()), eq(links.linked, false)))
+  const [link] = await db.select().from(links).where(and(eq(links.code, code), gt(links.expires, Date.now()), eq(links.linked, false)))
   if (!link)
-    return c.text("No such code, or it's expired", 404)
+    return no("No such code, or it's expired")
   const [other] = await db.select({ person: devices.person }).from(devices).where(eq(devices.id, link.device))
   if (!other || other.person === who.person)
-    return c.text("That device is already yours", 409)
+    return no("That device is already yours")
   await db.batch([...join(db, other.person, who.person), db.update(links).set({ linked: true }).where(eq(links.code, link.code))])
-  return c.json({ linked: true })
-})
+  return { linked: true }
+}
 
-// The new device asks whether its code has been approved
-social.get("/api/link/:code", on("link"), valid(v.object({ code: Code }), "param"), async c => {
+/** The new device asks whether its code has been approved, or none for a code that isn't its own */
+const linked = async (shown: string): Promise<{ linked: boolean, expires: number } | undefined> => {
+  const c = call()
+  on(c, "link")
+  const code = parsed(Code, shown)
   const who = await maybeDevice(c)
   if (!who)
-    return c.text("Not this device's", 401)
-  const [link] = await drizzle(c.env.DB).select({ linked: links.linked, expires: links.expires }).from(links).where(and(eq(links.code, c.req.valid("param").code), eq(links.device, who.device)))
-  return link ? c.json({ linked: link.linked, expires: link.expires }, 200, { "cache-control": "no-store" }) : c.notFound()
-})
+    throw refused("Not this device's", 401)
+  const [link] = await drizzle(c.env.DB).select({ linked: links.linked, expires: links.expires }).from(links).where(and(eq(links.code, code), eq(links.device, who.device)))
+  return link
+}
 
 //#endregion
 
@@ -488,13 +554,17 @@ social.get("/api/link/:code", on("link"), valid(v.object({ code: Code }), "param
 
 const Address = v.pipe(v.string(), v.trim(), v.toLowerCase(), v.maxLength(120), v.regex(UNH, "A UNH address: @unh.edu or @wildcats.unh.edu"))
 
-// Sends a six-digit code to a UNH address, for the person asking to type back, or to confirm from the message's link
-social.post("/api/email", on("email"), limited, valid(v.object({ ...Device.entries, address: Address })), asDevice, async c => {
+/** Sends a six-digit code to a UNH address, for the person asking to type back, or to confirm from the message's link */
+const sendCode = async (given: string) => {
+  const c = call()
+  on(c, "email")
+  await limited(c)
+  const address = parsed(Address, given)
+  const who = await asDevice(c)
   const db = drizzle(c.env.DB)
-  const { address } = c.req.valid("json")
   const now = Date.now()
   const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, "0")
-  const attempt = { pending: c.get("who").person, code: await sha256(code), expires: now + CODE_TTL, tries: 0 }
+  const attempt = { pending: who.person, code: await sha256(code), expires: now + CODE_TTL, tries: 0 }
   await db.insert(emails).values({ address, ...attempt }).onConflictDoUpdate({ target: emails.address, set: attempt })
   const confirm = `${SITE}/map/#verify=${encodeURIComponent(address)}:${code}`
   try {
@@ -506,86 +576,125 @@ social.post("/api/email", on("email"), limited, valid(v.object({ ...Device.entri
   }
   catch (error) {
     console.error("[mail]", (error as { code?: string }).code ?? error)
-    return c.text("Couldn't send the code; try again later", 502)
+    throw refused("Couldn't send the code; try again later", 502)
   }
-  return c.json({ sent: true, expires: attempt.expires })
-})
+  return { sent: true, expires: attempt.expires }
+}
 
-social.post("/api/email/verify", on("email"), limited, valid(v.object({ ...Device.entries, address: Address, code: v.pipe(v.string(), v.regex(/^\d{6}$/)) })), asDevice, async c => {
+const verify = async (given: string, typed: string): Promise<{ verified: string, joined: boolean } | Refusal> => {
+  const c = call()
+  on(c, "email")
+  await limited(c)
+  const address = parsed(Address, given)
+  const code = parsed(v.pipe(v.string(), v.regex(/^\d{6}$/)), typed)
+  const who = await asDevice(c)
   const db = drizzle(c.env.DB)
-  const who = c.get("who")
-  const { address, code } = c.req.valid("json")
   const now = Date.now()
   const [row] = await db.select().from(emails).where(eq(emails.address, address))
   if (!row?.code || row.pending !== who.person || row.expires === null || row.expires < now || row.tries >= CODE_TRIES)
-    return c.text("No code to check; ask for another", 404)
+    return no("No code to check; ask for another")
   if (row.code !== await sha256(code)) {
     await db.update(emails).set({ tries: row.tries + 1 }).where(eq(emails.address, address))
-    return c.text(row.tries + 1 >= CODE_TRIES ? "Too many tries; ask for another code" : "Not the code", 403)
+    return no(row.tries + 1 >= CODE_TRIES ? "Too many tries; ask for another code" : "Not the code")
   }
   // An address another of your devices verified within the year is that person's, so this device joins them, as
   // recovering it after its storage and cookie are gone; otherwise it's this device's person's from now on
   const holder = row.person && row.person !== who.person && row.verified !== null && row.verified > now - VERIFIED_FOR ? row.person : undefined
-  const verify = db.update(emails).set({ person: holder ?? who.person, verified: now, pending: null, code: null, expires: null, tries: 0 }).where(eq(emails.address, address))
-  await (holder ? db.batch([...join(db, who.person, holder), verify]) : verify)
-  return c.json({ verified: address, joined: holder !== undefined })
-})
+  const verified = db.update(emails).set({ person: holder ?? who.person, verified: now, pending: null, code: null, expires: null, tries: 0 }).where(eq(emails.address, address))
+  await (holder ? db.batch([...join(db, who.person, holder), verified]) : verified)
+  return { verified: address, joined: holder !== undefined }
+}
 
 //#endregion
 
 //#region Your things, kept for you
 
-// Your things as this device has written them since it last asked, each kept where it's newer than what's kept, and
-// all of them as kept for your person answered, for the device to take what's newer than its own
-social.post("/api/state", on("sync"), limited, valid(v.object({ ...Device.entries, entries: Entries })), asDevice, async c => {
-  const db = drizzle(c.env.DB)
-  const { person } = c.get("who")
-  const now = Date.now()
-  // A device's clock running ahead would win every write after it, so a write is never later than now. Each value is
-  // kept as its JSON, as a value cleared is null, which Drizzle would otherwise write as no value at all
-  const rows = Object.entries(c.req.valid("json").entries).flatMap(([key, entry]) => entry && isSynced(key) ? [{ person, key, value: sql`${JSON.stringify(entry.value)}`, at: Math.min(entry.at, now), by: entry.by }] : [])
-  if (rows.length)
-    await db.insert(state).values(rows).onConflictDoUpdate({
-      target:   [state.person, state.key],
-      set:      keptIfNewer,
-      setWhere: isNewerRow
-    })
-  const kept = await db.select({ key: state.key, value: state.value, at: state.at, by: state.by }).from(state).where(eq(state.person, person))
-  return c.json({ entries: Object.fromEntries(kept.map(({ key, ...entry }) => [key, entry])) }, 200, { "cache-control": "no-store" })
-})
+/**
+ * Your things, kept for your person: what this device has written since it last asked, merged into the rows where
+ * it's newer, by the Worker's clock (absorbedByVersion in src/shared/sync.mts: never a write of an older version over
+ * a newer one's, and then as bruh/merge's `absorbed` takes it, no stamp later than now, a device's stamps taken back
+ * by as far as its clock ran ahead when it asked, and a device's own rewrite never lost to its earlier write). Each
+ * value is kept as its JSON, as a value cleared is null. Answered with all of them as kept, which the device takes in
+ * (src/shell/sync.mts). Each row is written as whoever the device belongs to at that moment, and only where it's
+ * still newer than the row there, so neither a link nor another device's write at the same time loses anything.
+ * Asked again, as when the answer was lost, it changes nothing
+ */
+const syncState = async (given: Entries, at?: number): Promise<Entries> => {
+  const c = call()
+  on(c, "sync")
+  await limited(c)
+  const sent = parsed(SentEntries, given)
+  const { device } = await asDevice(c)
+  type Row = { key: string, value: string, at: number, by: string, wrote: number }
+  const things = c.env.DB.prepare(`select state.key, state.value, state.at, state.by, state.wrote from state join devices on devices.person = state.person where devices.id = ?`).bind(device)
+  const entriesOf = (rows: Row[]): Entries =>
+    Object.fromEntries(rows.map(({ key, value, ...stamp }) => [key, { ...stamp, value: JSON.parse(value) as unknown }]))
+  const kept = entriesOf((await things.all<Row>()).results)
+  const next = absorbedByVersion(kept, sent, Date.now(), parsed(v.optional(v.pipe(v.number(), v.safeInteger())), at))
+  const answered = await c.env.DB.batch<Row>([
+    ...Object.entries(next).flatMap(([key, entry]) => entry === kept[key] ? [] : [
+      c.env.DB.prepare(`insert into state (person, key, value, at, by, wrote) select person, ?, ?, ?, ?, ? from devices where id = ?
+        on conflict (person, key) do update set value = excluded.value, at = ${NEWER_AT}, by = excluded.by, wrote = excluded.wrote where ${IS_NEWER}`)
+        .bind(key, JSON.stringify(entry.value), entry.at, entry.by, entry.wrote, device)
+    ]),
+    things
+  ])
+  return entriesOf(answered.at(-1)!.results)
+}
 
-// The device's id and secret from the cookie that keeps them, for a device whose own storage lost them to take back.
-// A browser with none, as on every first visit, is no error, so it's answered with nothing
-social.get("/api/session", on("sync"), async c => {
-  const credential = credentialOf(c, undefined, true)
+/**
+ * The device's id and secret from the cookie that keeps them, for a device whose own storage lost them to take back.
+ * A browser with none, as on every first visit, is no error, so it's answered with nothing
+ */
+const session = async (): Promise<Credential | undefined> => {
+  const c = call()
+  on(c, "sync")
+  const credential = credentialOf(c, true)
   const who = await asked(c.env, credential)
   if (!who)
-    return c.body(null, 204, { "cache-control": "no-store" })
-  c.header("set-cookie", cookieOf(credential!, isSecure(c)))
-  return c.json(credential, 200, { "cache-control": "no-store" })
-})
+    return undefined
+  c.set("credential", credential)
+  return credential!
+}
 
 //#endregion
 
-// Who the asking device is: its person, and the UNH address verified for it, if any
-social.get("/api/me", async c => {
+/** Who the asking device is: its person, and the UNH address verified for it, if any */
+const me = async () => {
+  const c = call()
   const who = await maybeDevice(c)
   if (!who)
-    return c.text("Not this device's", 401)
-  return c.json({ person: who.person, verified: await verifiedOf(drizzle(c.env.DB), who.person, Date.now()) ?? null }, 200, { "cache-control": "no-store" })
-})
+    throw refused("Not this device's", 401)
+  return { person: who.person, verified: await verifiedOf(drizzle(c.env.DB), who.person, Date.now()) ?? null }
+}
+
+/** The social procedures, each asked as the device the request bears (api.mts) */
+export const social = {
+  makePin, pinsFrom, pin, editPin, setGoing, mark, setTime, deletePin, report,
+  linkCode, approve, linked, sendCode, verify,
+  state: syncState, session, me
+}
 
 /** Whether a person holds a verified UNH address, as their calendar feed asks of them (calendar.mts) */
 export const isVerifiedPerson = async (db: D1Database, person: string, now: number) =>
   await verifiedOf(drizzle(db), person, now) !== undefined
 
 /**
- * Whether a read is asked by a device, by its secret or cookie, whose person holds a verified UNH address. Asked
- * without making the device one, as a read alone never does
+ * The credential a page of before bears on a read (docs/rollout.md): the device it names in the query, and its
+ * secret alone as the bearer token, for a browser the Worker has set no cookie in yet
  */
-export const isVerifiedAsker = async (c: Asking) => {
-  const named = c.req.query("device")
-  const credential = credentialOf(c, named && v.is(ID, named) ? named : undefined)
+const olderCredential = (c: Asking & { req: { query(name: string): string | undefined } }): Credential | undefined => {
+  const device = c.req.query("device")
+  const secret = c.req.header("authorization")?.match(/^Bearer ([\w-]{16,200})$/)?.[1]
+  return device && secret && /^[\w-]{16,200}$/.test(device) ? { device, secret } : undefined
+}
+
+/**
+ * Whether a read is asked by a device, by its credential as a bearer token or the cookie, or as a page of before
+ * asks, whose person holds a verified UNH address. Asked without making the device one, as a read alone never does
+ */
+export const isVerifiedAsker = async (c: Asking & { req: { query(name: string): string | undefined } }) => {
+  const credential = credentialOf(c) ?? olderCredential(c)
   const who = credential && await whoIs(c.env, credential)
   return who !== undefined && await verifiedOf(drizzle(c.env.DB), who.person, Date.now()) !== undefined
 }

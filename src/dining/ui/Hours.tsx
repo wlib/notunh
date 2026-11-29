@@ -2,7 +2,6 @@
 
 // Whether a hall is open now, and its hours on the day being looked at
 
-import { r } from "bruh/reactive"
 import { index, hall, day, now, hallStatus, hallName } from "../state.mts"
 import type { Span } from "../menus.mts"
 import { MINUTES_A_DAY, spansOn, wallDate, type WallTime } from "../hours.mts"
@@ -14,7 +13,7 @@ const HOURS_PAGE = "https://www.unh.edu/dining/about/hours-operation"
 
 /** Lit when the hall is open now */
 export const OpenDot = ({ id }: { id: string }) =>
-  r(() => {
+  () => {
     const status = hallStatus.value[id]
     return status &&
       <span
@@ -23,7 +22,7 @@ export const OpenDot = ({ id }: { id: string }) =>
         role="img"
         aria-label={status.isOpen ? "Open now" : "Closed now"}
       />
-  })
+  }
 
 const Time = ({ at }: { at: WallTime }) =>
   <ClockTime at={wallDate(at)} timeZone="UTC" />
@@ -47,7 +46,7 @@ const Opens = ({ at }: { at: WallTime }) =>
   </>
 
 export const HallHours = () =>
-  r(() => {
+  () => {
     const hours = index.value.hours[hall.value]
     if (!hours)
       return null
@@ -76,4 +75,4 @@ export const HallHours = () =>
         </span>
       </p>
     )
-  })
+  }

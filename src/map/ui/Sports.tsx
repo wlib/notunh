@@ -5,7 +5,7 @@
 // game's page; a game's page says its final score (FinalScore); search's rows for a sport's results; and Campus's line,
 // the latest result. All of it is from the events.json the page was built with, so it's there offline
 
-import { type DerivativeNode, r } from "bruh/reactive"
+import { type Read, r } from "bruh/reactive"
 import type { Result } from "../../social/event.mts"
 import { groupBy } from "../../shared/group.mts"
 import { daysBetween, localDay } from "../../shared/time.mts"
@@ -87,7 +87,7 @@ export const SportsFact = () =>
   })
 
 /** Search's results of a sport for what's typed, the newest first, and the page of them all */
-export const SportResults = ({ query }: { query: DerivativeNode<string> }) =>
+export const SportResults = ({ query }: { query: Read<string> }) =>
   r(() => {
     const { isPage, found } = sportsFor(query.value, state.events.value.games)
     return isPage &&

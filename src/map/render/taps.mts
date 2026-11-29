@@ -1,6 +1,6 @@
 // What a tap on the map is of, what the base map shows there to name it by, and the pins a trip's ends are dragged by
 
-import { watch, type Reactive, type SourceNode } from "bruh/reactive"
+import { watch, type Read, type Write } from "bruh/reactive"
 import { Marker, type Map as MapLibre, type MapGeoJSONFeature } from "maplibre-gl"
 import type { Place } from "../../places/search.mts"
 import type { Page } from "../link.mts"
@@ -89,7 +89,7 @@ const addressIn = (map: MapLibre, rings: Coordinates[][]) => {
  * A pin at each end of the trip, dropped elsewhere by dragging it, and named for where it's dropped. An end that's
  * you has your dot instead, as a pin would only catch up with you every so often
  */
-export const dropPins = (map: MapLibre, state: { page: Reactive<Page | undefined>, from: SourceNode<Place | undefined>, to: SourceNode<Place | undefined>, gazetteer: Reactive<readonly GazetteerPlace[]> }) => {
+export const dropPins = (map: MapLibre, state: { page: Read<Page | undefined>, from: Write<Place | undefined>, to: Write<Place | undefined>, gazetteer: Read<readonly GazetteerPlace[]> }) => {
   for (const [color, place] of [[START, state.from], [END, state.to]] as const) {
     const marker = new Marker({ color, draggable: true })
     marker.on("dragend", async () => {
@@ -115,7 +115,7 @@ export const dropPins = (map: MapLibre, state: { page: Reactive<Page | undefined
  * dining, then the fraternities' and sororities' houses, then a building the gazetteer names by its outline, else the
  * spot itself
  */
-export const listenForTaps = (map: MapLibre, state: { buildings: Reactive<readonly Building[]>, gazetteer: Reactive<readonly GazetteerPlace[]> }, onTap: (tap: Tap) => void) => {
+export const listenForTaps = (map: MapLibre, state: { buildings: Read<readonly Building[]>, gazetteer: Read<readonly GazetteerPlace[]> }, onTap: (tap: Tap) => void) => {
   map.on("mousemove", event => {
     const isTappable = ["vehicles", "stops", "events", "status", "buildings", "chapters"].some(layer => nearestWithin(map, event.point, layer))
     map.getCanvas().style.cursor = isTappable ? "pointer" : ""

@@ -2,10 +2,9 @@
 
 // A meal's menu by station, or every upcoming food matching a search
 
-import { r } from "bruh/reactive"
 import { passes, type FoodSummary } from "../menus.mts"
 import { spansOn } from "../hours.mts"
-import { index, hall, day, dayMeals, menu, query, filters, searchable, hasFailed, goToFood, hallName } from "../state.mts"
+import { index, hall, day, dayMeals, menu, query, filters, searchable, hasFailed, searchFailed, goToFood, hallName } from "../state.mts"
 import { today } from "../../shell/lifecycle.mts"
 import { Count, Counted } from "../../shell/intl.tsx"
 import { FoodItem } from "./Food.tsx"
@@ -20,7 +19,7 @@ const Failed = () =>
   <p class="empty muted">Couldn't load the menus yet. Trying again…</p>
 
 export const MenuView = () =>
-  r(() => {
+  () => {
     if (hasFailed.value)
       return <Failed />
     if (!dayMeals.value)
@@ -66,11 +65,11 @@ export const MenuView = () =>
         }
       </>
     )
-  })
+  }
 
 export const SearchView = () =>
-  r(() => {
-    if (hasFailed.value)
+  () => {
+    if (searchFailed.value)
       return <Failed />
     if (!searchable.value)
       return <p class="empty muted">Loading every upcoming menu to search…</p>
@@ -115,4 +114,4 @@ export const SearchView = () =>
         </ul>
       </>
     )
-  })
+  }

@@ -9,7 +9,7 @@
 // lots are the town's page
 
 import type { BruhChild } from "bruh/browser"
-import { type DerivativeNode, r } from "bruh/reactive"
+import { type Read, r } from "bruh/reactive"
 import { type Answer, type Area, type Kind, type Permit, type Purpose, type Segment, type Stay, type Verdict, type Who, EVERY_DAY, PARKMOBILE_APP, WEEKDAYS, fits, nextChange, options } from "../../parking/model.mts"
 import { type ParkingData, TOWN_PAGE, WINTER_PAGE, checkedAt } from "../../parking/sources.mts"
 import { type Page, type Parking, fieldOf, fromField } from "../link.mts"
@@ -98,14 +98,14 @@ const permitName = (permit: Permit, areas: readonly Area[]) =>
 
 /** Your permit, as the sheet's fields choose it */
 const PermitSelect = ({ label }: { label: string }) =>
-  r(() => {
+  () => {
     const current = permitValue(state.permit.value)
     const residents = residentLots(state.parking.value.areas)
     const permit = state.permit.peek()
     if (typeof permit === "object" && !residents.has(permit.resident))
       residents.set(permit.resident, permit.resident)
     const select: HTMLSelectElement =
-      <select aria-label={label} onchange={() => state.permit.value = permitOf(select.value)}>
+      <select aria-label={label} onchange={() => state.setPermit(permitOf(select.value))}>
         <option value="" selected={current === ""}>None</option>
         {Object.entries(PERMITS).map(([value, name]) => <option value={value} selected={current === value}>{name}</option>)}
         <optgroup label="Resident of">
@@ -113,7 +113,7 @@ const PermitSelect = ({ label }: { label: string }) =>
         </optgroup>
       </select>
     return select
-  })
+  }
 
 /** What kind of area, its zone and its spaces where known: "Faculty/staff lot · 573 spaces", "Meters · zone 98714", "Resident lot" */
 export const kindOf = (area: Area) => {
@@ -139,7 +139,7 @@ const Missing = () =>
   <p class="muted">Parking couldn't load. Try again once online.</p>
 
 /** The four fields a stay is asked for by: arrive, leave, your permit, and what for */
-const Fields = ({ stay, purpose, set }: { stay: DerivativeNode<Stay>, purpose: DerivativeNode<Purpose>, set: (change: Parking) => void }) => {
+const Fields = ({ stay, purpose, set }: { stay: Read<Stay>, purpose: Read<Purpose>, set: (change: Parking) => void }) => {
   const arrive: HTMLInputElement =
     <input
       type="datetime-local"
@@ -177,8 +177,8 @@ const Fields = ({ stay, purpose, set }: { stay: DerivativeNode<Stay>, purpose: D
     <details class="parking-ask">
       <summary>
         <span class="parking-asked">
-          {r(() => <DayTimeRange from={new Date(stay.value.from)} to={new Date(stay.value.to)} />)}
-          <span class="muted">{r(() => <>{state.permit.value ? permitName(state.permit.value, state.parking.value.areas) : "no permit"} · {PURPOSES[purpose.value].toLocaleLowerCase()}</>)}</span>
+          {() => <DayTimeRange from={new Date(stay.value.from)} to={new Date(stay.value.to)} />}
+          <span class="muted">{() => <>{state.permit.value ? permitName(state.permit.value, state.parking.value.areas) : "no permit"} · {PURPOSES[purpose.value].toLocaleLowerCase()}</>}</span>
         </span>
         <span class="go">Change</span>
       </summary>
@@ -228,7 +228,7 @@ export const ParkingView = ({ page }: { page: ParkingPage }) => {
     <>
       <Head title={page.place ? `Parking near ${page.place}` : "Parking"} name="Parking" />
       <Fields stay={stay} purpose={purpose} set={set} />
-      {r(() => {
+      {() => {
         const data = state.parking.value
         if (!data.areas.length)
           return <Missing />
@@ -247,7 +247,7 @@ export const ParkingView = ({ page }: { page: ParkingPage }) => {
             <Checked data={data} extra={<> · posted signs win · open spaces unknown · <a class="go" href={TOWN_PAGE} target="_blank" rel="noopener">town lots ›</a></>} />
           </>
         )
-      })}
+      }}
     </>
   )
 }
@@ -287,7 +287,7 @@ const Rules = ({ data, area, page }: { data: ParkingData, area: Area, page: Area
 
 /** The verdict for the stay: whether it fits, why and from when, what changes next, and what it costs, or that the winter ban may apply */
 const Answered = ({ area, stay, purpose }: { area: Area, stay: Stay, purpose?: Purpose }) =>
-  r(() => {
+  () => {
     const who = whoOf(purpose)
     const verdict = fits(area, who, stay, state.holidays.value)
     return (
@@ -304,7 +304,7 @@ const Answered = ({ area, stay, purpose }: { area: Area, stay: Stay, purpose?: P
         </p>
       </div>
     )
-  })
+  }
 
 /** A parking area's page: your stay, its verdict, Directions and where to pay, and its rules */
 const AreaView = ({ data, area, page }: { data: ParkingData, area: Area, page: AreaPage }) => {
@@ -331,7 +331,7 @@ const AreaView = ({ data, area, page }: { data: ParkingData, area: Area, page: A
 
 /** A parking area's page, once the areas have loaded */
 export const AreaPageView = ({ page }: { page: AreaPage }) =>
-  r(() => {
+  () => {
     const data = state.parking.value
     const area = data.areas.find(area => area.id === page.id)
     if (area)
@@ -339,15 +339,15 @@ export const AreaPageView = ({ page }: { page: AreaPage }) =>
     return data.areas.length
       ? <><Head title={page.id} /><p class="muted">No parking area by that name.</p></>
       : <Missing />
-  })
+  }
 
 /** Parking's page for a visit: near its place, for its stay, for what it's for */
 export const parkingFor = (visit: Visit): ParkingPage =>
   ({ kind: "parking", place: visit.destination.place, stay: stayOfVisit(visit), purpose: purposeOfVisit(visit) })
 
 /** Search's parking: the sheet near where you're going, for "parking", and the areas by name, each with its kind */
-export const ParkingResults = ({ query }: { query: DerivativeNode<string> }) =>
-  r(() => {
+export const ParkingResults = ({ query }: { query: Read<string> }) =>
+  () => {
     const text = query.value.trim().toLocaleLowerCase()
     const areas = state.parking.value.areas
     const named = text.length < 2 ? [] : areas.filter(area => area.name.toLocaleLowerCase().includes(text) || area.id.toLocaleLowerCase() === text)
@@ -361,4 +361,4 @@ export const ParkingResults = ({ query }: { query: DerivativeNode<string> }) =>
       ...named.slice(0, TOP).map(area => <Row what={area.name} sub={kindOf(area)} standing="›" onclick={() => state.go({ kind: "area", id: area.id })} />)
     ]
     return <Group label="Parking">{rows}</Group>
-  })
+  }

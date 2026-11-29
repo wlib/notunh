@@ -1,8 +1,10 @@
 // One fake page for every test of what runs in one. It has a document whose visibility changes, with a head naming
-// its data, a window that says when it's back from the back-forward cache, a reload to watch for, and localStorage in
-// a Map. Timers and the clock are faked, so a page's modules can be imported afresh at any moment
+// its data, a window that says when it's back from the back-forward cache, a reload to watch for, localStorage in a
+// Map, and Cache Storage and BroadcastChannel in memory, with Web Locks for a navigator of the test's own
+// (tests/reminders/browser.mts). Timers and the clock are faked, so a page's modules can be imported afresh at any moment
 
 import { vi } from "vitest"
+import { browserStorage } from "../reminders/browser.mts"
 
 export const RELEASE = "2026-10-18T08:00:00.000Z"
 
@@ -23,13 +25,17 @@ export const fakePage = ({ at, visibilityState = "visible", saved = {}, data = {
 }) => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
   vi.setSystemTime(at)
-  // Its head names its data but hasn't started fetching any (load.mts), so every load fetches
+  // Its head names its data but hasn't started fetching any (observed.mts), so every load fetches
   const page = Object.assign(new EventTarget(), { visibilityState, head: { outerHTML: headOf(data, code) }, querySelector: () => null })
   const window = new EventTarget()
   const reload = vi.fn()
   const storage = new Map(Object.entries(saved))
+  const { caches, locks, BroadcastChannel, entriesOf } = browserStorage()
+  vi.stubGlobal("caches", caches)
+  vi.stubGlobal("BroadcastChannel", BroadcastChannel)
   vi.stubGlobal("document", page)
   vi.stubGlobal("addEventListener", window.addEventListener.bind(window))
+  vi.stubGlobal("removeEventListener", window.removeEventListener.bind(window))
   vi.stubGlobal("location", { reload })
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => storage.get(key) ?? null,
@@ -39,6 +45,9 @@ export const fakePage = ({ at, visibilityState = "visible", saved = {}, data = {
   return {
     reload,
     storage,
+    locks,
+    /** What Cache Storage holds, parsed, by cache and key */
+    cached: (cache: string, key: string) => entriesOf(cache).get(key),
     setVisibility: (state: DocumentVisibilityState) => {
       page.visibilityState = state
       page.dispatchEvent(new Event("visibilitychange"))

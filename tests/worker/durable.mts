@@ -1,6 +1,7 @@
 /// <reference types="node" />
 // Durable Objects for tests: each object's SQLite storage in Node's own SQLite, behind the slice of the API the
-// objects use (sql.exec, alarms, deleteAll), and a namespace that makes one object per name, as Cloudflare does
+// objects use (sql.exec, kv, transactionSync, alarms, deleteAll), and a namespace that makes one object per name, as
+// Cloudflare does
 
 import { DatabaseSync, type SQLInputValue } from "node:sqlite"
 
@@ -8,6 +9,13 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite"
 export const durableState = () => {
   let db = new DatabaseSync(":memory:")
   let alarm: number | null = null
+  // Kept as a copy, as the platform keeps it serialized
+  let values = new Map<string, unknown>()
+  const kv = {
+    get: (key: string) => structuredClone(values.get(key)),
+    put: (key: string, value: unknown) => void values.set(key, structuredClone(value)),
+    delete: (key: string) => values.delete(key)
+  }
   const sql = {
     exec: (query: string, ...bindings: SQLInputValue[]) => {
       // A batch of statements, as a schema is, takes no bindings
@@ -19,16 +27,33 @@ export const durableState = () => {
   }
   const storage = {
     sql,
+    kv,
+    /** As the platform's: synchronous, and nothing of it kept if it throws */
+    transactionSync: <T,>(run: () => T): T => {
+      db.exec("BEGIN")
+      try {
+        const result = run()
+        db.exec("COMMIT")
+        return result
+      }
+      catch (error) {
+        db.exec("ROLLBACK")
+        throw error
+      }
+    },
     getAlarm:    async () => alarm,
     setAlarm:    async (at: number | Date) => void (alarm = +at),
     deleteAlarm: async () => void (alarm = null),
     deleteAll:   async () => {
       db = new DatabaseSync(":memory:")
+      values = new Map()
     }
   }
   return {
     state: { storage, blockConcurrencyWhile: <T,>(run: () => Promise<T>) => run() } as unknown as DurableObjectState,
     alarm: () => alarm,
+    /** A value kept by the synchronous key-value API */
+    kept:  (key: string) => values.get(key),
     /** Every row of a table, or none once it's gone */
     rows:  (table: string) => {
       try {

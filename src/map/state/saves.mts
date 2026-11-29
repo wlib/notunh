@@ -3,29 +3,30 @@
 // (src/social/series.mts), which lists fold by; and Yours' events, worked out from saves, follows and Going each time,
 // never written back. Reactive values only, no DOM
 
-import { r, type DerivativeNode } from "bruh/reactive"
+import { r, type Read } from "bruh/reactive"
 import * as v from "valibot"
 import type { Event, Pin } from "../../social/event.mts"
 import { SAVES, SavesFormat, isFollowed, isGoing, isSaved, isYours, setOccurrenceSaved, setSeriesFollowed } from "../../social/saves.mts"
 import { type Listing, directory, seriesOf } from "../../social/series.mts"
 import { STANDINGS, type Standing } from "../../courses/calendar.mts"
-import { distinct, isSameSet, remembered } from "../../shell/state.mts"
+import { isSameSet } from "../../shell/state.mts"
+import { synced } from "../../shell/sync.mts"
 import type { MapData } from "./data.mts"
 
 /** How far ahead Yours looks */
 const YOURS_MS = 7 * 86_400_000
 
-export const createSaves = ({ events, now, pins }: Pick<MapData, "events"> & { now: DerivativeNode<number>, pins: DerivativeNode<Pin[]> }) => {
-  const saves = remembered(SAVES, SavesFormat)
-  const standing = remembered<Standing | null>("class-standing", stored => v.is(v.picklist(STANDINGS), stored) ? stored : null)
+export const createSaves = ({ events, now, pins }: Pick<MapData, "events"> & { now: Read<number>, pins: Read<Pin[]> }) => {
+  const saves = synced(SAVES, SavesFormat)
+  const standing = synced<Standing | null>("class-standing", stored => v.is(v.picklist(STANDINGS), stored) ? stored : null)
 
   // Made again each minute, as sessions end
-  const minute = distinct(() => Math.floor(now.value / 60))
+  const minute = r(() => Math.floor(now.value / 60))
   const listings = r((): Listing[] => {
     const data = events.value
     return directory(data.events, data.orgs, minute.value * 60_000)
   })
-  const recurringKeys = distinct(() => new Set(listings.value.filter(({ sessions }) => sessions.length).map(({ key }) => key)), isSameSet)
+  const recurringKeys = r(() => new Set(listings.value.filter(({ sessions }) => sessions.length).map(({ key }) => key)), { isEqual: isSameSet })
 
   const listingOf = (key: string | undefined) =>
     key === undefined ? undefined : listings.value.find(listing => listing.key === key)
@@ -43,11 +44,13 @@ export const createSaves = ({ events, now, pins }: Pick<MapData, "events"> & { n
   const yours = (event: Event | Pin) =>
     isYours(saves.value, event)
 
-  const setSaved = (event: Event, on: boolean) =>
-    saves.value = setOccurrenceSaved(saves.peek(), event, on, Date.now())
+  const setSaved = (event: Event, on: boolean) => {
+    const at = Date.now()
+    void saves.edit(saves => setOccurrenceSaved(saves, event, on, at))
+  }
 
   const setFollowed = (key: string, on: boolean) =>
-    saves.value = setSeriesFollowed(saves.peek(), key, on)
+    void saves.edit(saves => setSeriesFollowed(saves, key, on))
 
   /** Yours' events for the week ahead, soonest first: each session saved, the next of each activity followed, and each event you're going to */
   const yoursNext = r((): (Event | Pin)[] => {

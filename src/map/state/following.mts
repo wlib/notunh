@@ -2,7 +2,7 @@
 // (src/transit/models/tracking.mts), which forecasting chains its course from (live.mts). This holds up as the
 // timetable and the model are swapped for newer ones
 
-import { r, watch, type Reactive } from "bruh/reactive"
+import { r, watch, type Read } from "bruh/reactive"
 import type { Feed } from "../../transit/feed.mts"
 import type { Vehicle } from "../../transit/observations/umo.mts"
 import { type Trajectory, courseAlong } from "../../transit/models/movement.mts"
@@ -19,7 +19,7 @@ export type Followed = Tracked & { vehicle: Fixed }
 /** A bus as the map draws it: followed, and moving along its course from where it was */
 export type Drawn = Followed & { course?: Trajectory }
 
-export const follow = (feed: Reactive<Feed>, model: Reactive<Model>, vehicles: Reactive<Fixed[]>) => {
+export const follow = (feed: Read<Feed>, model: Read<Model>, vehicles: Read<Fixed[]>) => {
   // Only what the fixes say survives a change of timetable or model. Under a newer timetable, buses are followed afresh
   // along its lines from their last fix, as its lines may run otherwise. Under a newer model, buses keep where they
   // are, but their paces start afresh, as they were measured against the old model's legs
@@ -27,7 +27,7 @@ export const follow = (feed: Reactive<Feed>, model: Reactive<Model>, vehicles: R
   let [lastFeed, lastModel] = [feed.peek(), model.peek()]
 
   const followed = r<ReadonlyMap<string, Followed>>(new Map())
-  const stop = watch(() => {
+  watch(() => {
     const [isNewFeed, isNewModel] = [feed.value !== lastFeed, model.value !== lastModel]
     lastFeed = feed.peek()
     lastModel = model.peek()
@@ -54,14 +54,14 @@ export const follow = (feed: Reactive<Feed>, model: Reactive<Model>, vehicles: R
     sightingOf(bus.vehicle.id, bus.vehicle.tripTag, bus) ?? []
   ))
 
-  return { followed, sightings, stop }
+  return { followed, sightings }
 }
 
 /**
  * Each bus as the map draws it: along the course forecasting chained it along, where that's along the line the bus is
  * on, else along its line with no trip to wait for
  */
-export const drawing = (model: Reactive<Model>, followed: Reactive<ReadonlyMap<string, Followed>>, runs: Reactive<Run[]>) => {
+export const drawing = (model: Read<Model>, followed: Read<ReadonlyMap<string, Followed>>, runs: Read<Run[]>) => {
   // A bus followed anew, or by a newer model, is a new object, so its course along its line is drawn once for each
   const along = new WeakMap<Followed, Trajectory | undefined>()
   const alongOf = (bus: Followed) => {

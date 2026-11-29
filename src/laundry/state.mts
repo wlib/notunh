@@ -1,15 +1,17 @@
 // Which room is open, the favorites, every room's counts, and what the open room's machines are doing: reactive
 // values only, no DOM
 
-import { r, watch } from "bruh/reactive"
+import { type Read, r, runIn, watch } from "bruh/reactive"
+import { type Observed, poll } from "bruh/time"
 import { STARRED, pathOf, readStarred, roomAtPath, roomName } from "./rooms.mts"
 import { KINDS, assessRoom, type Kind, type RoomLive, type RoomSummary, type Summaries } from "./infer.mts"
 import { Usual, emptyUsual, slotOf, unpack, type UsualWeek } from "./model.mts"
 import { getJson } from "../shared/json.mts"
-import { type Live, live, poll } from "../shell/poll.mts"
+import { LIVE, reported } from "../shell/observed.mts"
 import { latest } from "../shell/build.mts"
-import { now } from "../shell/lifecycle.mts"
-import { distinct, remembered, toggled } from "../shell/state.mts"
+import { isVisible, now } from "../shell/lifecycle.mts"
+import { toggled } from "../shell/state.mts"
+import { synced } from "../shell/sync.mts"
 import { capture } from "../shell/usage.tsx"
 
 // Each room answers from a 30 s cache, so polling the open one faster would only show the same answer, and every
@@ -23,14 +25,13 @@ const SUMMARIES_POLL_MS = 5 * 60_000
 export const COUNTS_FRESH_MS = 30 * 60_000
 
 /** The hour of the week in Durham, reaching what depends on it only when it changes */
-export const hourOfWeek = distinct(() => slotOf(now.value))
+export const hourOfWeek = r(() => slotOf(now.value))
 
-export const favorites = remembered(STARRED, readStarred, set => [...set])
+const favorite = synced(STARRED, readStarred, set => [...set])
+export const favorites: Read<Set<string>> = favorite
 
-export const toggleFavorite = (id: string) => {
-  favorites.value = toggled(favorites.value, id)
-  capture("laundry_favorite_toggled", { on: favorites.value.has(id) })
-}
+export const toggleFavorite = (id: string) =>
+  void favorite.edit(set => toggled(set, id)).then(next => capture("laundry_favorite_toggled", { on: next.has(id) }))
 
 //#region The open room, at its own path, so a favorite can be bookmarked or opened from the home screen
 
@@ -65,28 +66,33 @@ watch([openRoom], () => {
 
 //#region Live
 
-/** Every room's counts as the collector last saw them, as last answered, and how asking for them is going */
-export const counted = live<Summaries>()
-poll(signal => getJson<Summaries>("/api/laundry/rooms", { signal }), SUMMARIES_POLL_MS, state => counted.value = state)
+/** Every room's counts as the collector last saw them, as last answered while the page is in view, and how asking for them is going */
+export const counted = poll(r(), reported((_, signal) => getJson<Summaries>("/api/laundry/rooms", { signal })), { active: isVisible, every: SUMMARIES_POLL_MS, ...LIVE })
 /** Every room's counts, by id; empty until the first answer */
-export const summaries = r(() => counted.value.value?.rooms ?? {})
+export const summaries = r(() => counted.last.value?.value.rooms ?? {})
 
-/** Each room as last fetched live, by id, and how asking for it is going; rooms not opened yet are missing */
-export const rooms = r<Record<string, Live<RoomLive>>>({})
+/** Each room opened so far as last fetched live, by id, and how asking for it is going; rooms not opened yet are missing */
+export const rooms = r<Record<string, Observed<RoomLive>>>({})
 
 // Only the open room is asked for live, so a visit costs the vendor a request a room opened rather than one a room.
-// What an earlier visit to the room learned stays its evidence until a newer answer comes
+// Each room's poll is kept once opened, asking only while it's open and the page is in view, so what an earlier visit
+// to the room learned stays its evidence until a newer answer comes
 watch([openRoom], () => {
   const id = openRoom.value
-  if (id)
-    return poll(signal => getJson<RoomLive>(`/api/laundry/rooms/${encodeURIComponent(id)}`, { signal }), ROOM_POLL_MS, state => {
-      rooms.value = { ...rooms.value, [id]: { ...rooms.value[id], ...state } }
-    })
+  if (id && !rooms.peek()[id]) {
+    const room = runIn(undefined, () => poll(r(id), reported((id, signal) => getJson<RoomLive>(`/api/laundry/rooms/${encodeURIComponent(id)}`, { signal })), {
+      active: r(() => isVisible.value && openRoom.value === id),
+      every:  ROOM_POLL_MS,
+      ...LIVE
+    }))
+    room.last.peek()
+    rooms.value = { ...rooms.peek(), [id]: room }
+  }
 })
 
 /** A room's counts: from its live answer while that's fresher than the collector's, else the collector's */
 export const summaryOf = (id: string, at: number): RoomSummary | undefined => {
-  const [room, summary] = [rooms.value[id]?.value, summaries.value[id]]
+  const [room, summary] = [rooms.value[id]?.last.value?.value, summaries.value[id]]
   return room && (!summary || room.at >= summary.at) ? assessRoom(room, at).summary : summary
 }
 

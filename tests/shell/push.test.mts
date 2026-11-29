@@ -8,11 +8,11 @@ const NOW = 1_790_000_000
 const KEPT: Kept = {
   id: "r1", from: { lat: 43.13, lon: -70.93, name: "Here" }, to: { lat: 43.14, lon: -70.94, name: "MUB" }, way: "w",
   legs: [{ kind: "walk", walk: 240, to: "Kingsbury Hall" }, { kind: "ride", trip: "t", route: "3", stop: "101", routeName: "3", stopName: "Kingsbury Hall", scheduled: NOW + 900, expected: NOW + 900, isLive: true }, { kind: "walk", walk: 120, to: "MUB" }],
-  start: NOW + 600, end: NOW + 1500, headsUp: 300, state: "set"
+  start: NOW + 600, end: NOW + 1500, headsUp: 300
 }
 
 /** A service worker scope with its notifications, windows, and kept reminders in memory, and what came of it all */
-const world = ({ kept = new Map<string, Kept>([[KEPT.id, KEPT]]), isStoreBroken = false, windows = [] as string[] } = {}) => {
+const world = ({ kept = new Map<string, Kept>([[KEPT.id, KEPT]]), cancelled = new Set<string>(), isStoreBroken = false, windows = [] as string[] } = {}) => {
   const listeners = new Map<string, (event: never) => void>()
   const shown: { title: string, options: NotificationOptions, isOpen: boolean }[] = []
   const opened: string[] = []
@@ -33,16 +33,28 @@ const world = ({ kept = new Map<string, Kept>([[KEPT.id, KEPT]]), isStoreBroken 
     },
     location: { origin: "https://notunh.app" }
   } as PushScope
+  const broken = () => {
+    if (isStoreBroken)
+      throw new Error("The cache is gone")
+  }
+  /** What the push handler did with what's kept, in order */
+  const done: string[] = []
   const store: Store = {
     reminderOf: async id => {
-      if (isStoreBroken)
-        throw new Error("The cache is gone")
-      return kept.get(id)
+      broken()
+      return cancelled.has(id) ? "cancelled" : kept.get(id)
     },
-    keep: async reminder => {
-      if (isStoreBroken)
-        throw new Error("The cache is gone")
-      kept.set(reminder.id, reminder)
+    // As src/reminders/browser/sync.mts keeps a push: the newest as the last, but for one of a visit gone by
+    pushed:     async wake => {
+      broken()
+      done.push(`pushed ${wake.reminder}`)
+      const reminder = kept.get(wake.reminder)
+      if (reminder && !(reminder.queue && wake.at <= reminder.queue.since) && !(reminder.last && wake.at < reminder.last.at))
+        kept.set(wake.reminder, { ...reminder, last: wake })
+    },
+    sync:       async () => {
+      broken()
+      done.push("told")
     }
   }
   startPush(scope, store, () => NOW)
@@ -54,7 +66,7 @@ const world = ({ kept = new Map<string, Kept>([[KEPT.id, KEPT]]), isStoreBroken 
   }
   const push = (data: unknown) =>
     dispatch("push", { data: data === undefined ? null : { json: () => typeof data === "string" ? JSON.parse(data) : data } })
-  return { shown, opened, focused, kept, push, dispatch }
+  return { shown, opened, focused, kept, done, push, dispatch }
 }
 
 const wake = fc.record({
@@ -81,8 +93,8 @@ test("every push shows exactly one notification, whatever it carries and whateve
   ))
 })
 
-test("a reminder's notification is worded on the phone from what the Worker foretold, and replaces the reminder's last one", async () => {
-  const { shown, push } = world()
+test("a reminder's notification is worded on the phone from what the Worker foretold, replaces the reminder's last one, and once shown is kept and the Worker told", async () => {
+  const { shown, done, push } = world()
   await push(pushOf({ v: WAKE_VERSION, reminder: "r1", kind: "due", seen: { time: NOW + 900, band: 120, isLive: true, status: "coming" }, at: NOW }))
   expect(shown[0].title).toBe("Leave in 9 min")
   expect(shown[0].options.body).toContain("MUB 10:38 AM")
@@ -90,6 +102,13 @@ test("a reminder's notification is worded on the phone from what the Worker fore
   await push(pushOf({ v: WAKE_VERSION, reminder: "r1", kind: "over", seen: { time: NOW + 900, band: 120, isLive: false, status: "cancelled" }, at: NOW }))
   expect(shown.map(({ isOpen }) => isOpen)).toEqual([false, true])
   expect(shown[1].title).toBe("Bus 3 may not be coming")
+  expect(done).toEqual(["pushed r1", "told", "pushed r1", "told"])
+})
+
+test("a push of a reminder cancelled here, which the Worker's still to hear of, says it's cancelled", async () => {
+  const { shown, push } = world({ cancelled: new Set(["r1"]) })
+  await push(pushOf({ v: WAKE_VERSION, reminder: "r1", kind: "due", seen: { time: NOW + 900, band: 120, isLive: true, status: "coming" }, at: NOW }))
+  expect(shown.map(({ title }) => title)).toEqual(["Reminder cancelled"])
 })
 
 test("a push of a shape this worker doesn't know shows a plain notification, and a push older than the last shown shows the last again", async () => {

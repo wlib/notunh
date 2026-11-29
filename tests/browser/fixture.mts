@@ -235,3 +235,11 @@ export const startWorker = (dist: string) =>
     })
     child.on("exit", code => reject(new Error(`The Worker exited with ${code}`)))
   })
+
+/** A key of your things as the page keeps it (src/shell/sync.mts): its latest write, sent or still to send, or null */
+export const synced = (page: Page, key: string) =>
+  page.evaluate(async key => {
+    type Kept = { document: { entries: Record<string, { value: unknown } | undefined> } }
+    const kept = await (await (await caches.open("reminders-v1")).match("/prefs.json"))?.json() as Kept | undefined
+    return kept?.document.entries[key]?.value ?? null
+  }, key)

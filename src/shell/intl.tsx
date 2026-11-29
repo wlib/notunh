@@ -10,7 +10,7 @@ import type { BruhChild } from "bruh/browser"
 import { currentUrl } from "bruh/utils/browser"
 import { TIME_ZONE, type Day as CalendarDay } from "../shared/time.mts"
 
-// bruh 2.0.0-beta.5's elements read the reader's languages from the address, which it sets anew on every navigation,
+// bruh 2.0.0-beta.6's elements read the reader's languages from the address, which it sets anew on every navigation,
 // so each element on the page, hundreds in the map's week, makes a new formatter and renders again as a page opens.
 // The address only reaches them when what they read of it changes; drop this once bruh compares what it reads
 const LOCALE_PARAMS = ["locale", "language", "region"]
@@ -84,23 +84,12 @@ export const Distance = ({ meters }: { meters: number }) =>
 export const Count = ({ value }: { value: number }) =>
   <bruh-number locales={locales} number={`${value}`} />
 
-// bruh 2.0.0-beta.5's watch(…, { skipFirst: true }) runs its first time a microtask late and skips that run, so a
-// change made in the same tick it starts in, like these elements' own setup, is lost. Setting their values a
-// microtask later gets through; drop this once bruh's watch is fixed
-const later = <E extends Element,>(element: E, f: (element: E) => void) => {
-  queueMicrotask(() => f(element))
-  return element
-}
-
 /** The words that go with a count, like "1 bus" and "2 buses" */
 const Plural = ({ value, one, other }: { value: number, one: BruhChild, other: BruhChild }) =>
-  later(
-    <bruh-plural locales={locales}>
-      <span slot="one">{one}</span>
-      <span slot="other">{other}</span>
-    </bruh-plural> as HTMLElement,
-    plural => plural.setAttribute("number", `${value}`)
-  )
+  <bruh-plural locales={locales} number={`${value}`}>
+    <span slot="one">{one}</span>
+    <span slot="other">{other}</span>
+  </bruh-plural>
 
 /** A count and what's counted, like "1 course" and "12 courses" */
 export const Counted = ({ value, one, other }: { value: number, one: string, other: string }) =>
@@ -111,10 +100,9 @@ export const Counted = ({ value, one, other }: { value: number, one: string, oth
  * narrow too the commas, "Tue Thu"
  */
 export const List = ({ items, type = "conjunction", style = type === "unit" ? "short" : "long" }: { items: BruhChild[], type?: Intl.ListFormatOptions["type"], style?: Intl.ListFormatOptions["style"] }) =>
-  later(
-    <bruh-list locales={locales} type={type} format-style={style} /> as HTMLElement,
-    list => list.append(...items.map(item => <span>{item}</span>))
-  )
+  <bruh-list locales={locales} type={type} format-style={style}>
+    {items.map(item => <span>{item}</span>)}
+  </bruh-list>
 
 /** Days of the week, 0 for Monday, by their short names: "Sat, Sun", or narrow, as a class's pattern reads, "Tue Thu" */
 export const Weekdays = ({ days, style = "short" }: { days: readonly number[], style?: "short" | "narrow" }) =>

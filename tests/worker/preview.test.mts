@@ -256,12 +256,12 @@ test("an event made here previews at its own page and on the map, and one gone o
   const { env, get } = worker()
   const id = "pin-preview-000000"
   const secret = "secret-of-ana-the-host"
-  const made = await app.fetch(new Request("https://notunh.app/api/pins", {
+  const made = await app.fetch(new Request("https://notunh.app/api/makePin", {
     method: "POST",
-    headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
-    body: JSON.stringify({ device: "ana".padEnd(16, "_"), id, title: "Tea & <cake>", description: "", place: "Memorial Union Building", where: "", times: [{ start: at(16), end: at(17) }], visibility: "link" })
+    headers: { authorization: `Bearer ${"ana".padEnd(16, "_")}.${secret}`, "content-type": "application/json" },
+    body: JSON.stringify([{ id, title: "Tea & <cake>", description: "", place: "Memorial Union Building", where: "", times: [{ start: at(16), end: at(17) }], visibility: "link" }])
   }), env)
-  expect(made.status).toBe(201)
+  expect(made.status).toBe(200)
   for (const path of [`/p/${id}`, `/map/event/${id}`]) {
     const response = await get(path)
     expect(response.headers.get("x-robots-tag"), path).toBe("noindex")

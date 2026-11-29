@@ -6,19 +6,19 @@
 // where the registrar schedules classes there, its classes. Asked as this device, so a verified one hears titles.
 // Reactive values only, no DOM
 
-import { type Reactive, r, watch } from "bruh/reactive"
+import { type Read, type Write, Scope, getScope, r, runIn, watch } from "bruh/reactive"
+import { resource } from "bruh/time"
 import { type Booked, type Known, type RoomsData, type Space, type Span, UNKNOWN, bookingsOf, learned, standingAt } from "../../courses/bookings.mts"
 import { createSpaceSearch, isSameRoom } from "../../courses/spaces.mts"
 import type { Courses } from "../../courses/browser/terms.mts"
 import { bookedOn } from "../../social/browser/api.mts"
 import { type Day, localDay } from "../../shared/time.mts"
-import type { Own } from "../../shell/state.mts"
 
 /** How soon a day, or one room, is asked about again, as the Worker shares a day's answer for ten minutes and a room's for 30 s */
 const DAY_AGAIN_MS  = 5 * 60_000
 const ROOM_AGAIN_MS = 30_000
 
-export const createRooms = ({ rooms, courses }: { rooms: Reactive<RoomsData>, courses: Reactive<Courses | undefined> }, own: Own) => {
+export const createRooms = ({ rooms, courses }: { rooms: Read<RoomsData>, courses: Read<Courses | undefined> }) => {
   const spaces = r(() => rooms.value.spaces)
   /** The spaces the Worker's answers cover, 25Live's */
   const live = r(() => spaces.value.filter(space => space.source === "25live").map(space => space.id))
@@ -33,16 +33,36 @@ export const createRooms = ({ rooms, courses }: { rooms: Reactive<RoomsData>, co
       known.value = new Map(known.peek()).set(booked.day, after)
   }
   // The build's week, and a newer build's as it comes, beneath anything newer already heard
-  own(watch([rooms], () => rooms.value.days.forEach(booked => learn(booked, rooms.value.spaces.map(space => space.id)))))
+  watch([rooms], () => rooms.value.days.forEach(booked => learn(booked, rooms.value.spaces.map(space => space.id))))
 
-  /** When each day, and each room on a day, was last asked about, answered or not, so offline a search doesn't ask on every keystroke */
-  const asked = new Map<string, number>()
+  /**
+   * Each day, and each room on a day, asked about so far: a resource (bruh/time) of when it was last asked, answered
+   * or not, so offline a search doesn't ask on every keystroke, each answer learned as it comes. Each lasts as long as
+   * the rooms' state, or until everything is asked afresh
+   */
+  const owner = getScope() ?? null
+  const asking = new Map<string, { at: Write<number>, scope: Scope }>()
   const askOnce = (day: Day, space: string | undefined, again: number) => {
     const key = `${day}/${space ?? ""}`
-    if (Date.now() - (asked.get(key) ?? -Infinity) < again)
+    const made = asking.get(key)
+    if (made) {
+      if (Date.now() - made.at.peek() >= again)
+        made.at.value = Date.now()
       return
-    asked.set(key, Date.now())
-    bookedOn(day, space).then(booked => booked && learn(booked, space === undefined ? live.peek() : [space]), () => {})
+    }
+    const at = r(Date.now())
+    const scope = new Scope(owner)
+    asking.set(key, { at, scope })
+    runIn(scope, () => {
+      const answer = resource(at, () => bookedOn(day, space))
+      watch([answer.last], () => {
+        const booked = answer.last.value?.value
+        if (booked)
+          learn(booked, space === undefined ? live.peek() : [space])
+      })
+      // Asked now, not once something reads it
+      answer.last.peek()
+    })
   }
 
   /** Asks the Worker about a day, unless it was asked lately */
@@ -56,8 +76,11 @@ export const createRooms = ({ rooms, courses }: { rooms: Reactive<RoomsData>, co
   }
 
   /** Forgets what's been asked, so the next look asks again, as once this device's email is verified it's told more */
-  const askAfresh = () =>
-    asked.clear()
+  const askAfresh = () => {
+    for (const { scope } of asking.values())
+      scope.dispose()
+    asking.clear()
+  }
 
   /** What's known of a day, followed */
   const roomsOn = (day: Day) =>

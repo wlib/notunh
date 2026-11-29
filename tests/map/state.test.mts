@@ -65,6 +65,7 @@ const load = async ({ at = NOON, saved = {} as Record<string, unknown>, permissi
   const umo: { vehicles?: () => Promise<Vehicle[]> } = { vehicles: isUmoUp ? async () => [] : undefined }
   vi.stubGlobal("isSecureContext", true)
   vi.stubGlobal("navigator", {
+    locks:       page.locks,
     geolocation: { watchPosition: (callback: PositionCallback) => (take = callback, 1), clearWatch: () => {} },
     permissions: { query: async () => ({ state: permission }) }
   })
@@ -114,6 +115,7 @@ const load = async ({ at = NOON, saved = {} as Record<string, unknown>, permissi
     umo,
     replaceState,
     storage: page.storage,
+    cached:  page.cached,
     setVisibility: async (state: DocumentVisibilityState) => {
       page.setVisibility(state)
       await vi.advanceTimersByTimeAsync(0)
@@ -200,8 +202,8 @@ test("live updates are down once Umo has been quiet for 30 s while the page is i
       expect(state.isLiveDown.peek()).toBe(wasDown)
       await vi.advanceTimersByTimeAsync(after)
 
-      const ticked = NOON + Math.floor((Date.now() - NOON) / TICK) * TICK
-      const now = Math.max(ticked, resumed)
+      // Back in view, the clock reads at once and ticks every 15 s from then
+      const now = resumed + Math.floor((Date.now() - resumed) / TICK) * TICK
       expect(state.isLiveDown.peek()).toBe(wasDown || now - Math.max(updated, resumed) > 30_000)
 
       state.umo.vehicles = async () => [bus("a")]
@@ -586,17 +588,24 @@ test("newer code's data the code running can't read leaves the data as it is, fo
   expect(state.feed.peek().version).toBe("test")
 })
 
-test("parking loads with the page, and your permit is kept on this device", async () => {
+test("parking loads with the page, and your permit is kept on this device, one kept before your things were one document included", async () => {
   const state = await load({ saved: { "parking-permit": "faculty" } })
+  // Your things are read the first time something shows one of them, and shown once read
+  expect(state.permit.value).toBeUndefined()
   await vi.advanceTimersByTimeAsync(0)
   expect(state.parking.value.areas.map(area => area.id)).toEqual(["B"])
   expect(state.permit.value).toBe("faculty")
-  state.permit.value = { resident: "E" }
+  /** The permit as the document kept here has it last written */
+  const kept = () =>
+    (state.cached("reminders-v1", "/prefs.json") as { document: { entries: Record<string, { value: unknown }> } }).document.entries["parking-permit"]?.value
+  state.setPermit({ resident: "E" })
   await vi.advanceTimersByTimeAsync(0)
-  expect(JSON.parse(state.storage.get("parking-permit")!)).toEqual({ resident: "E" })
-  state.permit.value = undefined
+  expect(state.permit.value).toEqual({ resident: "E" })
+  expect(kept()).toEqual({ resident: "E" })
+  state.setPermit(undefined)
   await vi.advanceTimersByTimeAsync(0)
-  expect(JSON.parse(state.storage.get("parking-permit")!)).toBeNull()
+  expect(kept()).toBeNull()
+  expect(state.permit.value).toBeUndefined()
 })
 
 test("only the page shown marks where it is on the map, so a page left behind, still ticking, never moves the map", async () => {

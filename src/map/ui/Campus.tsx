@@ -11,7 +11,7 @@
 // shows too, near its top while a hall is serving or about to, and the search for food, each hall's row there going
 // straight to its menu (DiningSoon, DiningResults)
 
-import { type DerivativeNode, r } from "bruh/reactive"
+import { type Read, r } from "bruh/reactive"
 import type { BruhChild } from "bruh/browser"
 import { type Status, wallDate } from "../../dining/hours.mts"
 import { highlights } from "../../dining/menus.mts"
@@ -22,7 +22,6 @@ import { courseOf } from "../../courses/course.mts"
 import { options } from "../../parking/model.mts"
 import { localDay } from "../../shared/time.mts"
 import { ClockTime, Count, Counted, Day, Minutes } from "../../shell/intl.tsx"
-import { distinct } from "../../shell/state.mts"
 import { Icon } from "../../shell/ui.tsx"
 import type { Page } from "../link.mts"
 import type { HallNow, Laundry } from "../state/campus.mts"
@@ -116,7 +115,7 @@ export const DiningSoon = ({ halls }: { halls: HallNow[] }) =>
 const FOOD_WORDS = ["dining", "menus", "food", "eating", "meals", "breakfast", "brunch", "lunch", "dinner"]
 
 /** The halls for a search that means food, each row its menu, open or not */
-export const DiningResults = ({ query }: { query: DerivativeNode<string> }) =>
+export const DiningResults = ({ query }: { query: Read<string> }) =>
   r(() => {
     const words = query.value.trim().toLocaleLowerCase().split(/\s+/)
     const isFood = words.some(word => word.length >= 3 && FOOD_WORDS.some(food => food.startsWith(word)))
@@ -193,7 +192,7 @@ const RoomStar = ({ id, name }: { id: string, name: string }) =>
     type="button"
     class="star"
     aria-label={`${name} is my hall`}
-    aria-pressed={r(() => String(state.starredRooms.value.has(id)))}
+    aria-pressed={r(() => state.starredRooms.value.has(id) ? "true" : "false")}
     onclick={() => state.toggleStarred(id)}
   >
     <Icon name="star" />
@@ -358,7 +357,7 @@ const ClassesFact = () =>
  * fit your permit, or with none, how many are free and how many paid. Made again once a minute, not each second
  */
 const ParkingFact = () => {
-  const minute = distinct(() => Math.floor(nowMs() / 60_000))
+  const minute = r(() => Math.floor(nowMs() / 60_000))
   return r(() => {
     const { areas } = state.parking.value
     if (!areas.length)

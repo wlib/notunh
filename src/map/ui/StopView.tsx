@@ -48,7 +48,7 @@ export const Soon = ({ time }: { time: number }) =>
 /** A stop's departures, a line per route: its badge, where it's headed, and its next times, live where a bus is followed */
 export const Arrivals = ({ stop }: { stop: number }) => {
   const departures = departuresFrom(stop)
-  return r(() => {
+  return () => {
     if (!departures.value.length)
       return <p class="muted">No buses in the next few hours.</p>
     return (
@@ -72,11 +72,11 @@ export const Arrivals = ({ stop }: { stop: number }) => {
         <p class="view-foot muted"><span class="dot" /> Live from the bus, the rest from the schedule or how often buses come</p>
       </>
     )
-  })
+  }
 }
 
 export const StopView = ({ id }: { id: string }) =>
-  r(() => {
+  () => {
     const index = state.feed.value.stops.findIndex(stop => stop.id === id)
     const stop = state.feed.value.stops[index]
     if (!stop)
@@ -90,4 +90,4 @@ export const StopView = ({ id }: { id: string }) =>
       </div>
       <Arrivals stop={index} />
     </>
-  })
+  }

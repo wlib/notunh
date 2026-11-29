@@ -164,3 +164,45 @@ export const check = (before: Watched, seen: Seen | undefined, now: number): { w
     return { watched: ended(before) }
   return { watched: { ...before, next: now + FOLLOW } }
 }
+
+//#region What's shared with the Worker
+
+/** The push services browsers subscribe with: Apple's, Google's, Mozilla's, and Microsoft's, so nothing else is posted to */
+const PUSH_HOSTS = /^(?:[\w-]+\.)*(?:push\.apple\.com|fcm\.googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com)$/
+
+const Base64Url = v.pipe(v.string(), v.regex(/^[\w-]+$/))
+
+/** A browser's push subscription, as PushSubscription.toJSON() gives it, at a push service's address */
+export const Subscription = v.object({
+  endpoint: v.pipe(v.string(), v.maxLength(2000), v.url(), v.check(url => {
+    const { protocol, hostname } = new URL(url)
+    return protocol === "https:" && PUSH_HOSTS.test(hostname)
+  }, "A push service's address")),
+  keys: v.object({ p256dh: v.pipe(Base64Url, v.maxLength(200)), auth: v.pipe(Base64Url, v.maxLength(200)) })
+})
+export type Subscription = v.InferOutput<typeof Subscription>
+
+/** A reminder's id, as the phone makes it */
+export const ID = v.pipe(v.string(), v.regex(/^[\w-]{1,64}$/))
+
+/** The watches a device has set, by its reminders' ids: all the Worker and the phone share of them */
+export type Watches = Record<string, Watch>
+
+/** What a phone asks of its watches: one set under a reminder's id, in place of any there, or the one there cancelled */
+export const Command = v.variant("kind", [
+  v.object({ kind: v.literal("set"), id: ID, watch: Watch }),
+  v.object({ kind: v.literal("cancel"), id: ID })
+])
+export type Command = v.InferOutput<typeof Command>
+
+/**
+ * The watches once a command has taken effect: the one transition, which the phone shows its unsent commands with
+ * (src/reminders/browser/store.mts) and the device's Reminders object decides with, after its own rules
+ * (worker/reminders.mts)
+ */
+export const commanded = (watches: Watches, command: Command): Watches =>
+  command.kind === "set"
+    ? { ...watches, [command.id]: command.watch }
+    : Object.fromEntries(Object.entries(watches).filter(([id]) => id !== command.id))
+
+//#endregion

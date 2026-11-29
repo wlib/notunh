@@ -1,7 +1,7 @@
 import { test, expect } from "vitest"
 import fc from "fast-check"
 import {
-  type Kept, type Leg, type Reminder, HEADS_UP, HEADS_UPS, MAX_LEAD, MIN_LEAD, NOT_LIVE, STATES, TOO_SOON,
+  type Kept, type Leg, type Reminder, HEADS_UP, HEADS_UPS, MAX_LEAD, MIN_LEAD, NOT_LIVE, TOO_SOON,
   delayOf, firstRide, isCurrent, isTooSoon, leadTime, leaveAt, meaningOf, reminderOf, replanned, textOf, walkOf, watchOf
 } from "../../src/reminders/reminder.mts"
 import { type Wake, KINDS, WAKE_VERSION, pushOf } from "../../src/reminders/watch.mts"
@@ -44,8 +44,7 @@ const reminder: fc.Arbitrary<Kept> = fc.record({
   end:     fc.integer({ min: NOW, max: NOW + 9000 }),
   by:      fc.option(fc.integer({ min: NOW, max: NOW + 9000 }), { nil: undefined }),
   headsUp: fc.constantFrom(...HEADS_UPS),
-  margin:  fc.option(fc.integer({ min: -600, max: 3600 }), { nil: undefined }),
-  state:   fc.constantFrom(...STATES)
+  margin:  fc.option(fc.integer({ min: -600, max: 3600 }), { nil: undefined })
 }).map(({ by, margin, ...rest }) => ({ ...rest, ...by !== undefined && { by }, ...margin !== undefined && { margin } }))
 
 const wake: fc.Arbitrary<Wake> = fc.record({
@@ -186,12 +185,11 @@ test("bus in 10 min, 8 min walk, 1 min band: the phone wakes at least the heads-
   expect(isTooSoon({ start: NOW + 600 + HEADS_UP + TOO_SOON + 1, headsUp: HEADS_UP }, NOW)).toBe(false)
 })
 
-test("a reminder is listed while its trip is still to end and it isn't being cancelled, and once either is past it's not", () => {
+test("a reminder is listed while its trip is still to end, and once that's past it's not", () => {
   fc.assert(fc.property(reminder, fc.integer({ min: NOW - 600, max: NOW + 10_000 }), (kept, now) => {
-    expect(isCurrent(kept, now)).toBe(kept.state !== "cancelling" && kept.end > now)
-    expect(isCurrent({ ...kept, state: "cancelling" }, now)).toBe(false)
-    expect(isCurrent({ ...kept, state: "set" }, kept.end)).toBe(false)
-    expect(isCurrent({ ...kept, state: "set" }, kept.end - 1)).toBe(true)
+    expect(isCurrent(kept, now)).toBe(kept.end > now)
+    expect(isCurrent(kept, kept.end)).toBe(false)
+    expect(isCurrent(kept, kept.end - 1)).toBe(true)
   }))
 })
 
@@ -226,7 +224,7 @@ test("the margin is the least of each change's slack and of what's left before `
   expect(reminderOf(feed, change, "r1", NOW, { by: change.end + 7200 }).margin).toBe(slack)
   expect(reminderOf(feed, shapes.bus, "r1", NOW).margin).toBeUndefined()
 
-  const kept: Kept = { ...reminderOf(feed, change, "r1", NOW), state: "set" }
+  const kept: Kept = { ...reminderOf(feed, change, "r1", NOW) }
   const pushed = (delay: number) => textOf({ v: WAKE_VERSION, reminder: "r1", kind: "due", seen: { time: first.start + delay, band: 60, isLive: true, status: "coming" }, at: NOW }, kept, first.start - 1200)
   expect(delayOf(kept, first.start + slack)).toEqual({ delay: slack, holds: true })
   expect(delayOf(kept, first.start + slack + 1)).toEqual({ delay: slack + 1, holds: false })
@@ -234,7 +232,7 @@ test("the margin is the least of each change's slack and of what's left before `
   expect(pushed(slack).body).not.toContain("open notunh")
   expect(pushed(slack + 60).body).toContain("may miss the")
   expect(pushed(slack + 60).body).toContain("Open notunh")
-  const late: Kept = { ...reminderOf(feed, shapes.bus, "r1", NOW, { by: shapes.bus.end + 120 }), state: "set" }
+  const late: Kept = { ...reminderOf(feed, shapes.bus, "r1", NOW, { by: shapes.bus.end + 120 }) }
   expect(textOf({ v: WAKE_VERSION, reminder: "r1", kind: "due", seen: { time: first.start + 300, band: 60, isLive: true, status: "coming" }, at: NOW }, late, NOW).body).toContain("may be late for")
 })
 
@@ -258,11 +256,6 @@ test("every push says something, a walk-only one names the walk, and where the t
       return
     expect(pushOf(wake)).not.toContain(reminder.to.name)
     expect(JSON.stringify(watchOf(reminder))).not.toContain(reminder.to.name)
-    // One cancelled here, which the Worker hasn't heard of yet, says so rather than when to leave
-    if (reminder.state === "cancelling") {
-      expect(title).toBe("Reminder cancelled")
-      return
-    }
     expect(body).toContain(reminder.to.name)
     const meaning = meaningOf(wake)
     if (meaning.kind === "missing" || meaning.kind === "lost")
@@ -277,7 +270,7 @@ test("every push says something, a walk-only one names the walk, and where the t
   const kept: Kept = {
     id: "r1", from: { lat: 0, lon: 0, name: "Here" }, to: { lat: 0, lon: 0, name: "MUB" }, way: "w",
     legs: [{ kind: "walk", walk: 240, to: "Kingsbury Hall" }, { kind: "ride", trip: TRIP, route: "3", stop: "101", routeName: "3", stopName: "Kingsbury Hall", scheduled: NOW + 540, expected: NOW + 600, isLive: true }, { kind: "walk", walk: 120, to: "MUB" }],
-    start: NOW + 300, end: NOW + 1200, headsUp: HEADS_UP, state: "set"
+    start: NOW + 300, end: NOW + 1200, headsUp: HEADS_UP
   }
   expect(textOf({ v: WAKE_VERSION, reminder: "r1", kind: "update", seen: { time: NOW + 900, band: 120, isLive: true, status: "coming" }, at: NOW }, kept, NOW)).toEqual({
     title: "Bus 3 now 10:28 AM",
@@ -305,7 +298,7 @@ test("every push says something, a walk-only one names the walk, and where the t
 
 test("a trip planned again takes its own way where that's still offered, else the best, but none that misses its time to be there by, as the ways fall back to leaving now, nor one too soon to be reminded of", () => {
   const { bus, change } = shapes
-  const kept = (itinerary: Itinerary, by?: number): Kept => ({ ...reminderOf(feed, itinerary, "r1", NOW, { headsUp: 900, by }), state: "set" })
+  const kept = (itinerary: Itinerary, by?: number): Kept => ({ ...reminderOf(feed, itinerary, "r1", NOW, { headsUp: 900, by }) })
   expect(replanned(feed, kept(change), [bus, change], NOW)).toMatchObject({ id: "r1", way: wayKey(change), headsUp: 900 })
   expect(replanned(feed, kept(change), [bus], NOW)?.way).toBe(wayKey(bus))
   expect(replanned(feed, kept(bus), [], NOW)).toBeUndefined()

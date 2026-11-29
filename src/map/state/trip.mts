@@ -16,7 +16,8 @@ import type { createLocation } from "./location.mts"
 import type { createLive } from "./live.mts"
 import type { createRiding } from "./riding.mts"
 import { today } from "../../shell/lifecycle.mts"
-import { type Own, distinct, remembered, store, stored } from "../../shell/state.mts"
+import { store, stored } from "../../shell/state.mts"
+import { synced } from "../../shell/sync.mts"
 import { byPattern } from "./ways.mts"
 import { hhmm, nextAt } from "../../shared/time.mts"
 
@@ -31,8 +32,6 @@ export type Goal = Place & { by: string }
 const isGoal = (value: unknown): value is Goal =>
   isPlace(value) && /^\d\d:\d\d$/.test(String((value as { by?: unknown }).by))
 
-/** Where the trips saved here are kept */
-const GOALS = "map-goals"
 
 // The trip being planned is kept for the rest of the day, so the page reloading, as it does after a while away,
 // picks it back up. That it's kept at all, planned or not, is how the home page knows this device has had the map
@@ -45,12 +44,11 @@ export type LegPath = Pick<Walk, "coordinates" | "via">
 
 /**
  * The trip being planned, from and to where, its itineraries, and you along it, kept for the rest of the day. A link
- * to a building in the page's address plans a trip there. own is given what stops it
+ * to a building in the page's address plans a trip there. It's kept and followed until its scope is disposed
  */
 export const createTrip = (
   { feed, walks, buildings, gazetteer, now, runs, riding, location, currentLocation, locationProblem }:
-    MapData & ReturnType<typeof createLocation> & ReturnType<typeof createLive> & ReturnType<typeof createRiding>,
-  own: Own
+    MapData & ReturnType<typeof createLocation> & ReturnType<typeof createLive> & ReturnType<typeof createRiding>
 ) => {
   const trip: { day?: unknown, from?: unknown, to?: unknown, by?: unknown, selected?: unknown } = Object(stored(TRIP))
   const isTripToday = trip.day === today.peek()
@@ -61,9 +59,9 @@ export const createTrip = (
   const by = r(isTripToday && typeof trip.by === "number" && trip.by > now.peek() ? trip.by : undefined)
   /** The wayKey of the chosen itinerary, which stays chosen as its times change and as you walk, or "walk" */
   const selected = r(isTripToday && typeof trip.selected === "string" ? trip.selected : undefined)
-  own(watch(() => {
+  watch(() => {
     store(TRIP, { day: today.peek(), from: from.value, to: to.value, by: by.value, selected: selected.value })
-  }))
+  })
 
   /**
    * The ways there by bus from a place to another, as of now: the best leaving now, or with a time to get there by,
@@ -84,7 +82,7 @@ export const createTrip = (
 
   // Cards only rerender when something they show changes: the trips, their times to the minute, or how live they are.
   // A newer timetable's runs are new objects, so its itineraries come through though they read the same
-  const itineraries = distinct(
+  const itineraries = r(
     (): Itinerary[] => {
       if (!from.value || !to.value)
         return []
@@ -93,7 +91,7 @@ export const createTrip = (
       shown = { from: from.value, to: to.value, by: by.value, options, isWalkFirst: isSameTrip ? shown.isWalkFirst : undefined }
       return options
     },
-    (a, b) => a.length === b.length && a.every((itinerary, i) => isSameItinerary(itinerary, b[i]))
+    { isEqual: (a, b) => a.length === b.length && a.every((itinerary, i) => isSameItinerary(itinerary, b[i])) }
   )
 
   /** The itineraries by the way they go, one card each, its other departures a line under it */
@@ -156,7 +154,7 @@ export const createTrip = (
 
   // Each fix follows you along the walk from you. The itinerary is read without depending on it, as you moving replans
   // that walk. Off it for a few fixes in a row, a new way is planned from where you are, and followed afresh
-  own(watch([location], () => {
+  watch([location], () => {
     const fix = location.value
     if (!fix)
       return
@@ -167,15 +165,15 @@ export const createTrip = (
     const was = you.peek()
     if (!was || isOff || distance(was, fix) >= REPLAN_M)
       you.value = { lat: fix.lat, lon: fix.lon, name: "Your location", isYou: true }
-  }))
+  })
 
   // A trip from or to you moves with you, except while you're on a bus, which a plan from where you are would have
   // you get off
   for (const place of [from, to])
-    own(watch([you, riding], () => {
+    watch([you, riding], () => {
       if (place.peek()?.isYou && you.value && !riding.peek())
         place.value = you.value
-    }))
+    })
 
   /** Each leg of the itinerary as the map draws it, with the walk from you only from where you've got to */
   const legPaths = r((): LegPath[] => {
@@ -217,7 +215,10 @@ export const createTrip = (
   const visiting = r<Visit>()
 
   /** The trips saved, each a place and a time of day to be there by */
-  const goals = remembered<Goal[]>(GOALS, stored => Array.isArray(stored) ? stored.filter(isGoal) : [])
+  const goals = synced<Goal[]>("map-goals", stored => Array.isArray(stored) ? stored.filter(isGoal) : [])
+  /** Whether two goals are one: to the same place by the same time */
+  const isSameGoal = (a: Goal, b: Goal) =>
+    a.name === b.name && a.by === b.by
 
   /** Whether the trip planned, to somewhere by a time, is saved */
   const isGoalSaved = r(() => to.value !== undefined && by.value !== undefined && goals.value.some(goal => goal.name === to.value!.name && goal.by === hhmm(by.value! * 1000)))
@@ -228,11 +229,12 @@ export const createTrip = (
     if (!place || by.peek() === undefined)
       return
     const saved: Goal = { lat: place.lat, lon: place.lon, name: place.name, by: hhmm(by.peek()! * 1000) }
-    goals.value = [saved, ...goals.peek().filter(goal => !(goal.name === saved.name && goal.by === saved.by))]
+    void goals.edit(goals => [saved, ...goals.filter(goal => !isSameGoal(goal, saved))])
   }
 
+  // By value, as what's stored is read afresh for each edit
   const forgetGoal = (goal: Goal) =>
-    goals.value = goals.peek().filter(other => other !== goal)
+    void goals.edit(goals => goals.filter(other => !isSameGoal(other, goal)))
 
   /** Plans a saved trip again: from where you are, there by its time as it next comes */
   const openGoal = (goal: Goal) => {
@@ -306,10 +308,10 @@ export const createTrip = (
   }
 
   // A trip to elsewhere is no longer for the visit
-  own(watch([to], () => {
+  watch([to], () => {
     if (visiting.peek() && to.value?.name !== visiting.peek()!.destination.place)
       visiting.value = undefined
-  }))
+  })
 
   // Start from the current location if the user already allowed it. Otherwise don't keep a trip from or to where you
   // were, as there's no following you from there. Browsers without the permissions API keep it until you next locate

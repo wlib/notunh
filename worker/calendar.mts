@@ -19,7 +19,7 @@
 // bound, and none is. Under `wrangler dev` or the tests' Node server such a name would be reached
 
 import { Hono } from "hono/tiny"
-import type { Context } from "hono"
+import type { Context, MiddlewareHandler } from "hono"
 import { sValidator } from "@hono/standard-validator"
 import * as v from "valibot"
 import curated from "../src/social/curated.json"
@@ -38,12 +38,26 @@ import { describeIssues } from "../src/shared/json.mts"
 import { FeedToken } from "../src/shared/sync.mts"
 import type { Env } from "./env.mts"
 import { siteOf } from "./site.mts"
-import { isVerifiedPerson, kept, limited, personOfFeed, pinsOf, publicPin } from "./social.mts"
+import { isVerifiedPerson, kept, personOfFeed, pinsOf, publicPin } from "./social.mts"
 import { storedFinals } from "./finals.mts"
+import { type Call, limit } from "./procedure.mts"
 
 type Worker = { Bindings: Env }
 
 export const calendars = new Hono<Worker>()
+
+/** Only so many asks a minute from one address, as the procedures are (procedure.mts) */
+const limited: MiddlewareHandler<Worker> = async (c, next) => {
+  try {
+    await limit(c as unknown as Call, "Too much from here at once; try again in a minute")
+  }
+  catch (error) {
+    if (error instanceof Response)
+      return error
+    throw error
+  }
+  return next()
+}
 
 /** How often a calendar app is asked to read a file it's subscribed to again */
 const REFRESH = "PT6H"

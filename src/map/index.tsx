@@ -4,6 +4,7 @@ import "../shell/index.mts"
 import "./index.css"
 
 import { r, untrack, watch } from "bruh/reactive"
+import { mount } from "bruh/browser"
 import { createMap } from "./render/map.mts"
 import { startMap } from "./state/map.mts"
 import { AppTitle } from "../shell/ui.tsx"
@@ -16,7 +17,6 @@ import { RideSuggestion } from "./ui/BusView.tsx"
 import { editing } from "./ui/Search.tsx"
 import { makeSheet, raise } from "./ui/sheet.mts"
 import { capture } from "../shell/usage.tsx"
-import { distinct } from "../shell/state.mts"
 import { isSameView } from "./link.mts"
 import { nameAt } from "../places/gazetteer.mts"
 import { coarseName } from "../places/coarse.mts"
@@ -38,51 +38,55 @@ if (!page.peek() && isAsked)
 else if (!page.peek() && to.peek())
   state.amend({ kind: "directions" })
 
-const grabber = <button type="button" class="grabber" /> as HTMLElement
-
 /** The page shown, the same one while parking's fields change what it's asked for, so they keep their focus */
-const shownPage = distinct(() => page.value, isSameView)
+const shownPage = r(() => page.value, { isEqual: isSameView })
 const isPage = r(() => shownPage.value !== undefined)
 
-// The map's title and how live the buses are, which opens them, or with a page shown, Back to what it was opened
-// from, which the sheet lowered still shows
-const header =
-  <header class="panel-header">
-    <span class="panel-title" hidden={isPage}>
-      <AppTitle page="Map" />
-      <button type="button" class="status-button" onclick={() => state.go({ kind: "buses" })}><Status /> ›</button>
-    </span>
-    <button type="button" class="back" hidden={r(() => !isPage.value)} aria-label={r(() => `Back to ${backTo.value}`)} onclick={() => state.back()}>
-      <span aria-hidden="true">‹</span> {backTo}
-    </button>
-  </header> as HTMLElement
-
-// The body, all of the panel that scrolls, under its grabber and header. The home stays put beneath a page, hidden,
-// so the search and the week are as they were once Back returns to them
-const body =
-  <div class="panel-body">
-    <div class="panel-content">
-      <RideSuggestion />
-      <div hidden={isPage}><Home /></div>
-      {/* Only another page replaces the one shown: what a view reads as it's made, like the clock, is its own to follow */}
-      {r(() => {
-        const page = shownPage.value
-        return page && untrack(() => <PageView page={page} />)
-      })}
-    </div>
-  </div> as HTMLElement
-
-const Panel = () =>
-  <aside class="panel">
-    {grabber}
-    {header}
-    {body}
-    <Toast />
-  </aside>
-
 const mapElement = <div class="map" /> as HTMLElement
-const panel = <Panel /> as HTMLElement
-document.getElementById("app")!.replaceChildren(mapElement, panel)
+const grabber = <button type="button" class="grabber" /> as HTMLElement
+let header!: HTMLElement
+let body!: HTMLElement
+let panel!: HTMLElement
+
+// The map and its panel, mounted, so what a page's view started stops once another page takes its place
+mount(document.getElementById("app")!, () => {
+  // The map's title and how live the buses are, which opens them, or with a page shown, Back to what it was opened
+  // from, which the sheet lowered still shows
+  header =
+    <header class="panel-header">
+      <span class="panel-title" hidden={isPage}>
+        <AppTitle page="Map" />
+        <button type="button" class="status-button" onclick={() => state.go({ kind: "buses" })}><Status /> ›</button>
+      </span>
+      <button type="button" class="back" hidden={r(() => !isPage.value)} aria-label={r(() => `Back to ${backTo.value}`)} onclick={() => state.back()}>
+        <span aria-hidden="true">‹</span> {backTo}
+      </button>
+    </header>
+
+  // The body, all of the panel that scrolls, under its grabber and header. The home stays put beneath a page, hidden,
+  // so the search and the week are as they were once Back returns to them
+  body =
+    <div class="panel-body">
+      <div class="panel-content">
+        <RideSuggestion />
+        <div hidden={isPage}><Home /></div>
+        {/* Only another page replaces the one shown: what a view reads as it's made, like the clock, is its own to follow */}
+        {() => {
+          const page = shownPage.value
+          return page && untrack(() => <PageView page={page} />)
+        }}
+      </div>
+    </div>
+
+  panel =
+    <aside class="panel">
+      {grabber}
+      {header}
+      {body}
+      <Toast />
+    </aside>
+  return [mapElement, panel]
+})
 
 const sheet = makeSheet(panel, grabber, header, body, { hasPage: () => isPage.peek(), back: state.back })
 // How far down the page shown is, for the history to keep as another opens over it
@@ -99,22 +103,21 @@ watch(() => {
 
 // A trip planned is counted once both its ends are chosen, but not again as one from or to you moves with you, nor
 // for one kept from earlier. Its ends are counted as coarse places, and it's sent unlinked (src/shell/events.mts)
-const ends = distinct(() => from.value && to.value && `${from.value.name}\n${to.value.name}`)
+const ends = r(() => from.value && to.value && `${from.value.name}\n${to.value.name}`)
 let planned = ends.peek()
 watch([ends], () => {
   if (ends.value && ends.value !== planned) {
     const named = [...buildings.peek(), ...feed.peek().stops]
     const at = Date.now()
     const [fromName, toName] = [from.peek()!, to.peek()!].map(end => coarseName(end, named, feed.peek().stops))
-    // A task later, once the itineraries, which follow the ends a microtask late as this does, are the trip's
-    setTimeout(() => capture("trip_planned", {
+    capture("trip_planned", {
       from:         fromName,
       to:           toName,
       hour_of_week: weekday(localDay(at)) * 24 + localHour(at),
       itineraries:  itineraries.peek().length,
       rides_bus:    itinerary.peek()?.legs.some(leg => leg.kind === "ride") ?? false,
       walk_only:    !itineraries.peek().length
-    }))
+    })
   }
   planned = ends.value
 })

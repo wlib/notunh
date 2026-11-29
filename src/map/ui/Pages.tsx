@@ -13,7 +13,7 @@
 // sections, and of a room 25Live doesn't book its classes, which never make it free
 
 import type { BruhChild } from "bruh/browser"
-import { type DerivativeNode, type Reactive, type SourceNode, r, untrack, watch } from "bruh/reactive"
+import { type Read, type Write, r, untrack, watch } from "bruh/reactive"
 import type { Page } from "../link.mts"
 import { urlOf } from "../link.mts"
 import { state } from "../state/map.mts"
@@ -107,8 +107,8 @@ export const DayName = ({ day }: { day: string }) => {
  * picker, which shows the value given whatever was picked in it before. Named, it's a form's field
  */
 export const PickChip = ({ type, name, label, value, min, max, isPressed, onpick, children }: {
-  type: "date" | "time", name?: string, label: string, value: Reactive<string>, min?: string, max?: string,
-  isPressed?: Reactive<boolean>, onpick: (value: string) => void, children: BruhChild
+  type: "date" | "time", name?: string, label: string, value: Read<string>, min?: string, max?: string,
+  isPressed?: Read<boolean>, onpick: (value: string) => void, children: BruhChild
 }) => {
   const input: HTMLInputElement =
     <input
@@ -131,7 +131,7 @@ export const PickChip = ({ type, name, label, value, min, max, isPressed, onpick
 }
 
 /** Today, tomorrow, or any other day up to a last, as chips, the other day picked natively; named, it's a form's field */
-export const DayChips = ({ day, last, name, onpick }: { day: SourceNode<CalendarDay>, last?: CalendarDay, name?: string, onpick?: () => void }) => {
+export const DayChips = ({ day, last, name, onpick }: { day: Write<CalendarDay>, last?: CalendarDay, name?: string, onpick?: () => void }) => {
   const today = localDay(nowMs())
   const tomorrow = addDays(today, 1)
   const pick = (picked: CalendarDay) => {
@@ -227,7 +227,7 @@ export const Head = ({ kind, title, name, poster }: { kind?: BruhChild, title: s
 }
 
 /** A row of a page's list: when, what and where, and how it stands, which a tap opens, and beside it what else it offers */
-export const Row = ({ time, what, sub, standing, onclick, aside, class: className }: { time?: BruhChild, what: BruhChild, sub?: BruhChild, standing?: BruhChild, onclick?: () => void, aside?: BruhChild, class?: string | Reactive<string | undefined> }) => {
+export const Row = ({ time, what, sub, standing, onclick, aside, class: className }: { time?: BruhChild, what: BruhChild, sub?: BruhChild, standing?: BruhChild, onclick?: () => void, aside?: BruhChild, class?: string | Read<string | undefined> }) => {
   const Tag = onclick ? "button" : "div"
   return <li class={className}>
     <Tag class="row" {...onclick && { type: "button" as const, onclick }}>
@@ -423,7 +423,7 @@ const SectionView = ({ courses, term, section }: { courses: Courses, term: Term,
       })}
       <div class="view-actions">
         {r(() => next.value?.place && <button type="button" class="button primary" onclick={() => directions(next.peek() && visitOf(next.peek()!), codeOf(section))}>Directions</button>)}
-        <button type="button" class="button" aria-pressed={r(() => String(saved.value))} onclick={() => saved.peek() ? state.unsave(found) : state.save(found)}>
+        <button type="button" class="button" aria-pressed={r(() => saved.value ? "true" : "false")} onclick={() => saved.peek() ? state.unsave(found) : state.save(found)}>
           {r(() => saved.value ? "Saved" : "Save")}
         </button>
         <button type="button" class="button" onclick={() => share(codeOf(section))}>Share</button>
@@ -502,7 +502,7 @@ const PersonView = ({ courses, person }: { courses: Courses, person: Person }) =
  * What a page offers for the visit it leads with: when to be there, Directions with when to leave for that, whatever
  * else goes beside it, and Remind, which shares the offset
  */
-const VisitActions = ({ visit, offset, what, children }: { visit: Visit, offset: SourceNode<number>, what: string, children?: BruhChild }) =>
+const VisitActions = ({ visit, offset, what, children }: { visit: Visit, offset: Write<number>, what: string, children?: BruhChild }) =>
   <>
     <ArrivalOffset offset={offset} at={visit.arriveBy} />
     <div class="view-actions">
@@ -519,7 +519,7 @@ const VisitActions = ({ visit, offset, what, children }: { visit: Visit, offset:
   </>
 
 /** A person's next class: when, where, and what to do about getting there */
-const NextClass = ({ next, offset }: { next: CourseEvent & { section: Section }, offset: SourceNode<number> }) => {
+const NextClass = ({ next, offset }: { next: CourseEvent & { section: Section }, offset: Write<number> }) => {
   const visit = visitOf(next)
   const minutesAway = Math.round((next.start - nowMs()) / 60_000)
   return (
@@ -581,7 +581,7 @@ export const FinalRow = ({ yours: { term, section, final, event, clashes } }: { 
   />
 
 /** A section as a row: its weekly pattern, its code and title, where it meets and who teaches it, and its CRN */
-export const SectionRow = ({ term, section, aside, class: className }: { term: Term, section: Section, aside?: BruhChild, class?: Reactive<string | undefined> }) =>
+export const SectionRow = ({ term, section, aside, class: className }: { term: Term, section: Section, aside?: BruhChild, class?: Read<string | undefined> }) =>
   <Row
     class={className}
     aside={aside}
@@ -749,7 +749,7 @@ export const EventLines = ({ events, day, standing, rows: most, also = [] }: { e
 const FOUND = 5
 
 /** Search's events: those still to come whose title or place has every word typed, soonest first, but a series' sessions */
-export const EventResults = ({ query }: { query: DerivativeNode<string> }) =>
+export const EventResults = ({ query }: { query: Read<string> }) =>
   r(() => {
     const words = query.value.trim().toLocaleLowerCase().split(/\s+/).filter(word => word.length > 1)
     if (!words.length)
@@ -964,6 +964,8 @@ const EventView = ({ id }: { id: string }) => {
   const act: Act = f => () => {
     notice.value = undefined
     f().then(result => {
+      if (result && "refused" in result)
+        return notice.value = result.refused
       if (result)
         told(result)
       void state.refreshPins()

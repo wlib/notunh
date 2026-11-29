@@ -18,6 +18,7 @@ npm run worker        # the API on http://localhost:8787 with a local D1
 
 - [Development](docs/development.md): layout, conventions, scripts, environment, data sources
 - [Deploying](docs/deploying.md): pipeline, workflows, secrets, rollbacks, search
+- [Rollout](docs/rollout.md): the shared-state release beside pages of before, and when its old routes go
 - [Offline](docs/offline.md): the service worker and live updates
 - [Storage](docs/storage.md): every artifact and table, and your synced things
 - [Map](docs/map.md): the sheet and its pages, map data, walking, place search

@@ -7,7 +7,7 @@
 // your feed of them for a calendar app, and adding sections by code, title or CRN, or a pasted schedule's in one go
 // (src/courses/saved.mts). Your next saved class is a row of Yours on the home (Home.tsx)
 
-import { type DerivativeNode, r } from "bruh/reactive"
+import { type Read, r } from "bruh/reactive"
 import type { BruhChild } from "bruh/browser"
 import type { Page } from "../link.mts"
 import { codeOf, courseOf } from "../../courses/course.mts"
@@ -85,7 +85,7 @@ const RoomRow = ({ courses, where }: { courses: Courses, where: string }) => {
 }
 
 /** Search's answers from the courses for what's typed: instructors, sections and rooms, each a labelled group */
-export const CourseResults = ({ query }: { query: DerivativeNode<string> }) =>
+export const CourseResults = ({ query }: { query: Read<string> }) =>
   r(() => {
     const text = query.value.trim()
     const courses = state.courses.value
@@ -165,7 +165,7 @@ const SaveSection = ({ found }: { found: Found }) => {
       type="button"
       class="star"
       aria-label={`Save ${codeOf(found.section)}`}
-      aria-pressed={r(() => String(isSaved(state.savedKeys.value, found)))}
+      aria-pressed={r(() => isSaved(state.savedKeys.value, found) ? "true" : "false")}
       onclick={() => {
         if (isSaved(state.savedKeys.peek(), found))
           state.unsave(found)

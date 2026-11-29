@@ -67,15 +67,13 @@ const takeMerged = () => {
 /** A code as a QR of its link, drawn as an SVG, and in letters */
 const Code = ({ code }: { code: string }) => {
   const matrix = encode(linkUrl(location.origin, code))
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg")
-  svg.setAttribute("viewBox", `-2 -2 ${matrix.size + 4} ${matrix.size + 4}`)
-  svg.setAttribute("shape-rendering", "crispEdges")
-  svg.setAttribute("role", "img")
-  svg.setAttribute("aria-label", `QR code for ${shown(code)}`)
-  svg.innerHTML = `<rect x="-2" y="-2" width="${matrix.size + 4}" height="${matrix.size + 4}" fill="white"/><path d="${pathOf(matrix)}" fill="#23262e"/>`
+  const size = matrix.size + 4
   return (
     <div class="link-code">
-      {svg}
+      <svg viewBox={`-2 -2 ${size} ${size}`} shape-rendering="crispEdges" role="img" aria-label={`QR code for ${shown(code)}`}>
+        <rect x={-2} y={-2} width={size} height={size} fill="white" />
+        <path d={pathOf(matrix)} fill="#23262e" />
+      </svg>
       <strong class="code">{shown(code)}</strong>
     </div>
   )
@@ -127,7 +125,9 @@ const Devices = () => {
     if (!parsed)
       return standing.value = "A code is eight letters and digits."
     api.approve(parsed).then(
-      () => {
+      approved => {
+        if ("refused" in approved)
+          return standing.value = approved.refused
         standing.value = "Approved."
         typed.value = ""
         capture("device_approved")
@@ -143,18 +143,18 @@ const Devices = () => {
     <section class="you-section">
       <h3 class="eyebrow">Devices</h3>
       <p class="muted">On a new device, show a code and approve it from one you already use, within {LINK_TTL / 60_000} minutes.</p>
-      {r(() => code.value
+      {() => code.value
         ? <>
             <Code code={code.value} />
             <p class="muted">Scan it with your other device, or type the code there.</p>
           </>
         : <button type="button" class="button" onclick={show}>Show a code on this device</button>
-      )}
+      }
       <div class="field-row">
         {input}
         <button type="button" class="button" onclick={approve}>Approve</button>
       </div>
-      {r(() => standing.value && <p class="notice" role="status">{standing.value}</p>)}
+      {() => standing.value && <p class="notice" role="status">{standing.value}</p>}
     </section>
   )
 }
@@ -184,7 +184,10 @@ const Email = () => {
 
   const confirm = () => {
     api.verify(address.peek(), code.peek()).then(
-      ({ verified: done, joined }) => {
+      verified => {
+        if ("refused" in verified)
+          return standing.value = verified.refused
+        const { verified: done, joined } = verified
         // Rooms asked about since are told their bookings' titles now, and the finals are
         verifiedAs(done)
         state.askAfresh()
@@ -202,23 +205,23 @@ const Email = () => {
   return (
     <section class="you-section">
       <h3 class="eyebrow">UNH email</h3>
-      {r(() => verified.value
+      {() => verified.value
         ? <p>Verified as <strong>{verified.value}</strong>.</p>
         : <>
             <p class="muted">To see your exam rooms, post events for everyone, or get your things back on a new device.</p>
             <div class="field-row">
               {addressInput}
-              <button type="button" class="button" onclick={send} disabled={isSending}>{r(() => isSending.value ? "Sending…" : isSent.value ? "Send again" : "Send code")}</button>
+              <button type="button" class="button" onclick={send} disabled={isSending}>{() => isSending.value ? "Sending…" : isSent.value ? "Send again" : "Send code"}</button>
             </div>
-            {r(() => isSent.value &&
+            {() => isSent.value &&
               <div class="field-row">
                 {codeInput}
                 <button type="button" class="button primary" onclick={confirm}>Confirm</button>
               </div>
-            )}
+            }
           </>
-      )}
-      {r(() => standing.value && <p class="notice" role="status">{standing.value}</p>)}
+      }
+      {() => standing.value && <p class="notice" role="status">{standing.value}</p>}
     </section>
   )
 }
@@ -243,7 +246,7 @@ const Saved = () =>
 
 export const YouView = () => <>
   <Head title="You" />
-  <p class="view-facts">{r(() => verified.value ? <>This device · <strong>{verified.value}</strong></> : "This device · no account")}</p>
+  <p class="view-facts">{() => verified.value ? <>This device · <strong>{verified.value}</strong></> : "This device · no account"}</p>
   <Saved />
   <MyCourses />
   <MyCalendar />

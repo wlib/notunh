@@ -147,8 +147,8 @@ export const AheadView = () => {
     return <>
       <Head kind="This term" title="Plan ahead" />
       <div class="chips standing" role="group" aria-label="Your class standing">
-        <button type="button" class="chip" aria-pressed={standing === null ? "true" : "false"} onclick={() => state.standing.value = null}>All windows</button>
-        {STANDINGS.map(one => <button type="button" class="chip" aria-pressed={standing === one ? "true" : "false"} onclick={() => state.standing.value = one}>{STANDING[one]}</button>)}
+        <button type="button" class="chip" aria-pressed={standing === null ? "true" : "false"} onclick={() => void state.standing.edit(() => null)}>All windows</button>
+        {STANDINGS.map(one => <button type="button" class="chip" aria-pressed={standing === one ? "true" : "false"} onclick={() => void state.standing.edit(() => one)}>{STANDING[one]}</button>)}
       </div>
       <p class="view-facts muted">{standing ? `Registration windows for ${STANDING[standing].toLowerCase()}. ` : "Every registration window. "}Shared across your linked devices.</p>
       {[...months].map(([month, rows]) => <>

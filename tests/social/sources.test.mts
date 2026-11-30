@@ -487,6 +487,8 @@ test("the rink's skating is Campus Rec's sessions by their programs' own names, 
       expect(said).not.toContain(event.event_name)
   }
   expect(said).not.toContain("CRec")
+  // 25Live answers a lone reservation as itself, not a list of one
+  expect(fromRink({ space_reservations: { space_reservation: rawRink.space_reservations.space_reservation[1] } }, match)).toEqual([rink[0]])
   expect(rinkUrl("2026-11-30", 7 * WEEKS)).toBe("https://25live.collegenet.com/25live/data/unh/run/rm_reservations.json?space_id=1012&start_dt=20261130&end_dt=20261220")
 })
 

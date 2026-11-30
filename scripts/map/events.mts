@@ -52,7 +52,7 @@ const text = (url: string) =>
 
 // Campus Rec's programs, each classification's listed, then each program's page, then its sessions on its calendar or
 // its offerings in each semester the page names, one at a time, as Fusion's a small site. Its skating is the rink's
-// calendar's to tell, so Fusion's word of it, which is no sessions as no signing up is needed, isn't asked
+// calendar's to tell (fromRink), so it isn't asked of Fusion
 const listed = new Set<string>()
 for (const classification of classificationsOf(await text(REC_INDEX)))
   for (const id of programsOf(await text(classificationUrl(classification))))

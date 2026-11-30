@@ -1,0 +1,107 @@
+{
+  "space_reservations": {
+    "engine": "accl",
+    "space_reservation": [
+      {
+        "reservation_id": 3440301,
+        "reservation_state": 1,
+        "reservation_start_dt": "2026-10-26T08:30:00-04:00",
+        "reservation_end_dt": "2026-10-26T10:00:00-04:00",
+        "spaces": {
+          "space_id": 1012,
+          "space_name": "337 R40",
+          "building_name": "Whittemore Center Arena",
+          "formal_name": "Whittemore Center Arena R40 Rink Ice Only"
+        },
+        "last_mod_user": "abc2001",
+        "event": {
+          "event_name": "Men's Hockey Open Skate",
+          "event_title": "",
+          "event_type_name": "Practice / Rehearsal",
+          "organization_name": "Athletics",
+          "state_name": "Confirmed"
+        }
+      },
+      {
+        "reservation_id": 3440302,
+        "reservation_state": 1,
+        "reservation_start_dt": "2026-10-26T18:15:00-04:00",
+        "reservation_end_dt": "2026-10-26T19:30:00-04:00",
+        "spaces": {
+          "space_id": 1012,
+          "space_name": "337 R40",
+          "building_name": "Whittemore Center Arena",
+          "formal_name": "Whittemore Center Arena R40 Rink Ice Only"
+        },
+        "last_mod_user": "abc2002",
+        "event": {
+          "event_name": "CRec Open Skate",
+          "event_title": "",
+          "event_type_name": "Social Event",
+          "organization_name": "Campus Recreation",
+          "state_name": "Confirmed"
+        }
+      },
+      {
+        "reservation_id": 3440303,
+        "reservation_state": 1,
+        "reservation_start_dt": "2026-10-27T16:00:00-04:00",
+        "reservation_end_dt": "2026-10-27T17:00:00-04:00",
+        "spaces": {
+          "space_id": 1012,
+          "space_name": "337 R40",
+          "building_name": "Whittemore Center Arena",
+          "formal_name": "Whittemore Center Arena R40 Rink Ice Only"
+        },
+        "last_mod_user": "abc2003",
+        "event": {
+          "event_name": "Ava and Flossie's Skating Lesson",
+          "event_title": "",
+          "event_type_name": "Private Lesson",
+          "organization_name": "Campus Recreation",
+          "state_name": "Confirmed"
+        }
+      },
+      {
+        "reservation_id": 3440304,
+        "reservation_state": 1,
+        "reservation_start_dt": "2026-10-27T18:15:00-04:00",
+        "reservation_end_dt": "2026-10-27T19:30:00-04:00",
+        "spaces": {
+          "space_id": 1012,
+          "space_name": "337 R40",
+          "building_name": "Whittemore Center Arena",
+          "formal_name": "Whittemore Center Arena R40 Rink Ice Only"
+        },
+        "last_mod_user": "abc2002",
+        "event": {
+          "event_name": "CRec Open Skate",
+          "event_title": "",
+          "event_type_name": "Social Event",
+          "organization_name": "Campus Recreation",
+          "state_name": "Confirmed"
+        }
+      },
+      {
+        "reservation_id": 3440305,
+        "reservation_state": 1,
+        "reservation_start_dt": "2026-10-28T12:00:00-04:00",
+        "reservation_end_dt": "2026-10-28T13:20:00-04:00",
+        "spaces": {
+          "space_id": 1012,
+          "space_name": "337 R40",
+          "building_name": "Whittemore Center Arena",
+          "formal_name": "Whittemore Center Arena R40 Rink Ice Only"
+        },
+        "last_mod_user": "abc2002",
+        "event": {
+          "event_name": "CRec Stick & Puck",
+          "event_title": "",
+          "event_type_name": "Social Event",
+          "organization_name": "Campus Recreation",
+          "state_name": "Confirmed"
+        }
+      }
+    ]
+  }
+}

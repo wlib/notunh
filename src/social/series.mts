@@ -4,7 +4,7 @@
 // with when it meets and what's next. A game, a talk, a booking or a person's own event is no series. Pure
 
 import type { Event, Org } from "./event.mts"
-import { slugIn } from "./curated.mts"
+import { slugIn, slugOf } from "./curated.mts"
 import { isPractice } from "./sport.mts"
 import { getOrCreate, groupBy } from "../shared/group.mts"
 import { type Day, addDays, localDay, localMinutes, weekday } from "../shared/time.mts"
@@ -16,7 +16,7 @@ export type SeriesOf = { key: string, kind: Kind, name: string }
 /** A club's meeting, as Wildcat Link's clubs say: presence:<club>/meeting/<day> */
 const MEETING = /^presence:(.+)\/meeting\/\d{4}-\d\d-\d\d$/
 
-/** A Campus Rec program, by its page, which each of its sessions links to */
+/** A Campus Rec program on Fusion, by its page, which each of its sessions links to */
 const PROGRAM = /[?&]courseId=([\w-]+)/
 
 /** A sport club, by its events page */
@@ -27,7 +27,8 @@ export const seriesOf = (event: Pick<Event, "id" | "source" | "url" | "title">):
   const club = event.id.match(MEETING)?.[1]
   if (club)
     return { key: `presence:${club}`, kind: "club", name: event.title.replace(/ meeting$/, "") }
-  const program = event.source === "rec" ? event.url.match(PROGRAM)?.[1] : undefined
+  // A Campus Rec program by its page on Fusion, else by its name, as its skating, which the rink's calendar tells, is
+  const program = event.source === "rec" ? event.url.match(PROGRAM)?.[1] ?? slugOf(event.title) : undefined
   if (program)
     return { key: `rec:${program}`, kind: "rec", name: event.title }
   const team = event.source === "dserec" && isPractice(event) ? event.url.match(CLUB)?.[1] : undefined

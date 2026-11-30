@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises"
 import * as v from "valibot"
 import { type Event, Event as EventSchema, EventsData, Result } from "../../src/social/event.mts"
 import { placeMatcher } from "../../src/social/aliases.mts"
-import { WEEKS, classificationUrl, classificationsOf, dserecUrl, from25Live, fromAthletics, fromDserec, fromPresence, fromPresenceClubs, fromPresenceOrgs, fromRecInstances, fromRecOfferings, gamesKept, gamesOf, merged, programOf, programUrl, programsOf, resultOf } from "../../src/social/sources.mts"
+import { WEEKS, classificationUrl, classificationsOf, dserecUrl, from25Live, fromAthletics, fromDserec, fromPresence, fromPresenceClubs, fromPresenceOrgs, fromRecInstances, fromRecOfferings, fromRink, gamesKept, gamesOf, merged, programOf, programUrl, programsOf, resultOf, rinkUrl, skateOf } from "../../src/social/sources.mts"
 import { DAY, addDays, atClock, hhmm, localDay, weekday } from "../../src/shared/time.mts"
 import { classDays, fromLive25 } from "../../src/courses/calendar.mts"
 import type { Gazetteer } from "../../src/places/gazetteer.mts"
@@ -27,6 +27,8 @@ const program = { id: "8520b0bd-ad58-415b-a070-7dc7c18e06fc", ...programOf(await
 const offerings = fromRecOfferings(await fixture("rec-offerings.html"), program, "Fall 2026", match)
 const skate = { id: "af8ff201-7146-4688-b10e-fe79418e3ff2", ...programOf(await fixture("rec-calendar-program.html")) }
 const sessions = fromRecInstances(await fixture("rec-instances.html"), skate, match)
+const rawRink = JSON.parse(await fixture("rink.json")) as { space_reservations: { space_reservation: RinkRow[] } }
+const rink = fromRink(rawRink, match)
 
 test("each calendar's answer reads into events of the one shape, each a window at a place where the text names one", () => {
   for (const event of [...presence, ...live, ...athletics, ...clubs]) {
@@ -131,7 +133,7 @@ test("the fixture's events file is what the build would make of the fixtures, an
   const series = fromCurated(v.parse(Curated, JSON.parse(await fixture("curated.json"))), localDay(file.fetched), 7 * WEEKS, match)
   const calendar = fromLive25(JSON.parse(await readFile(new URL("../fixtures/courses/25live.json", import.meta.url), "utf8")), file.fetched)
   const meetings = fromPresenceClubs(fromPresenceOrgs(rawOrganizations), classDays(calendar, localDay(file.fetched), 7 * WEEKS), match)
-  expect(file.events).toEqual(merged([presence, meetings, live, athletics, clubs, offerings, sessions, series], 0))
+  expect(file.events).toEqual(merged([presence, meetings, live, athletics, clubs, offerings, rink, series], 0))
   expect(file.games).toEqual(gamesKept(games, file.fetched))
 })
 
@@ -466,6 +468,67 @@ test("an offering's title gives its day and window however the times are written
     const [start, end] = [atClock(on, from.clock), atClock(on, to.clock)]
     expect(fromRecOfferings(card(title), program, on.slice(0, 4), match)).toEqual(end > start ? [expect.objectContaining({ title: "Hike", start, end, left: 3 })] : [])
   })))
+
+//#region Campus Rec's skating
+
+/** A reservation of the rink as 25Live answers one */
+type RinkRow = { reservation_id: number, reservation_state: number, reservation_start_dt: string, reservation_end_dt: string, last_mod_user: string, event: { event_name: string, event_type_name: string, organization_name: string } }
+
+test("the rink's skating is Campus Rec's sessions by their programs' own names, at the Whittemore Center, linking to Campus Rec's page", () => {
+  expect(rink.map(({ id, title }) => [id, title])).toEqual([["rec:rink-3440302", "Open Skate"], ["rec:rink-3440304", "Open Skate"], ["rec:rink-3440305", "Stick & Puck"]])
+  expect(rink[0]).toMatchObject({ start: atClock("2026-10-26", "18:15"), end: atClock("2026-10-26", "19:30"), place: "Whittemore Center Arena", where: "Ice Rink", source: "rec", url: "https://campusrec.unh.edu/programs/open-skate-stick-puck" })
+  for (const event of rink)
+    expect(() => v.parse(EventSchema, event)).not.toThrow()
+  // The team's practice and a lesson naming who takes it are dropped, their titles and who booked them nowhere
+  const said = JSON.stringify(rink)
+  for (const { event, last_mod_user } of rawRink.space_reservations.space_reservation) {
+    expect(said).not.toContain(last_mod_user)
+    if (!skateOf(event.event_name))
+      expect(said).not.toContain(event.event_name)
+  }
+  expect(said).not.toContain("CRec")
+  expect(rinkUrl("2026-11-30", 7 * WEEKS)).toBe("https://25live.collegenet.com/25live/data/unh/run/rm_reservations.json?space_id=1012&start_dt=20261130&end_dt=20261220")
+})
+
+test("Campus Rec's skating is known by its own names, as 25Live's titles and Fusion's programs write them, and nothing else is", () => {
+  for (const [title, name] of [["CRec Open Skate", "Open Skate"], ["Open Skate", "Open Skate"], ["CRec Public Skate", "Public Skate"], ["Stick & Puck", "Stick & Puck"], ["CRec Stick and Puck", "Stick & Puck"]])
+    expect(skateOf(title)).toBe(name)
+  for (const title of ["Men's Hockey Open Skate", "President's Skate", "Open Skate Staff Training", "Learn to Skate", ""])
+    expect(skateOf(title)).toBeUndefined()
+})
+
+/** A reservation of the rink, by anyone, called its skating's names or a person's, of any organization, maybe cancelled */
+const reservation = fc.record({
+  id:    fc.integer({ min: 1, max: 9_999_999 }),
+  start: fc.integer({ min: 0, max: 22 * 60 }),
+  title: fc.oneof(fc.constantFrom("CRec Open Skate", "CRec Public Skate", "CRec Stick & Puck", "Men's Hockey Open Skate", "President's Skate"), fc.stringMatching(/^[A-Z][a-z]{3,9} [A-Z][a-z]{3,9}'s [a-z]{4,9}$/)),
+  org:   fc.constantFrom("Campus Recreation", "Athletics", "Durham - Student", ""),
+  state: fc.constantFrom(1, 2, 99)
+}).map(({ id, start, title, org, state }) => ({
+  reservation_id:       id,
+  reservation_state:    state,
+  reservation_start_dt: new Date(atClock("2026-12-01", "00:00") + start * 60_000).toISOString().replace(".000", ""),
+  reservation_end_dt:   new Date(atClock("2026-12-01", "00:00") + (start + 75) * 60_000).toISOString().replace(".000", ""),
+  last_mod_user:        `abc${id}`,
+  spaces:               { space_id: 1012 },
+  event:                { event_name: title, event_type_name: "Social Event", organization_name: org }
+}))
+
+test("of any reservations of the rink, only Campus Rec's own skating comes out, by its own names, and no other title or who booked anything", () =>
+  fc.assert(fc.property(fc.uniqueArray(reservation, { selector: ({ reservation_id }) => reservation_id, maxLength: 20 }), reservations => {
+    const events = fromRink({ space_reservations: { space_reservation: reservations } }, match)
+    const kept = reservations.filter(({ event, reservation_state }) => event.organization_name === "Campus Recreation" && skateOf(event.event_name) && reservation_state !== 99)
+    expect(events.map(({ id, title }) => [id, title])).toEqual(kept.map(({ reservation_id, event }) => [`rec:rink-${reservation_id}`, skateOf(event.event_name)]))
+    const said = JSON.stringify(events)
+    for (const { event, last_mod_user } of reservations) {
+      expect(said).not.toContain(`"${last_mod_user}"`)
+      if (!skateOf(event.event_name))
+        expect(said).not.toContain(event.event_name)
+    }
+    expect(events.every(({ title }) => ["Open Skate", "Public Skate", "Stick & Puck"].includes(title))).toBe(true)
+  })))
+
+//#endregion
 
 //#region Clubs
 

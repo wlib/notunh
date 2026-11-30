@@ -1,15 +1,16 @@
-// Each calendar's answer read into events (event.mts): Presence (Wildcat Link) as its JSON, its clubs' weekly
-// meetings among them, 25Live Publisher as its JSON, Athletics' Sidearm ICS, sport clubs' events as DSE Rec's JSON,
-// and Campus Rec's programs as its Fusion pages. Pure, so scripts/map/events.mts fetches and the tests read fixtures.
-// Entries of a shape not known here are left out rather than failing the night's build (usable in
-// src/shared/json.mts), as is anything online, cancelled or postponed, staff training, a deadline, away games, and
-// Manchester's. Places are matched by placeMatcher (aliases.mts) over the venue, then the description for
-// calendar-only 25Live entries, whose venue is in prose. Times written in words, as a club's meeting time and an
-// offering's title are, are read by when.mts
+// Each calendar's answer read into events (event.mts): Presence (Wildcat Link) as its JSON, its clubs' weekly meetings
+// among them, 25Live Publisher as its JSON, Athletics' Sidearm ICS, sport clubs' events as DSE Rec's JSON, Campus Rec's
+// programs as its Fusion pages, and its skating as the rink's 25Live reservations, those alone. Pure, so
+// scripts/map/events.mts fetches and the tests read fixtures. Entries of a shape not known here are left out rather
+// than failing the night's build (usable in src/shared/json.mts), as is anything online, cancelled or postponed, staff
+// training, a deadline, away games, and Manchester's. Places are matched by placeMatcher (aliases.mts) over the venue,
+// then the description for calendar-only 25Live entries, whose venue is in prose. Times written in words, as a club's
+// meeting time and an offering's title are, are read by when.mts
 
 import * as v from "valibot"
 import { type Event, type Org, type Result, SHORT, WEEK } from "./event.mts"
 import { deduped } from "./sport.mts"
+import { CANCELLED, reservationsIn, reservationsUrl } from "../courses/bookings.mts"
 import { usable } from "../shared/json.mts"
 import { MONTH, datesOf, timesOf, whenOf } from "./when.mts"
 import { readEvents } from "../shared/ics.mts"
@@ -566,6 +567,53 @@ export const fromRecInstances = (html: string, program: Program, match: Matcher)
     left:  appointment.ClassSize - appointment.NumberRegistered
   })), program, match)
 }
+
+//#endregion
+
+//#region Campus Rec's skating
+
+/**
+ * The Whittemore Center's ice as 25Live books it (src/courses/bookings.mts), whose calendar Campus Rec's page links
+ * as its Open Skate Calendar: Open Skate, Public Skate and Stick & Puck take no signing up, so Fusion lists no sessions
+ * of them
+ */
+export const RINK = "1012"
+
+/** Campus Rec's page for its skating, which says who each is for and links the rink's calendar */
+export const SKATING = "https://campusrec.unh.edu/programs/open-skate-stick-puck"
+
+/**
+ * Campus Rec's skating programs by their own names, each as 25Live's title or Fusion's program name writes it. These
+ * alone of the rink's bookings are ever told: any other title may name a person, and the team's "Men's Hockey Open
+ * Skate" is its practice
+ */
+const SKATES: [RegExp, string][] = [
+  [/^(CRec\s+)?Open Skate$/i, "Open Skate"],
+  [/^(CRec\s+)?Public Skate$/i, "Public Skate"],
+  [/^(CRec\s+)?Stick\s*(&|and|n)\s*Puck$/i, "Stick & Puck"]
+]
+
+/** The skating program a title is, by its own name, or none */
+export const skateOf = (title: string) =>
+  SKATES.find(([pattern]) => pattern.test(title.trim()))?.[1]
+
+/** The rink's reservations over some Durham days from one, in one request */
+export const rinkUrl = (day: Day, days: number) =>
+  reservationsUrl(day, [RINK], addDays(day, days - 1))
+
+/**
+ * Campus Rec's skating sessions from the rink's reservations: those Campus Recreation booked under a skating
+ * program's name, not cancelled, titled by the program's own name and told by their reservation's id. Every other
+ * reservation is dropped as it's read, its title kept nowhere
+ */
+export const fromRink = (json: unknown, match: Matcher): Event[] =>
+  reservationsIn(json).flatMap(({ reservation_id, reservation_start_dt, reservation_end_dt, reservation_state, event }) => {
+    const title = event.organization_name?.trim() === "Campus Recreation" ? skateOf(event.event_name) : undefined
+    const [start, end] = [Date.parse(reservation_start_dt), Date.parse(reservation_end_dt)]
+    if (!title || reservation_id === undefined || reservation_state === CANCELLED || !(start < end))
+      return []
+    return [{ id: `rec:rink-${reservation_id}`, title, start, end, place: match("Whittemore Center"), where: "Ice Rink", source: "rec" as const, url: SKATING }]
+  })
 
 //#endregion
 

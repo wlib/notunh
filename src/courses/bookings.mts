@@ -27,9 +27,9 @@ const DATA = "https://25live.collegenet.com/25live/data/unh/run"
 /** Every space 25Live lists, in one page */
 export const SPACES = `${DATA}/spaces.json?page_size=5000`
 
-/** A day's reservations, of some spaces or every one; 25Live's dates are YYYYMMDD */
-export const reservationsUrl = (day: Day, spaces?: readonly string[]) =>
-  `${DATA}/rm_reservations.json?${spaces ? `space_id=${spaces.join("+")}&` : ""}start_dt=${day.replaceAll("-", "")}&end_dt=${day.replaceAll("-", "")}`
+/** The reservations of some spaces or every one, on a day or through a later one, both included; 25Live's dates are YYYYMMDD */
+export const reservationsUrl = (day: Day, spaces?: readonly string[], through = day) =>
+  `${DATA}/rm_reservations.json?${spaces ? `space_id=${spaces.join("+")}&` : ""}start_dt=${day.replaceAll("-", "")}&end_dt=${through.replaceAll("-", "")}`
 
 //#region Shapes
 
@@ -139,6 +139,7 @@ export const spacesFrom = (json: unknown, match: Matcher): Space[] =>
 const Stamp = v.pipe(v.string(), v.regex(/^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d)?([+-]\d\d:\d\d|Z)$/))
 
 const Reservation = v.object({
+  reservation_id:       v.optional(v.number()),
   reservation_start_dt: Stamp,
   reservation_end_dt:   Stamp,
   reservation_state:    v.optional(v.number()),
@@ -151,7 +152,14 @@ const Reservation = v.object({
 })
 
 /** 25Live's state for a reservation cancelled */
-const CANCELLED = 99
+export const CANCELLED = 99
+
+/**
+ * 25Live's reservations as read, those of a shape not known left out, from its rm_reservations answer: never who
+ * booked, nor anything of the event but its name, kind and organization
+ */
+export const reservationsIn = (json: unknown) =>
+  v.parse(usable(Reservation), listed(Object(Object(json).space_reservations).space_reservation))
 
 /**
  * Whether a reservation's words say an exam taken with Student Accessibility Services' accommodations, which is never
@@ -166,7 +174,7 @@ export const isAccommodation = (words: string) =>
  * every title, which shownTo keeps back, and their organizations, but students as themselves
  */
 export const bookingsFrom = (json: unknown): Booking[] =>
-  v.parse(usable(Reservation), listed(Object(Object(json).space_reservations).space_reservation)).flatMap(({ reservation_start_dt, reservation_end_dt, reservation_state, spaces, event }) => {
+  reservationsIn(json).flatMap(({ reservation_start_dt, reservation_end_dt, reservation_state, spaces, event }) => {
     const [start, end] = [Date.parse(reservation_start_dt), Date.parse(reservation_end_dt)]
     const title = event.event_name.trim()
     if (title === "(Private)" || reservation_state === CANCELLED || !(start < end) || isAccommodation([title, event.event_type_name, event.organization_name].join(" ")))

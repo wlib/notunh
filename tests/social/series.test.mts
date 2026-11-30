@@ -36,6 +36,10 @@ test("a session's series is the same whatever day it's on, and a game, a booking
   expect(seriesOf(meeting("hillel", 7))).toEqual(seriesOf(meeting("hillel")))
   expect(seriesOf(rec("Vinyasa Yoga", "abc", 1))?.key).toBe("rec:abc")
   expect(seriesOf(practice(22))).toEqual({ key: "dserec:22", kind: "practice", name: "Tennis" })
+  // Campus Rec's skating, which the rink's calendar tells and Fusion doesn't, is a series by its name
+  const skate = (id: number, days: number): Event => ({ ...rec("Open Skate", "", days), id: `rec:rink-${id}`, url: "https://campusrec.unh.edu/programs/open-skate-stick-puck" })
+  expect(seriesOf(skate(1, 0))).toEqual({ key: "rec:open-skate", kind: "rec", name: "Open Skate" })
+  expect(seriesOf(skate(2, 7))).toEqual(seriesOf(skate(1, 0)))
   expect(seriesOf({ ...practice(22), title: "Women's Soccer game: Maine" })).toBeUndefined()
   expect(seriesOf(oneOff("athletics:1"))).toBeUndefined()
   expect(seriesOf({ ...oneOff("curated:russian-conversation-hour-2026-11-20-1400"), source: "curated" })?.key).toBe("curated:russian-conversation-hour")

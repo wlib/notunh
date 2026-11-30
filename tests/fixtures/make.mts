@@ -23,7 +23,7 @@ import { bundle } from "../../scripts/map/style.mts"
 import { FIXTURES } from "../../scripts/files.mts"
 import { Gazetteer } from "../../src/places/gazetteer.mts"
 import { placeMatcher } from "../../src/social/aliases.mts"
-import { EVENTS, WEEKS, from25Live, fromAthletics, fromDserec, gamesKept, gamesOf, fromPresence, fromPresenceClubs, fromPresenceOrgs, fromRecInstances, fromRecOfferings, merged, programOf } from "../../src/social/sources.mts"
+import { EVENTS, WEEKS, from25Live, fromAthletics, fromDserec, gamesKept, gamesOf, fromPresence, fromPresenceClubs, fromPresenceOrgs, fromRecOfferings, fromRink, merged, programOf } from "../../src/social/sources.mts"
 import { Curated, fromCurated } from "../../src/social/curated.mts"
 import { localDay } from "../../src/shared/time.mts"
 import { COURSES } from "../../src/courses/course.mts"
@@ -132,7 +132,6 @@ const gazetteer = v.parse(Gazetteer, await read("src/map/gazetteer.json"))
 const names = gazetteer.places.map(place => place.name)
 const match = placeMatcher(names)
 const program = { id: "8520b0bd-ad58-415b-a070-7dc7c18e06fc", ...programOf(await fixture("events/rec-program.html")) }
-const skate = { id: "af8ff201-7146-4688-b10e-fe79418e3ff2", ...programOf(await fixture("events/rec-calendar-program.html")) }
 const calendar = fromLive25(JSON.parse(await fixture("courses/25live.json")), MADE)
 const made = localDay(MADE)
 const orgs = fromPresenceOrgs(JSON.parse(await fixture("events/presence-clubs.json")))
@@ -143,7 +142,7 @@ const events = merged([
   fromAthletics(await fixture("events/athletics.ics"), match),
   fromDserec(JSON.parse(await fixture("events/dserec.json")), match),
   fromRecOfferings(await fixture("events/rec-offerings.html"), program, program.semesters[0].name, match),
-  fromRecInstances(await fixture("events/rec-instances.html"), skate, match),
+  fromRink(JSON.parse(await fixture("events/rink.json")), match),
   fromCurated(v.parse(Curated, JSON.parse(await fixture("events/curated.json"))), made, 7 * WEEKS, match)
 ], 0)
 await write(EVENTS, { fetched: MADE, events, orgs, games: gamesKept(gamesOf(await fixture("events/athletics.ics"), match), MADE) })

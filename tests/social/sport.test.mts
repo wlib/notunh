@@ -31,6 +31,15 @@ test("the same game told by two calendars is one, but men's isn't women's, nor a
   expect(deduped([listed, varsity])).toEqual([{ ...varsity, also: ["25live:2"] }])
 })
 
+test("a skating session the rink's calendar tells and UNH's events calendar tells too is one, but not the team's practice", () => {
+  const skate = { ...event("rec:rink-3440333", "Open Skate", "rec"), where: "Ice Rink" }
+  const listed = event("25live:4", "CRec Open Skate", "25live", at + 15 * 60_000)
+  expect(isSame(skate, listed)).toBe(true)
+  expect(deduped([skate, listed])).toEqual([{ ...listed, also: ["rec:rink-3440333"] }])
+  expect(isSame({ ...skate, title: "Stick & Puck" }, { ...listed, title: "Stick and Puck" })).toBe(true)
+  expect(isSame(skate, { ...listed, title: "Men's Ice Hockey vs. UConn" })).toBe(false)
+})
+
 const PLACES = ["Whittemore Center Arena", "Bremner Field", undefined]
 const TITLES = ["UNH Women's Ice Hockey vs Holy Cross", "Women's Ice Hockey game: Holy Cross", "Men's Ice Hockey vs. UConn", "Baseball: Practice", "Baseball practice", "Take Back The Night", "Wildcat Camp"]
 const events = fc.uniqueArray(fc.record({

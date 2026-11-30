@@ -51,7 +51,7 @@
     "@leeoniya/ufuzzy": "^1.0.19",
     "@resvg/resvg-wasm": "2.6.2",
     "@standard-schema/spec": "^1.1.0",
-    "bruh": "file:../../bruh/packages/bruh",
+    "bruh": "^2.0.0-beta.6",
     "cheap-ruler": "^4.1.1",
     "drizzle-orm": "^0.45.3",
     "flatbush": "^4.6.2",
@@ -84,7 +84,7 @@
     "sharp": "^0.34.5",
     "typescript": "^7.0.2",
     "vite": "^8.3.6",
-    "vite-plugin-bruh": "file:../../bruh/packages/vite-plugin-bruh",
+    "vite-plugin-bruh": "^2.0.0-beta.2",
     "vitest": "^5.0.3",
     "wrangler": "^4.146.0"
   },

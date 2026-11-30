@@ -10,6 +10,7 @@ import "../shell/page.css"
 import "./pin.css"
 
 import { r } from "bruh/reactive"
+import { mount } from "bruh/browser"
 import type { Pin } from "./event.mts"
 import { urlOf } from "../map/link.mts"
 import { isUnset } from "./marks.mts"
@@ -33,7 +34,10 @@ const notice = r<string>()
 
 const act: Act = f => () => {
   notice.value = undefined
-  f().then(result => result && (pin.value = result), (error: Error) => notice.value = error.message)
+  f().then(
+    result => result && ("refused" in result ? notice.value = result.refused : pin.value = result),
+    (error: Error) => notice.value = error.message
+  )
 }
 
 const Page = ({ pin }: { pin: Pin }) => {
@@ -72,16 +76,16 @@ const Page = ({ pin }: { pin: Pin }) => {
   </>
 }
 
-document.getElementById("app")!.replaceChildren(
+mount(document.getElementById("app")!, () =>
   <div class="pin-body">
-    {r(() =>
+    {() =>
       gone.value   ? <p>This event is gone.</p> :
       pin.value    ? <Page pin={pin.value} /> :
       notice.value ? <p>{notice.value}</p> :
                      <p class="muted">Loading the event…</p>
-    )}
-    {r(() => pin.value && notice.value && <p class="notice" role="status">{notice.value}</p>)}
-  </div> as HTMLElement
+    }
+    {() => pin.value && notice.value && <p class="notice" role="status">{notice.value}</p>}
+  </div>
 )
 
 void api.preparePush()

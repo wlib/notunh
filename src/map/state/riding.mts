@@ -3,7 +3,7 @@
 // where the bus is guessed to be by now. While you're on it and your phone agrees, your phone's fixes, about one a
 // second, stand in for the bus's own, which come every 10 to 30 seconds
 
-import { r, watch } from "bruh/reactive"
+import { own, r, watch } from "bruh/reactive"
 import { type Following, follow } from "../../geo/follow.mts"
 import { distance } from "../../geo/projection.mts"
 import { BUS_TRACKING, type RouteLine, routeLines } from "../../transit/shapes.mts"
@@ -14,7 +14,7 @@ import type { MapData } from "./data.mts"
 import type { createLocation } from "./location.mts"
 import type { createLive } from "./live.mts"
 import { isBusy, isVisible } from "../../shell/lifecycle.mts"
-import { type Own, remembered } from "../../shell/state.mts"
+import { remembered } from "../../shell/state.mts"
 import { HOUR } from "../../shared/time.mts"
 
 // A ride is over this long after it was last set, though no bus ride takes nearly as long
@@ -46,10 +46,9 @@ const asBus = (vehicle: Vehicle, fix: Fix, { lat, lon }: { lat: number, lon: num
   secsSinceReport: Math.max(0, (Date.now() - fix.at) / 1000)
 })
 
-/** Which bus you're on, from where your phone is and where the buses report. own is given what stops it */
+/** Which bus you're on, from where your phone is and where the buses report, followed until its scope is disposed */
 export const createRiding = (
-  { feed, location, fused, lastUpdate, vehicles }: MapData & ReturnType<typeof createLocation> & ReturnType<typeof createLive>,
-  own: Own
+  { feed, location, fused, lastUpdate, vehicles }: MapData & ReturnType<typeof createLocation> & ReturnType<typeof createLive>
 ) => {
   /** The bus you're on, by vehicle id, remembered so a reload, like one for newer code, doesn't forget it */
   const riding = remembered<string | undefined>("map-riding",
@@ -60,19 +59,19 @@ export const createRiding = (
     id => id === undefined ? null : { id, at: Date.now() }
   )
   // Newer code waits until you're off it, as a reload would lose which bus you're on
-  own(watch([riding], () => {
+  watch([riding], () => {
     isBusy.value = riding.value !== undefined
-  }))
+  })
   /** A bus you seem to be on, to ask about */
   const suggested = r<string>()
 
   let history: Fix[] = []
-  own(watch(() => {
+  watch(() => {
     const fix = location.value
     if (!fix)
       return
     history = [...history.filter(old => old.at >= fix.at - HISTORY_MS && old.at < fix.at), fix]
-  }))
+  })
 
   /** Whether your phone and the bus you're on agreed when it last reported */
   const isInStep = r(false)
@@ -81,7 +80,7 @@ export const createRiding = (
   const streaks = new Map<string, { with: number, apart: number, since?: Fix, gpsTime: number }>()
   const declined = new Map<string, number>()
 
-  own(watch([vehicles], () => {
+  watch([vehicles], () => {
     for (const vehicle of vehicles.value) {
       const streak = streaks.get(vehicle.id) ?? { with: 0, apart: 0, gpsTime: 0 }
       streaks.set(vehicle.id, streak)
@@ -124,14 +123,14 @@ export const createRiding = (
       )
       .sort(([, a], [, b]) => b.with - a.with)
     suggested.value = best?.[0]
-  }))
+  })
 
   // A bus that's stopped reporting can't keep agreeing with you, so you're off it, though it isn't declined, in case
   // it was only quiet for a while. Until Umo has answered once, as just after a reload, no bus has stopped
-  own(watch(() => {
+  watch(() => {
     if (riding.value !== undefined && lastUpdate.value !== undefined && !vehicles.value.some(vehicle => vehicle.id === riding.value))
       riding.value = undefined
-  }))
+  })
 
   /** Says you're on a bus, or with undefined that you got off */
   const ride = (id: string | undefined) => {
@@ -154,7 +153,7 @@ export const createRiding = (
   /** Where on the route of the bus you're on you are, while you're on it, as a bus can't leave the street */
   const onRoute = r<{ lat: number, lon: number }>()
   let last: Following<RouteLine> | undefined
-  own(watch(() => {
+  watch(() => {
     const fix = location.value
     const route = riding.value && vehicles.peek().find(vehicle => vehicle.id === riding.value)?.route?.id
     if (!fix || !route) {
@@ -166,10 +165,10 @@ export const createRiding = (
     if (followed)
       last = followed
     onRoute.value = followed && { lon: followed.point[0], lat: followed.point[1] }
-  }))
+  })
 
   // Every bus, with the one you're on where your phone says it is, when that's newer than its own report and on its route
-  own(watch(() => {
+  watch(() => {
     const id = riding.value
     const fix = location.value
     fused.value = !id || !fix || !isInStep.value
@@ -177,7 +176,7 @@ export const createRiding = (
       : vehicles.value.map(vehicle =>
         vehicle.id !== id || fix.at <= vehicle.gpsTime || !onRoute.value ? vehicle : asBus(vehicle, fix, onRoute.value)
       )
-  }))
+  })
 
   // The screen stays on while you're riding, to watch for your stop
   let wakeLock: Promise<WakeLockSentinel | undefined> | undefined
@@ -189,14 +188,14 @@ export const createRiding = (
     wakeLock?.then(lock => lock?.release())
     wakeLock = undefined
   }
-  own(watch([riding], () => riding.value ? holdScreen() : letGo()))
+  watch([riding], () => riding.value ? holdScreen() : letGo())
   // The lock is let go whenever the page is hidden, so it's taken again on coming back
-  own(watch([isVisible], () => {
+  watch([isVisible], () => {
     if (isVisible.value)
       holdScreen()
     else
       wakeLock = undefined
-  }))
+  })
   own(letGo)
 
   return { riding, suggested, ride, decline }

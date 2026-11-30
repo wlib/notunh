@@ -3,9 +3,8 @@
 // this visit didn't open, scrolled as it was left. Each page says what it's called, for the Back that returns to it,
 // and the place it's at, which the map shows. Reactive values only, no DOM
 
-import { r } from "bruh/reactive"
+import { own, r } from "bruh/reactive"
 import type { Place } from "../../places/search.mts"
-import type { Own } from "../../shell/state.mts"
 import { type Page, isSameView, pageOf, urlOf, viewOf } from "../link.mts"
 
 /** Where a page is on the map, and its marker's label there, "Kingsbury Hall · 2:10 PM", with the page's view it's of */
@@ -20,8 +19,8 @@ type Entry = { depth: number, back: string, search?: string }
 const entry = (): Partial<Entry> =>
   Object(history.state)
 
-/** The page shown, from the address the map opened at, following Back and Forward. own is given what stops it */
-export const createPage = (own: Own) => {
+/** The page shown, from the address the map opened at, following Back and Forward until its scope is disposed */
+export const createPage = () => {
   const page = r(pageOf(globalThis.location.pathname, globalThis.location.search))
   /** What the page shown is called, as its Back says it, and where it is, which the map marks, as the page says them */
   const name = r<string>()
@@ -47,9 +46,9 @@ export const createPage = (own: Own) => {
   let shownDepth = depth()
 
   /**
-   * Marks where a page is, or that it's nowhere, only while that page is the one shown. A view taken off the sheet can
-   * still run its reactive parts until it's collected, as a tick of the clock re-runs them, and must never move the
-   * map from the page shown
+   * Marks where a page is, or that it's nowhere, only while that page is the one shown. A view taken off the sheet
+   * stops with its scope, as the page is mounted (index.tsx), and whatever of one still ran must never move the map
+   * from the page shown
    */
   const focusAt = (of: Page, at?: Omit<Focus, "view">) => {
     if (isSameView(of, page.peek()))

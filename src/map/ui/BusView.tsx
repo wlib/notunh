@@ -4,11 +4,13 @@
 // a bus you seem to be on
 
 import { r } from "bruh/reactive"
+import { MemoMap } from "bruh/components/misc"
 import { runOf } from "../../transit/models/forecast.mts"
 import { Minutes, ago } from "../../shell/intl.tsx"
 import { RouteBadge, StopLink, Time, route } from "./common.tsx"
 import { state } from "../state/map.mts"
 import { capture } from "../../shell/usage.tsx"
+import { isSameList } from "../../shell/state.mts"
 import { Head } from "./Pages.tsx"
 
 // A stop the bus left this recently still shows, as it may just be pulling out
@@ -24,15 +26,52 @@ export const BusView = ({ id }: { id: string }) => {
   const vehicle = r(() => state.vehicles.value.find(vehicle => vehicle.id === id))
   const isRiding = r(() => state.riding.value === id)
   const run = r(() => runOf(state.runs.value, vehicle.value ?? { id }, state.now.value))
+  /** The trip the bus is on, whose stops still to come are listed, by their positions in it */
+  const trip = r(() => run.value?.trip)
+  const positions = r(() => {
+    const current = run.value
+    return current
+      ? current.trip.stops.map((_, position) => position).filter(position => current.departures[position] >= state.now.value - JUST_LEFT)
+      : []
+  }, { isEqual: isSameList })
+  /** Where an itinerary gets on this bus, if you're not on yet, and the stop it gets off at, by their positions */
+  const ends = r(() => {
+    const current = run.value
+    const leg = current && state.itinerary.value?.legs.find(leg =>
+      leg.kind === "ride" && leg.run.trip.id === current.trip.id && leg.run.base === current.base
+    )
+    return leg?.kind === "ride" ? [leg.fromPosition, leg.toPosition] : []
+  }, { isEqual: isSameList })
+  const isNext = r(() => ends.value[1] !== undefined && positions.value[0] === ends.value[1] && isRiding.value)
+
+  /** A stop still to come: when the bus leaves it, in minutes while that's soon, and whether it's where you get on or off */
+  const Stop = ({ position, stop }: { position: number, stop: number }) => {
+    const time = r(() => run.value?.departures[position] ?? 0)
+    /** Whole minutes till then while it's soon, none once it's come, so a tick redraws the time only as what it says changes */
+    const soon = r(() => {
+      const away = time.value - state.now.value
+      return away >= SOON ? undefined : away <= 0 ? 0 : Math.max(1, Math.round(away / 60))
+    })
+    const isYours = r(() => position === ends.value[1])
+    return (
+      <li class={{ yours: isYours, past: r(() => ends.value[1] !== undefined && position > ends.value[1]) }}>
+        <span class="bus-stop-time">
+          {() => soon.value === undefined ? <Time seconds={time.value} /> : soon.value ? <Minutes value={soon.value} /> : "Now"}
+        </span>
+        <StopLink stop={stop} />
+        {() => isYours.value && <span class="tag">Get off</span>}
+        {() => position === ends.value[0] && !isRiding.value && <span class="tag">Get on</span>}
+      </li>
+    )
+  }
 
   const Riding = () =>
-    r(() => isRiding.value
+    () => isRiding.value
       ? <button type="button" class="button" onclick={() => { state.ride(undefined); capture("bus_left") }}>I got off</button>
       : <button type="button" class="button primary" onclick={() => { state.ride(id); capture("bus_boarded", { suggested: false }) }}>I'm on this bus</button>
-    )
 
   return <>
-    {r(() => {
+    {() => {
       const busRoute = vehicle.value?.route && state.feed.value.routesById.get(vehicle.value.route.id)
       if (!busRoute)
         return <>
@@ -46,62 +85,39 @@ export const BusView = ({ id }: { id: string }) => {
       return <>
         <Head kind={<><RouteBadge route={busRoute} />{toward && toward !== busRoute.long && <> toward {toward}</>}</>} title={busRoute.long} />
         <p class="view-facts">
-          {r(() => isRiding.value ? "You're on this bus" : `Last seen ${ago(vehicle.value ? state.ageOf(vehicle.value, second.value) : 0)}`)}
+          {() => isRiding.value ? "You're on this bus" : `Last seen ${ago(vehicle.value ? state.ageOf(vehicle.value, second.value) : 0)}`}
         </p>
         <div class="view-actions">
           <Riding />
           <button type="button" class="button" onclick={() => state.chosenRoutes.value = isOnlyRoute.peek() ? undefined : new Set([busRoute.id])}>
-            {r(() => isOnlyRoute.value ? "Show all routes" : "Only this route")}
+            {() => isOnlyRoute.value ? "Show all routes" : "Only this route"}
           </button>
         </div>
       </>
-    })}
-    {r(() => {
-      const current = run.value
-      if (!current)
+    }}
+    {() => {
+      const stops = trip.value?.stops
+      if (!stops)
         return <p class="muted">Umo isn't saying which stops this bus has next.</p>
-
-      // The stop an itinerary gets off this bus at, and where it gets on if you're not on yet
-      const leg = state.itinerary.value?.legs.find(leg =>
-        leg.kind === "ride" && leg.run.trip.id === current.trip.id && leg.run.base === current.base
-      )
-      const [getOn, getOff] = leg?.kind === "ride" ? [leg.fromPosition, leg.toPosition] : []
-      const positions = current.trip.stops
-        .map((_, position) => position)
-        .filter(position => current.departures[position] >= state.now.value - JUST_LEFT)
-      const isNext = getOff !== undefined && positions[0] === getOff && isRiding.value
-
       return (
         <>
-          {isNext && <p class="notice cue" role="status">Your stop is next</p>}
+          {() => isNext.value && <p class="notice cue" role="status">Your stop is next</p>}
           <ol class="bus-stops">
-            {positions.map(position => {
-              const time = current.departures[position]
-              const isYours = position === getOff
-              return (
-                <li class={{ yours: isYours, past: getOff !== undefined && position > getOff }}>
-                  <span class="bus-stop-time">
-                    {time - state.now.value < SOON
-                      ? time <= state.now.value ? "Now" : <Minutes value={Math.max(1, Math.round((time - state.now.value) / 60))} />
-                      : <Time seconds={time} />}
-                  </span>
-                  <StopLink stop={current.trip.stops[position]} />
-                  {isYours && <span class="tag">Get off</span>}
-                  {position === getOn && !isRiding.value && <span class="tag">Get on</span>}
-                </li>
-              )
-            })}
+            {/* Each stop's row is kept while it's still to come, so a tick only moves the times along */}
+            <MemoMap items={positions}>
+              {position => <Stop position={position} stop={stops[position]} />}
+            </MemoMap>
           </ol>
-          {!current.isLive && <p class="view-foot muted">From the schedule until the bus starts this trip</p>}
+          {() => !run.value?.isLive && <p class="view-foot muted">From the schedule until the bus starts this trip</p>}
         </>
       )
-    })}
+    }}
   </>
 }
 
 /** Asks about a bus you seem to be on, atop whatever the sheet shows */
 export const RideSuggestion = () =>
-  r(() => {
+  () => {
     const id = state.suggested.value
     const routeId = id && state.vehicles.value.find(vehicle => vehicle.id === id)?.route?.id
     if (!id || !routeId || !state.feed.value.routesById.has(routeId))
@@ -115,4 +131,4 @@ export const RideSuggestion = () =>
         <button type="button" class="button" onclick={() => state.decline(id)}>No</button>
       </div>
     )
-  })
+  }

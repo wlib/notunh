@@ -5,11 +5,13 @@
 // NOTUNH_SHOTS when it's set
 
 import { test as base, expect, devices, type BrowserContext, type Page } from "@playwright/test"
-import { type Fixture, open, shoot, startFixture } from "./fixture.mts"
+import { type Fixture, open, shoot, startFixture, synced } from "./fixture.mts"
 import { type CoursesIndex, type Section, type TermFile, courseOf } from "../../src/courses/course.mts"
 import { emptyCalendar } from "../../src/courses/calendar.mts"
 import { addDays, atClock, daysBetween, localDay, weekday } from "../../src/shared/time.mts"
 import { fall } from "../courses/fixtures.mts"
+import { type Command, type Watches, commanded } from "../../src/reminders/watch.mts"
+import { type Decided, type Sent, decide } from "bruh/propose"
 
 const test = base.extend<{ fixture: Fixture }>({
   fixture: async ({}, use) => {
@@ -132,7 +134,7 @@ test("a section saved is your next class in Yours and in You's week, once whiche
   await page.getByLabel("Add courses").fill(`${pair.crn} ${pair.crossListed[0]}`)
   await page.getByRole("button", { name: "Save", exact: true }).click()
   await expect(page.getByText("My courses · 2")).toBeVisible()
-  expect(JSON.parse(await page.evaluate(() => localStorage.getItem("courses-saved")!))).toHaveLength(2)
+  expect(await synced(page, "courses-saved")).toHaveLength(2)
 })
 
 test("a code typed in You lists its course's sections as it's typed, one tap saves one, and it's in Yours", async ({ page, fixture }) => {
@@ -215,10 +217,15 @@ test.describe(() => {
       PushManager.prototype.getSubscription = async () => subscription
     })
     const watched: unknown[] = []
-    await context.route("**/api/push/key", route => route.fulfill({ json: { key: "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8" } }))
-    await context.route("**/api/reminders/**", async route => {
-      watched.push(route.request().postDataJSON())
-      await route.fulfill({ status: 204 })
+    await context.route("**/api/pushKey", route => route.fulfill({ json: { key: "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8" } }))
+    // The device's Reminders object, taking every watch it's told
+    let object: Decided<Watches> = { state: {}, v: Date.now(), proposers: {} }
+    await context.route("**/api/reminders", async route => {
+      const [sent] = route.request().postDataJSON() as [Sent<Command>]
+      watched.push(...sent.proposals)
+      const { decided, answer } = decide(object, route.request().headers().authorization?.match(/^Bearer ([\w-]+)\./)?.[1] ?? "", sent, (watches: Watches, command: Command) => ({ state: commanded(watches, command) }), { pending: 32, bytes: 4096 })
+      object = decided
+      await route.fulfill({ json: answer })
     })
     await serveCourses(context)
     await open(page, fixture.origin)
@@ -231,6 +238,6 @@ test.describe(() => {
     expect(watched.length).toBeGreaterThan(0)
     // The Worker hears a time and a place, never the class
     expect(JSON.stringify(watched)).not.toMatch(/CS \d{3}|Benedetto/)
-    expect(JSON.parse(await page.evaluate(() => localStorage.getItem("courses-saved") ?? "[]"))).toEqual([])
+    expect(await synced(page, "courses-saved") ?? []).toEqual([])
   })
 })

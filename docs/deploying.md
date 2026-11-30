@@ -35,6 +35,8 @@ Nothing deletes releases. Old `inputs-*` and `map-data-*` ones may be deleted by
 
 `/inputs.json` names a site's inputs and map data.
 
+A release that changes what pages send or keep has to meet the pages of before still open, which keep their code until reloaded; how the shared-state release does, and when its old routes go, is in [rollout.md](rollout.md).
+
 ## Workflows and secrets
 
 | Workflow | When | Needs |
@@ -60,7 +62,7 @@ Clients never step back to an older release ([offline.md](offline.md)), so `wran
 - rebuild its commit with the `NOTUNH_INPUTS` and `NOTUNH_MAP_DATA` its `/inputs.json` names, or
 - stamp an old build's folder with `node scripts/republish.mts <folder>`, run `npm run db:migrate`, then `wrangler deploy --assets <folder>`.
 
-Worker versions don't roll D1 back.
+Worker versions don't roll D1 back. Rolling back past the shared-state release loses what pages kept since, so it goes forward instead ([rollout.md](rollout.md#rolling-back)).
 
 ## Dropping `visits`
 
@@ -75,3 +77,7 @@ Worker versions don't roll D1 back.
 - Pages' link previews are `public/social/<page>.png`, made by hand with `npm run social` (no browser on Workers Builds): Playwright shoots the dev server (the map staged by `src/map/social.mts`), and `scripts/social.mts` lays out each 1200×630 card from `label` and `shows` in `pages.mts`.
 - Shared pages preview as what they're of: `/p/<id>`, the map's (`/map/event/<id>`, `place/`, `section/` and the rest) and laundry rooms' (`worker/preview.mts`). From the data the map's head names (`worker/site.mts`, `src/map/site.mts`), the Worker heads it with a title, line (`src/social/preview.mts`), canonical address and card, `/map/card/<page>?v=<hash of its words>`, drawn by bundled Satori and resvg in Inter (`worker/card.mts`), edge-cached by URL; bump `LOOK` for a new look.
 - Google reads the sitemap `robots.txt` names; Cloudflare prepends its content signals to `public/robots.txt`.
+
+## Dropping `state`'s triggers
+
+`worker/migrations/0007_state_wrote.sql` adds `wrote` to `state` with two triggers that give a row the Worker before the shared-state release writes its own stamp as its writer's, as that Worker never writes `wrote` ([rollout.md](rollout.md#between-the-migration-and-the-deploy-and-while-both-workers-run)). `worker/migrations/after-deploy/0008_drop_state_wrote_triggers.sql` drops them; `git mv` it into `worker/migrations/` with the release that drops the old routes, once no rollback to that Worker is wanted.

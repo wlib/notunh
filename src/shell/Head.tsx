@@ -14,7 +14,7 @@ const USAGE_ORIGIN = SITE
 
 /**
  * Fetches the data files the head's links name as it's parsed, alongside the code, keeping each response on its link
- * for the file's first load to take (load.mts). Not preloads: Safari never hands one to fetch(), so a file preloaded
+ * for the file's first load to take (observed.mts). Not preloads: Safari never hands one to fetch(), so a file preloaded
  * downloaded twice
  */
 export const FETCH_DATA = `for (const link of document.querySelectorAll("link[data-name]")) (link.response = fetch(link.href)).catch(() => {})`

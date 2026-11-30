@@ -1,8 +1,9 @@
 // The map page's state: your location, the live buses, which you're on, your trip, today's events and what's yours of
 // them, the courses and your finals, your calendars, parking, the rooms to book, the campus now, the page the sheet
-// shows, and what the map shows. Starting it starts its polling and watching, and stop ends them, so the page owns the
-// one it starts, and a test can make its own
+// shows, and what the map shows. Starting it starts its polling and watching, in a scope of its own, and stop ends
+// them, so the page owns the one it starts, and a test can make its own
 
+import { Scope, runIn } from "bruh/reactive"
 import { type MapData, loadMapData } from "./data.mts"
 import { createLocation } from "./location.mts"
 import { createLive } from "./live.mts"
@@ -18,25 +19,25 @@ import { createParkingState } from "./parking.mts"
 import { createRooms } from "./rooms.mts"
 import { createFinals } from "./finals.mts"
 import { createCampus } from "./campus.mts"
-import type { Own } from "../../shell/state.mts"
 
 export const createMapState = (data: MapData) => {
-  const stops: (() => void)[] = []
-  const own: Own = stop => stops.push(stop)
-  const location = createLocation(own)
-  const live = createLive(data, own)
-  const riding = createRiding({ ...data, ...location, ...live }, own)
-  const trip = createTrip({ ...data, ...location, ...live, ...riding }, own)
-  const today = createToday({ ...data, ...live }, own)
-  const saves = createSaves({ ...data, ...live, pins: today.pins })
-  const courses = createCoursesState({ ...data, ...live })
-  const calendars = createCalendars({ ...data, ...live, ...courses })
-  const parking = createParkingState(data)
-  const rooms = createRooms({ ...data, ...courses }, own)
-  const finals = createFinals({ ...data, ...live, ...courses })
-  const campus = createCampus({ ...data, ...live }, own)
-  const state = { ...data, ...location, ...live, ...riding, ...trip, ...today, ...saves, ...courses, ...calendars, ...parking, ...rooms, ...finals, ...campus, ...createPage(own) }
-  return { ...state, ...createView(state), stop: () => stops.splice(0).forEach(stop => stop()) }
+  const scope = new Scope()
+  return runIn(scope, () => {
+    const location = createLocation()
+    const live = createLive(data)
+    const riding = createRiding({ ...data, ...location, ...live })
+    const trip = createTrip({ ...data, ...location, ...live, ...riding })
+    const today = createToday({ ...data, ...live })
+    const saves = createSaves({ ...data, ...live, pins: today.pins })
+    const courses = createCoursesState({ ...data, ...live })
+    const calendars = createCalendars({ ...data, ...live, ...courses })
+    const parking = createParkingState(data)
+    const rooms = createRooms({ ...data, ...courses })
+    const finals = createFinals({ ...data, ...live, ...courses })
+    const campus = createCampus({ ...data, ...live })
+    const state = { ...data, ...location, ...live, ...riding, ...trip, ...today, ...saves, ...courses, ...calendars, ...parking, ...rooms, ...finals, ...campus, ...createPage() }
+    return { ...state, ...createView(state), stop: () => scope.dispose() }
+  })
 }
 
 export type MapState = ReturnType<typeof createMapState>

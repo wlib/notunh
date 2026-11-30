@@ -7,7 +7,7 @@
 // 12 m/s over the model's speed at most against 62. The smoothing is the drawing's alone: what's learned of how the
 // buses run comes from the fixes, never from where one was drawn
 
-import { watch, type Reactive } from "bruh/reactive"
+import { watch, type Read } from "bruh/reactive"
 import type { GeoJSONSource, Map as MapLibre } from "maplibre-gl"
 import { routeLabel, type Feed } from "../../transit/feed.mts"
 import { along, pointAt } from "../../geo/lines.mts"
@@ -83,11 +83,11 @@ const drawn = (fix: Fix, was: Smoothed | undefined, now: number) => {
 /** @returns where a bus is drawn right now, for things that follow it */
 export const animateBuses = (
   map: MapLibre,
-  feed: Reactive<Feed>,
+  feed: Read<Feed>,
   /** The buses as drawn, each with its course */
-  buses: Reactive<ReadonlyMap<string, Drawn>>,
+  buses: Read<ReadonlyMap<string, Drawn>>,
   /** Buses to draw larger with the rest faded, or a route whose buses stay bright with the rest faded */
-  focus: Reactive<{ vehicles?: ReadonlySet<string>, route?: string }>
+  focus: Read<{ vehicles?: ReadonlySet<string>, route?: string }>
 ) => {
   let fixes = new Map<string, Fix>()
   const smoothing = new Map<string, Smoothed>()

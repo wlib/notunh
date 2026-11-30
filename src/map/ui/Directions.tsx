@@ -15,11 +15,11 @@ export const DirectionsView = () => {
   const view =
     <div class="directions">
       <Planner />
-      {r(() =>
+      {() =>
         editing.value && editing.value !== "search" ? <Suggestions /> :
         state.from.value && state.to.value          ? <Itineraries /> :
                                                       undefined
-      )}
+      }
     </div> as HTMLElement
   // Opened with nowhere to go yet, the question is where to
   if (!state.to.peek())

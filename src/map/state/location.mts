@@ -1,10 +1,9 @@
 // Your location, watched with GPS while the map is in view, from when it's first asked for. High accuracy is what
 // makes it GPS at all on iOS, rather than Wi-Fi a hundred meters off
 
-import { r, watch } from "bruh/reactive"
+import { own, r, watch } from "bruh/reactive"
 import { isWorthTaking, type Fix } from "../../geo/fixes.mts"
 import { isVisible } from "../../shell/lifecycle.mts"
-import type { Own } from "../../shell/state.mts"
 
 const UNSUPPORTED = "This browser can't share your location with this page. Search for a place instead."
 const DENIED = "notunh isn't allowed to see your location. Allow it in your browser's settings for this site, or search for a place."
@@ -14,10 +13,10 @@ const TOO_LONG = "Finding your location took too long. Try again, or search for 
 const FIRST_FIX_MS = 15_000
 
 /**
- * Your location, once it's wanted: the latest fix worth showing, why it couldn't be found, and asking for it. own is
- * given what stops it watching
+ * Your location, once it's wanted: the latest fix worth showing, why it couldn't be found, and asking for it, watched
+ * until its scope is disposed
  */
-export const createLocation = (own: Own) => {
+export const createLocation = () => {
   /** The latest fix worth showing */
   const location = r<Fix>()
   /** Why the location couldn't be found, in words for the person who asked */
@@ -69,7 +68,7 @@ export const createLocation = (own: Own) => {
   }
 
   // GPS is the battery's biggest drain, and a page out of view can't use it anyway
-  own(watch([isVisible], () => isVisible.value ? resume() : pause()))
+  watch([isVisible], () => isVisible.value ? resume() : pause())
   own(() => {
     isStopped = true
     pause()

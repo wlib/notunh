@@ -9,7 +9,7 @@
 // (Phones.tsx). All that's local comes before anything Photon finds further off. A place found by the home's search
 // opens its page, a stop its own, and anywhere else, as an address, directions there
 
-import { type DerivativeNode, r, watch } from "bruh/reactive"
+import { type Read, r, watch } from "bruh/reactive"
 import { type Place, createNameSearch } from "../../places/search.mts"
 import { CHAPTERS, aliasesOf, isPlaced } from "../../places/chapters.mts"
 import * as photon from "../../places/photon.mts"
@@ -81,8 +81,8 @@ const offersYou = () =>
 /** Suggestions, without the trip's other end, as a trip from somewhere to itself is no trip */
 const options = r((): (Place | undefined)[] => {
   const other = otherEnd()
-  // Derived rather than suggested, as the list shows the same moment the field is focused, and bruh 2.0.0-beta.5
-  // would miss suggestions written then
+  // Derived rather than suggested, as the list shows the same moment the field is focused, and follows the places
+  // chosen as one more is
   const places = query.value.trim()
     ? [...suggestions.value, ...elsewhere.value]
     : chosen.value.slice(0, FREQUENT).map(({ lat, lon, name }) => ({ lat, lon, name }))
@@ -181,7 +181,6 @@ const choose = async (option: Place | undefined) => {
 const optionId = (i: number) => `place-option-${i}`
 
 const PlaceInput = ({ field, label, placeholder }: { field: Field, label?: string, placeholder: string }) => {
-  start()
   const place = field === "search" ? undefined : state[field]
   const isEditing = r(() => editing.value === field)
   /** What the field shows, typed or the place's name, which Clear is offered for */
@@ -260,7 +259,7 @@ const PlaceInput = ({ field, label, placeholder }: { field: Field, label?: strin
     <label class={field === "search" ? "search-field" : "place-input"}>
       {field === "search" ? <Icon name="search" /> : <span class="place-label">{label}</span>}
       {input}
-      {r(() => shown.value &&
+      {() => shown.value &&
         <button
           type="button"
           class="clear"
@@ -281,7 +280,7 @@ const PlaceInput = ({ field, label, placeholder }: { field: Field, label?: strin
         >
           <Icon name="close" />
         </button>
-      )}
+      }
     </label>
   )
 }
@@ -307,8 +306,8 @@ const UNPLACED = CHAPTERS.filter(chapter => !isPlaced(chapter))
 const searchUnplaced = createNameSearch(UNPLACED.map(chapter => [chapter.name, ...aliasesOf(chapter)]))
 
 /** Search's chapters not on the map, each saying so, with its house's address where that's known, and linking to UNH's page for it */
-const ChapterResults = ({ query }: { query: DerivativeNode<string> }) =>
-  r(() => {
+const ChapterResults = ({ query }: { query: Read<string> }) =>
+  () => {
     const found = searchUnplaced(query.value).slice(0, 3).map(({ index }) => UNPLACED[index])
     return found.length > 0 && (
       <Group label="Fraternities and sororities">
@@ -325,7 +324,7 @@ const ChapterResults = ({ query }: { query: DerivativeNode<string> }) =>
         )}
       </Group>
     )
-  })
+  }
 
 /**
  * The places for what's typed, the home's search's phone numbers (Phones.tsx), and for the home's search and where
@@ -337,31 +336,26 @@ export const Suggestions = () => {
   const isFar = (option: Place | undefined) => option !== undefined && elsewhere.value.includes(option)
   return <div class="suggested">
     <ul class="suggestions" id="place-options" role="listbox">
-      {r(() => options.value.map((option, i) => !isFar(option) && <Option option={option} i={i} />))}
+      {() => options.value.map((option, i) => !isFar(option) && <Option option={option} i={i} />)}
     </ul>
     {editing.peek() === "search" && <PhoneResults query={query} />}
     {editing.peek() !== "from" && <><SpaceResults query={query} /><CourseResults query={query} />{editing.peek() === "search" && <DiningResults query={query} />}<ParkingResults query={query} /><SeriesResults query={query} /><EventResults query={query} /><ProgramResults query={query} /><ChapterResults query={query} /></>}
     {editing.peek() === "search" && <SportResults query={query} />}
-    {r(() => elsewhere.value.length > 0 &&
+    {() => elsewhere.value.length > 0 &&
       <ul class="suggestions" role="listbox" aria-label="Further off">
         {options.value.map((option, i) => isFar(option) && <Option option={option} i={i} />)}
       </ul>
-    )}
+    }
   </div>
 }
 
-// As long as the map's open, from its first field: what's typed is searched, and what's typed in the home's search,
-// while it's searched, is kept for a page opened from its results to go back to
-let isStarted = false
-const start = () => {
-  if (isStarted)
-    return
-  isStarted = true
-  watch([query], suggest)
-  watch([editing, query], () => {
-    state.searching.value = editing.value === "search" && query.value.trim() ? query.value : undefined
-  })
-}
+// As long as the map's open, whichever view its fields are in: what's typed is searched, and what's typed in the
+// home's search, while it's searched, is kept for a page opened from its results to go back to. From the first thing
+// typed, as the map's state has only started once there's a field to type in
+watch([query], suggest, { skipFirst: true })
+watch([editing, query], () => {
+  state.searching.value = editing.value === "search" && query.value.trim() ? query.value : undefined
+}, { skipFirst: true })
 
 /** Whether something's typed in the home's search, so its suggestions lie over the week; focus alone changes nothing */
 export const isSearching = r(() => editing.value === "search" && query.value.trim() !== "")
@@ -375,11 +369,10 @@ export const SearchRow = () =>
   </div>
 
 const LocationNotice = () =>
-  r(() =>
+  () =>
     state.isLocating.value      ? <p class="notice muted" role="status">Finding your location…</p> :
     state.locationProblem.value ? <p class="notice" role="status">{state.locationProblem.value}</p> :
                                   undefined
-  )
 
 /** Leave now, or be there by a time: the time is today's at that hour, or tomorrow's once today's is past; and saving the trip, once it's to somewhere by a time */
 const When = () => {
@@ -413,9 +406,9 @@ const When = () => {
         Arrive by
       </button>
       {time}
-      {r(() => to.value !== undefined && by.value !== undefined && !state.isGoalSaved.value &&
+      {() => to.value !== undefined && by.value !== undefined && !state.isGoalSaved.value &&
         <button type="button" class="chip" onclick={() => { state.saveGoal(); capture("goal_saved") }}><Icon name="star" /> Save trip</button>
-      )}
+      }
     </div>
   )
 }

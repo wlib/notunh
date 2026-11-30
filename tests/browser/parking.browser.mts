@@ -6,7 +6,7 @@
 // Screenshots go to NOTUNH_SHOTS when it's set
 
 import { test as base, expect, devices, type Page } from "@playwright/test"
-import { type Fixture, open as openPage, shoot, startFixture } from "./fixture.mts"
+import { type Fixture, open as openPage, shoot, startFixture, synced } from "./fixture.mts"
 import { emptyIndex } from "../../src/courses/course.mts"
 import { fieldOf, segmentOf } from "../../src/map/link.mts"
 import { type Day, addDays, atClock, localDay, weekday } from "../../src/shared/time.mts"
@@ -107,7 +107,7 @@ test("the permit chosen in the sheet's fields changes a verdict, and is kept on 
   await asked.click()
   await view.getByLabel("Permit", { exact: true }).selectOption("faculty")
   await expect(asked).toContainText("faculty/staff")
-  await expect.poll(() => page.evaluate(() => localStorage.getItem("parking-permit"))).toBe(JSON.stringify("faculty"))
+  await expect.poll(() => synced(page, "parking-permit")).toBe("faculty")
 
   await page.goto(fixture.origin + `/map/area/B${stayOn(tuesday, "06:30", "08:30")}`)
   await expect(view.locator(".view-when")).toHaveText("Fits")
@@ -130,6 +130,7 @@ test("on a winter night, B Lot isn't said to fit or not, it links to UNH's rules
   await expect(view.getByText("ban may apply, 12 – 7 AM")).toBeVisible()
   await shoot(page, "parking-winter")
 
+  // Kept as a browser kept it before its things were one document, which the next page makes its document of
   await page.evaluate(() => localStorage.setItem("parking-permit", JSON.stringify({ resident: "E" })))
   await page.goto(fixture.origin + `/map/area/E${stayOn(january, "00:30", "05:30")}`)
   await expect(view.locator(".view-when")).toHaveText("Fits")

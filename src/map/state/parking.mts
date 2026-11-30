@@ -7,11 +7,9 @@ import { r } from "bruh/reactive"
 import { type Purpose, type Stay, Permit } from "../../parking/model.mts"
 import type { Visit } from "../../shared/visit.mts"
 import { HOUR } from "../../shared/time.mts"
-import { remembered } from "../../shell/state.mts"
+import { synced } from "../../shell/sync.mts"
 import type { MapData } from "./data.mts"
 
-/** Where your permit is kept, as the Permit it is, or null for none */
-const PERMIT = "parking-permit"
 
 /** How long before a class or an event to park by, to walk there, and how long after it ends to be gone by */
 export const EARLY = 30 * 60_000
@@ -43,7 +41,10 @@ export const createParkingState = ({ coursesIndex }: Pick<MapData, "coursesIndex
   /** UNH's holidays, when its permits aren't checked and its meters are free */
   const holidays = r(() => coursesIndex.value.calendar.holidays)
 
-  const permit = remembered<Permit | undefined>(PERMIT, readPermit, value => value ?? null)
+  /** Your permit, kept as the Permit it is, or null for none */
+  const permit = synced<Permit | undefined>("parking-permit", readPermit, value => value ?? null)
+  const setPermit = (held: Permit | undefined) =>
+    void permit.edit(() => held)
 
-  return { holidays, permit }
+  return { holidays, permit, setPermit }
 }

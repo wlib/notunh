@@ -11,8 +11,11 @@ import * as api from "./browser/api.mts"
 import { Count, DayTimeRange } from "../shell/intl.tsx"
 import { urlOf } from "../map/link.mts"
 
+/** Why the Worker refused what a person did, which a procedure returns (worker/social.mts) */
+export type Refusal = { refused: string }
+
 /** Does something with the pin, for its page to show what comes back, or the Worker's refusal */
-export type Act = (f: () => Promise<Pin | void>) => () => void
+export type Act = (f: () => Promise<Pin | Refusal | void>) => () => void
 
 /** Going, as a count, of the spots where there are some, and Full once they're taken */
 export const Going = ({ pin, act }: { pin: Pin, act: Act }) =>
@@ -53,10 +56,13 @@ export const Times = ({ pin, act }: { pin: Pin, act: Act }) =>
  */
 export const Moderate = ({ pin, act, onEdit, onGone, onReported }: { pin: Pin, act: Act, onEdit?: () => void, onGone: () => void, onReported: (hidden: boolean) => void }) => {
   if (!pin.yours)
-    return <button type="button" class="link" onclick={act(async () => onReported((await api.report(pin.id)).hidden))}>Report</button>
+    return <button type="button" class="link" onclick={act(async () => {
+      const reported = await api.report(pin.id)
+      return "refused" in reported ? reported : onReported(reported.hidden)
+    })}>Report</button>
   // Asked over everything, Escape and a tap outside keeping it as Keep does
   const ask: HTMLDialogElement =
-    <dialog class="confirm" onclick={event => event.target === ask && ask.close()} onclose={() => ask.returnValue === "delete" && act(async () => { await api.deletePin(pin.id); onGone() })()}>
+    <dialog class="confirm" onclick={event => event.target === ask && ask.close()} onclose={() => ask.returnValue === "delete" && act(async () => await api.deletePin(pin.id) ?? onGone())()}>
       <form method="dialog">
         <p>Delete this event?</p>
         <div class="confirm-actions">

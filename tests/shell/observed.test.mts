@@ -1,6 +1,11 @@
+// The page's policy for what it observes over time (src/shell/observed.mts), as bruh/time runs it: a live source
+// polled while the page is in view, one request at a time, given up on after 15 s; and an immutable file, loaded
+// however many tries it takes
+
 import { test, expect, vi, afterEach } from "vitest"
 import fc from "fast-check"
 import { HOUR } from "../../src/shared/time.mts"
+import { arrayOf } from "../../src/shared/json.mts"
 import { fakePage, leavePage } from "./page.mts"
 
 const INTERVAL = 5_000
@@ -11,7 +16,17 @@ afterEach(leavePage)
 const load = async () => {
   const page = fakePage({ at: Date.UTC(2026, 9, 7, 16) })
   vi.spyOn(console, "error").mockImplementation(() => {})
-  return { ...page, ...await import("../../src/shell/poll.mts") }
+  const { r } = await import("bruh/reactive")
+  const { poll: observe } = await import("bruh/time")
+  const { LIVE, reported } = await import("../../src/shell/observed.mts")
+  const { isVisible } = await import("../../src/shell/lifecycle.mts")
+  /** A live source polled as the page's are, started at once */
+  const poll = <T,>(f: (signal: AbortSignal) => Promise<T>, every: number) => {
+    const observed = observe(r(), reported<unknown, T>((_, signal) => f(signal)), { active: isVisible, every, ...LIVE })
+    observed.last.peek()
+    return observed
+  }
+  return { ...page, poll }
 }
 
 /** Every request poll makes, answering after its delay or never, and given up on when cancelled, as fetch is */
@@ -51,7 +66,7 @@ test("poll keeps one request in flight at most, only while visible, cancelling o
   await fc.assert(fc.asyncProperty(steps, delays, async (steps, delays) => {
     const { poll, setVisibility } = await load()
     const { made, f, inFlight } = requests(delays)
-    const stop = poll(f, INTERVAL, () => {})
+    const { stop } = poll(f, INTERVAL)
     try {
       expect(made).toHaveLength(1)
       let isHidden = false
@@ -90,7 +105,7 @@ test("a request left hanging while the page was hidden doesn't hold up the next 
       // The first request never answers, as one suspended with the page may not, and the rest answer at once
       const { made, f } = requests([undefined, 0])
       let answered = 0
-      const stop = poll(signal => f(signal).then(() => answered++), INTERVAL, () => {})
+      const { stop } = poll(signal => f(signal).then(() => answered++), INTERVAL)
       try {
         await vi.advanceTimersByTimeAsync(before)
         setVisibility("hidden")
@@ -112,56 +127,136 @@ test("a request left hanging while the page was hidden doesn't hold up the next 
 test("stopping cancels the request in flight, and nothing is asked after", async () => {
   const { poll, setVisibility } = await load()
   const { made, f } = requests([undefined])
-  const report = vi.fn()
-  const stop = poll(f, INTERVAL, report)
-  stop()
+  const live = poll(f, INTERVAL)
+  live.stop()
   expect(made[0].signal.aborted).toBe(true)
   setVisibility("hidden")
   setVisibility("visible")
   await vi.advanceTimersByTimeAsync(10 * INTERVAL)
   expect(made).toHaveLength(1)
-  expect(report).not.toHaveBeenCalled()
+  expect(live.last.peek()).toBeUndefined()
+  expect(live.error.peek()).toBeUndefined()
 })
 
-test("an answer is reported with when it was received, a failure keeps it as the last answer while failing, and a cancelled request says nothing", async () => {
+test("an answer is kept with when it was received, a failure keeps it as the last answer apart from the failure, and a cancelled request says nothing", async () => {
   const { poll, setVisibility } = await load()
-  const report = vi.fn()
-  const stop = poll(async signal => {
+  const cancelled = poll(async signal => {
     await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)))
-  }, INTERVAL, report)
+  }, INTERVAL)
   setVisibility("hidden")
   await vi.advanceTimersByTimeAsync(0)
-  expect(report).not.toHaveBeenCalled()
-  stop()
+  expect(cancelled.last.peek()).toBeUndefined()
+  expect(cancelled.error.peek()).toBeUndefined()
+  expect(console.error).not.toHaveBeenCalled()
+  cancelled.stop()
 
   setVisibility("visible")
   let answer = async () => "first"
-  const failing = poll(() => answer(), INTERVAL, report)
+  const failing = poll(() => answer(), INTERVAL)
   await vi.advanceTimersByTimeAsync(0)
-  expect(report).toHaveBeenLastCalledWith({ value: "first", received: Date.now(), isFailing: false })
+  expect(failing.last.peek()).toEqual({ value: "first", received: Date.now() })
+  expect(failing.error.peek()).toBeUndefined()
   const received = Date.now()
   answer = async () => { throw new Error("Load failed") }
   await vi.advanceTimersByTimeAsync(INTERVAL)
-  expect(report).toHaveBeenLastCalledWith({ value: "first", received, isFailing: true })
+  expect(failing.last.peek()).toEqual({ value: "first", received })
+  expect(failing.error.peek()).toEqual(new Error("Load failed"))
   expect(console.error).toHaveBeenCalledWith(new Error("Load failed"))
   answer = async () => "second"
   await vi.advanceTimersByTimeAsync(INTERVAL)
-  expect(report).toHaveBeenLastCalledWith({ value: "second", received: Date.now(), isFailing: false })
-  expect(report).toHaveBeenCalledTimes(3)
-  failing()
+  expect(failing.last.peek()).toEqual({ value: "second", received: Date.now() })
+  expect(failing.error.peek()).toBeUndefined()
+  expect(console.error).toHaveBeenCalledTimes(1)
+  failing.stop()
 })
 
 test("a request taking 15 s is given up on and reported as failing, and the next goes ahead", async () => {
   const { poll } = await load()
   const { made, f } = requests([undefined, 0])
-  const report = vi.fn()
-  const stop = poll(f, INTERVAL, report)
+  const live = poll(f, INTERVAL)
   await vi.advanceTimersByTimeAsync(14_999)
   expect(made).toHaveLength(1)
-  expect(report).not.toHaveBeenCalled()
+  expect(live.error.peek()).toBeUndefined()
   await vi.advanceTimersByTimeAsync(1)
-  expect(report).toHaveBeenCalledWith({ isFailing: true })
+  expect(live.error.peek()).toEqual(expect.objectContaining({ name: "TimeoutError" }))
+  expect(live.last.peek()).toBeUndefined()
   expect(console.error).toHaveBeenCalledWith(expect.objectContaining({ name: "TimeoutError" }))
   expect(made).toHaveLength(2)
-  stop()
+  live.stop()
 })
+
+//#region Immutable files
+
+const URL = "/data/dining/MENUMENUMENU.json"
+
+/**
+ * A file loaded as a resource, with a cache in front of the network as the service worker keeps one: what it holds is
+ * answered unless a request says cache: "reload", which fetches afresh and keeps the answer in its place
+ */
+const loadFiles = async (cached: unknown, network: () => unknown) => {
+  const page = fakePage({ at: Date.UTC(2026, 9, 7, 16) })
+  const cache = new Map([[URL, cached]])
+  const inits: RequestInit[] = []
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    inits.push(init)
+    if (init.cache !== "reload" && cache.has(url))
+      return Response.json(cache.get(url))
+    const answer = network()
+    if (answer === undefined)
+      throw new TypeError("Load failed")
+    cache.set(url, answer)
+    return Response.json(answer)
+  })
+  vi.spyOn(console, "error").mockImplementation(() => {})
+  const { r } = await import("bruh/reactive")
+  const { immutable, jsonOf } = await import("../../src/shell/observed.mts")
+  /** A file of the URL given, started at once */
+  const file = (url: string, onError?: (error: unknown) => void) => {
+    const loaded = immutable(r(url), jsonOf(arrayOf()), onError)
+    loaded.last.peek()
+    return loaded
+  }
+  return { page, cache, inits, file }
+}
+
+test("a malformed copy a cache kept of a file is replaced from the network on the next try, and the file loads", async () =>
+  fc.assert(fc.asyncProperty(fc.constantFrom({}, "<!doctype html>", null, 3), fc.nat(3), async (malformed, outage) => {
+    let failures = outage
+    const { cache, inits, file } = await loadFiles(malformed, () => failures-- > 0 ? undefined : [{ meal: "lunch" }])
+    const errors: unknown[] = []
+    const loading = file(URL, error => errors.push(error))
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(loading.last.peek()?.value).toEqual([{ meal: "lunch" }])
+    expect(cache.get(URL)).toEqual([{ meal: "lunch" }])
+    expect(errors).toHaveLength(1 + outage)
+    expect(inits.map(init => init.cache)).toEqual(["default", ...Array(1 + outage).fill("reload")])
+    loading.stop()
+  }))
+)
+
+test("retries back off, come at once when the page comes back into view, and stop once the file isn't wanted", async () => {
+  const { page, inits, file } = await loadFiles(undefined, () => undefined)
+  const loading = file("/data/dining/GONEGONEGONE.json")
+  const tries = () => inits.length
+  await vi.advanceTimersByTimeAsync(0)
+  expect(tries()).toBe(1)
+  await vi.advanceTimersByTimeAsync(5_000)
+  expect(tries()).toBe(2)
+  page.setVisibility("hidden")
+  page.setVisibility("visible")
+  await vi.advanceTimersByTimeAsync(0)
+  expect(tries()).toBe(3)
+  // Away, nothing is tried
+  page.setVisibility("hidden")
+  await vi.advanceTimersByTimeAsync(60 * 60_000)
+  expect(tries()).toBe(3)
+  page.setVisibility("visible")
+  await vi.advanceTimersByTimeAsync(0)
+  expect(tries()).toBe(4)
+  loading.stop()
+  await vi.advanceTimersByTimeAsync(60 * 60_000)
+  expect(tries()).toBe(4)
+  expect(loading.error.peek()).toEqual(new TypeError("Load failed"))
+})
+
+//#endregion

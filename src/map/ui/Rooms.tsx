@@ -8,7 +8,7 @@
 // "Meeting · Theta Chi") unless this device's UNH email is verified, as a title may name someone. A room 25Live
 // doesn't book is the registrar's alone: its classes, which never make it free
 
-import { type DerivativeNode, r } from "bruh/reactive"
+import { type Read, r } from "bruh/reactive"
 import type { Page } from "../link.mts"
 import { state } from "../state/map.mts"
 import { ASK_AHEAD, type Booking, type Space, type Standing, bookingsOf, fetchedOf, kindOf, reserveUrl } from "../../courses/bookings.mts"
@@ -90,7 +90,7 @@ const SpaceView = ({ space, where }: { space: Space, where: string }) => {
   return (
     <>
       <Head kind={<>{isRec ? "Campus Rec" : space.isStudy ? "Study room" : "Room"}{space.capacity && <> · <Counted value={space.capacity} one="person" other="people" /></>}</>} title={space.where} />
-      <p class="view-when">{r(() => <StandingLine standing={state.roomStanding(space, state.now.value * 1000)} />)}</p>
+      <p class="view-when">{() => <StandingLine standing={state.roomStanding(space, state.now.value * 1000)} />}</p>
       <Facts where={space.place} place={space.place} extra={space.name} />
       <div class="view-actions">
         {!isRec && <a class="button primary" href={reserveUrl(space)} target="_blank" rel="noopener" onclick={() => { refresh(); capture("room_reserve") }}>Reserve in 25Live</a>}
@@ -98,7 +98,7 @@ const SpaceView = ({ space, where }: { space: Space, where: string }) => {
         <button type="button" class="button" onclick={() => share(space.where)}>Share</button>
       </div>
       <DayChips day={day} last={addDays(today, ASK_AHEAD)} onpick={refresh} />
-      {r(() => {
+      {() => {
         const shown = day.value
         const known = state.roomsOn(shown)
         const bookings = bookingsOf(known.bookings, space)
@@ -121,7 +121,7 @@ const SpaceView = ({ space, where }: { space: Space, where: string }) => {
             </p>}
           </>
         )
-      })}
+      }}
       {isRec && <div class="lines"><LinkLine href={SCHEDULE}>Campus Rec schedule</LinkLine></div>}
     </>
   )
@@ -142,12 +142,12 @@ const ClassroomView = ({ courses, where }: { courses: Courses, where: string }) 
         <button type="button" class="button" onclick={() => share(named)}>Share</button>
       </div>
       <h3 class="eyebrow">Today</h3>
-      {r(() => {
+      {() => {
         const today = courses.schedule.on({ room: named }, localDay(nowMs()))
         return today.length
           ? <ul class="rows">{today.map(scheduled => <ClassRow scheduled={scheduled} />)}</ul>
           : <p class="muted">No classes scheduled here today.</p>
-      })}
+      }}
       {courses.terms.length > 0 && <Source term={courses.terms[0]} extra={CLASSES_ONLY} />}
     </>
   )
@@ -183,8 +183,8 @@ const labelOf = (freeAt: number | undefined, at: number) =>
   `Free ${localDay(freeAt) === addDays(localDay(at), 1) ? "tomorrow " : ""}at ${clockOf(freeAt)}`
 
 /** Search's rooms to book for what's typed, free ones first, followed as what's known of the day and the clock change */
-export const SpaceResults = ({ query }: { query: DerivativeNode<string> }) =>
-  r(() => {
+export const SpaceResults = ({ query }: { query: Read<string> }) =>
+  () => {
     const text = query.value.trim()
     if (!text)
       return null
@@ -193,7 +193,7 @@ export const SpaceResults = ({ query }: { query: DerivativeNode<string> }) =>
     if (!found.length)
       return asked.freeAt !== undefined && matched > 0 && <Group label={labelOf(asked.freeAt, at)}><li><p class="muted">None free then.</p></li></Group>
     return <Group label={labelOf(asked.freeAt, at)}>{found.map(found => <SpaceRow found={found} />)}</Group>
-  })
+  }
 
 /** How many spaces at a place are listed before the rest wait behind a tap */
 const SHOWN = 4
@@ -204,7 +204,7 @@ const SHOWN = 4
  */
 export const SpacesHere = ({ name }: { name: string }) => {
   const all = r(false)
-  return r(() => {
+  return () => {
     const here = state.spaces.value.filter(space => space.place === name)
     if (!here.length)
       return null
@@ -225,5 +225,5 @@ export const SpacesHere = ({ name }: { name: string }) => {
         {found.length > SHOWN && !all.value && <button type="button" class="more" onclick={() => all.value = true}>All {found.length} ›</button>}
       </>
     )
-  })
+  }
 }

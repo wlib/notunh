@@ -6,7 +6,7 @@
 // and whether everyone on campus can find it, which takes a verified UNH email. Posted, it's kept by the Worker and
 // opens as its page. Editing one is the same form, filled with the event as it is, its times as its host sees them
 
-import { type Reactive, r } from "bruh/reactive"
+import { type Read, r } from "bruh/reactive"
 import { type Pin, MAX_SPOTS, MAX_TIMES, SHORT, LONG, type Time as Window, placeNames } from "../../social/event.mts"
 import { isUnset, timesToEdit } from "../../social/marks.mts"
 import * as api from "../../social/browser/api.mts"
@@ -61,7 +61,7 @@ const Where = ({ chosen }: { chosen?: string }) => {
         <span>Where</span>
         {input}
       </label>
-      {r(() => {
+      {() => {
         if (!isOpen.value || !matching.value.length)
           return
         const list =
@@ -74,7 +74,7 @@ const Where = ({ chosen }: { chosen?: string }) => {
         // Under a field low in the sheet, the list is past its edge until the sheet is scrolled to it
         requestAnimationFrame(() => list.scrollIntoView({ block: "nearest" }))
         return list
-      })}
+      }}
     </div>
   )
 }
@@ -84,7 +84,7 @@ const Where = ({ chosen }: { chosen?: string }) => {
  * on the clock as they read. Moving the start moves the end with it, keeping how long it is. Hidden, it's disabled, so
  * the form has none of it
  */
-const When = ({ hidden, time, label = "When" }: { hidden?: Reactive<boolean>, time: Window, label?: string }) => {
+const When = ({ hidden, time, label = "When" }: { hidden?: Read<boolean>, time: Window, label?: string }) => {
   const day = r(localDay(time.start))
   const from = r(hhmm(time.start))
   const to = r(hhmm(time.end))
@@ -107,11 +107,11 @@ const When = ({ hidden, time, label = "When" }: { hidden?: Reactive<boolean>, ti
           from.value = picked
           to.value = clockAt(minutesOf(picked) + length)
         }}>
-          {r(() => <ClockTime at={at(from.value)} />)}
+          {() => <ClockTime at={at(from.value)} />}
         </PickChip>
         <span aria-hidden="true">to</span>
         <PickChip type="time" name="end" label="End" value={to} onpick={picked => picked && (to.value = picked)}>
-          {r(() => <ClockTime at={at(to.value)} />)}
+          {() => <ClockTime at={at(to.value)} />}
         </PickChip>
       </div>
     </fieldset>
@@ -167,6 +167,11 @@ export const NewEventView = ({ place, pin }: { place?: string, pin?: Pin }) => {
         visibility:  isPublic.peek() ? "public" : "link"
       }).then(
         saved => {
+          if ("refused" in saved) {
+            problem.value = saved.refused
+            isSending.value = false
+            return
+          }
           capture(pin ? "pin_edited" : "pin_made", { times: times.length, spots: spots !== undefined, public: saved.visibility === "public" })
           learn(id, saved)
           void state.refreshPins()
@@ -194,10 +199,10 @@ export const NewEventView = ({ place, pin }: { place?: string, pin?: Pin }) => {
         return <When hidden={r(() => more.value <= i)} time={filled[i + 1] ?? { start: later, end: later + HOUR }} label="Another time" />
       })}
       <p class="more-times">
-        {r(() => more.value < MAX_TIMES - 1 && <button type="button" class="more" onclick={() => more.value++}>+ Another time</button>)}
-        {r(() => more.value > 0 && <button type="button" class="more" onclick={() => more.value--}>− Remove a time</button>)}
+        {() => more.value < MAX_TIMES - 1 && <button type="button" class="more" onclick={() => more.value++}>+ Another time</button>}
+        {() => more.value > 0 && <button type="button" class="more" onclick={() => more.value--}>− Remove a time</button>}
       </p>
-      {r(() => more.value > 0 && <p class="muted">{pin && !isUnset(pin) ? "To pick again: people mark the times that work, and you set one; nobody's going until then." : "People mark the times that work, and you set one."}</p>)}
+      {() => more.value > 0 && <p class="muted">{pin && !isUnset(pin) ? "To pick again: people mark the times that work, and you set one; nobody's going until then." : "People mark the times that work, and you set one."}</p>}
       <label class="field"><span>Details</span><textarea name="description" rows={2} maxlength={LONG} placeholder="Any level. I have spare balls.">{pin?.description}</textarea></label>
       <div class="field-row">
         <label class="field"><span>Spots</span><input name="spots" type="number" inputmode="numeric" min="1" max={String(MAX_SPOTS)} placeholder="No limit" value={pin?.spots?.toString()} /></label>
@@ -209,9 +214,9 @@ export const NewEventView = ({ place, pin }: { place?: string, pin?: Pin }) => {
           </div>
         </div>
       </div>
-      {r(() => problem.value && <p class="notice" role="alert">{problem.value}</p>)}
+      {() => problem.value && <p class="notice" role="alert">{problem.value}</p>}
       <button type="submit" class="button primary" disabled={isSending}>{pin ? "Save" : "Post it"}</button>
-      {r(() => !verified.value && <p class="muted">Everyone on campus can find it once your UNH email is verified, in You.</p>)}
+      {() => !verified.value && <p class="muted">Everyone on campus can find it once your UNH email is verified, in You.</p>}
     </form>
   return form
 }

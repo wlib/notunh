@@ -4,6 +4,7 @@ import "../shell/index.mts"
 import "./index.css"
 
 import { r } from "bruh/reactive"
+import { mount } from "bruh/browser"
 import { isFromList, isUnknownRoom, openRoom } from "./state.mts"
 import { AppTitle, PageHead } from "../shell/ui.tsx"
 import { RoomList } from "./ui/RoomList.tsx"
@@ -24,11 +25,11 @@ const Head = () =>
 const App = () =>
   <main class="laundry">
     <Head />
-    {r(() =>
+    {() =>
       isUnknownRoom.value ? <p class="empty muted">There's no such room. <a href="/laundry/">All rooms</a></p> :
       openRoom.value      ? <RoomView id={openRoom.value} /> :
                             <RoomList />
-    )}
+    }
   </main>
 
-document.getElementById("app")!.replaceChildren(<App />)
+mount(document.getElementById("app")!, () => <App />)

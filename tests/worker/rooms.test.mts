@@ -61,14 +61,14 @@ const worker = ({ isUp = true } = {}) => {
   const device = (name: string) => {
     const id = name.padEnd(16, "_")
     const secret = `secret-of-${id}`
-    const command = (path: string, body: object) => app.fetch(new Request(`https://notunh.app${path}`, { method: "POST", headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" }, body: JSON.stringify({ device: id, ...body }) }), env)
-    const read = (path: string) => app.fetch(new Request(`https://notunh.app${path}?device=${id}`, { headers: { authorization: `Bearer ${secret}` } }), env)
+    const call = (name: string, ...args: unknown[]) => app.fetch(new Request(`https://notunh.app/api/${name}`, { method: "POST", headers: { authorization: `Bearer ${id}.${secret}`, "content-type": "application/json" }, body: JSON.stringify(args) }), env)
+    const read = (path: string) => app.fetch(new Request(`https://notunh.app${path}`, { headers: { authorization: `Bearer ${id}.${secret}` } }), env)
     /** Verifies a UNH address, as typing back the code emailed does */
     const verify = async (address: string) => {
-      await command("/api/email", { address })
-      await command("/api/email/verify", { address, code: sent.at(-1)!.subject.slice(0, 6) })
+      await call("sendCode", address)
+      await call("verify", address, sent.at(-1)!.subject.slice(0, 6))
     }
-    return { id, command, read, verify }
+    return { id, call, read, verify }
   }
   const anyone = (path: string, init?: RequestInit) => app.fetch(new Request(`https://notunh.app${path}`, init), env)
   return { env, asked, edge, device, anyone }
@@ -94,17 +94,17 @@ test("a device of a person with a verified UNH address is told every title but n
   const ana = device("ana")
   await ana.verify("ana@unh.edu")
   const bo = device("bo")
-  await bo.command("/api/email", { address: "bo@unh.edu" })
+  await bo.call("sendCode", "bo@unh.edu")
   const titles = async (response: Response) => (await response.json<Booked>()).bookings.map(booking => booking.title)
   expect((await titles(await ana.read(`/api/rooms/${today}`))).every(Boolean)).toBe(true)
   expect((await titles(await bo.read(`/api/rooms/${today}`))).every(title => title === undefined)).toBe(true)
   expect((await (await ana.read(`/api/rooms/${today}`)).json<Booked>()).bookings.some(booking => booking.org !== undefined && isPersonal(booking))).toBe(false)
   // The cookie that keeps a device's credential says it's that device, and a made-up secret isn't
   expect((await titles(await anyone(`/api/rooms/${today}`, { headers: { cookie: `notunh-device=${ana.id}.secret-of-${ana.id}` } }))).every(Boolean)).toBe(true)
-  expect((await titles(await anyone(`/api/rooms/${today}?device=${ana.id}`, { headers: { authorization: "Bearer not-ana-s-secret-at-all" } }))).some(Boolean)).toBe(false)
+  expect((await titles(await anyone(`/api/rooms/${today}`, { headers: { authorization: `Bearer ${ana.id}.not-ana-s-secret-at-all` } }))).some(Boolean)).toBe(false)
   // Reading never makes a device of whoever asks
   const cy = "cy".padEnd(16, "_")
-  await anyone(`/api/rooms/${today}?device=${cy}`, { headers: { authorization: `Bearer secret-of-${cy}` } })
+  await anyone(`/api/rooms/${today}`, { headers: { authorization: `Bearer ${cy}.secret-of-${cy}` } })
   expect(await env.DB.prepare("select id from devices where id = ?").bind(cy).first()).toBeNull()
 })
 

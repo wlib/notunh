@@ -61,13 +61,14 @@ test("coming back reloads after an hour away or on a new day, and otherwise mark
   }), { numRuns: 30 })
 })
 
-test("the clock ticks every 15 s and on coming back, and today follows it, reaching dependents only on a new day", async () => {
+test("the clock ticks every 15 s while in view and on coming back, holding while away, and today follows it, reaching dependents only on a new day", async () => {
   await fc.assert(fc.asyncProperty(times, steps, async (loadedAt, steps) => {
     const page = await load(loadedAt)
     const { watch } = await import("bruh/reactive")
     const days: string[] = []
     watch([page.today], () => void days.push(page.today.value))
     await vi.advanceTimersByTimeAsync(0)
+    let hiddenAt: number | undefined
     for (const step of steps) {
       if (step.kind === "wait")
         await vi.advanceTimersByTimeAsync(step.ms)
@@ -76,13 +77,16 @@ test("the clock ticks every 15 s and on coming back, and today follows it, reach
           page.restore()
         else
           page.setVisibility(step.kind === "hide" ? "hidden" : "visible")
+        hiddenAt = step.kind === "hide" ? hiddenAt ?? Date.now() : undefined
         await vi.advanceTimersByTimeAsync(0)
         if (page.reload.mock.calls.length)
           return
       }
       const now = page.now.peek()
-      expect(Date.now() - now).toBeGreaterThanOrEqual(0)
-      expect(Date.now() - now).toBeLessThan(page.TICK_MS)
+      // Away, it holds what it was as the page went, as nothing runs to tick it
+      const seen = hiddenAt ?? Date.now()
+      expect(seen - now).toBeGreaterThanOrEqual(0)
+      expect(seen - now).toBeLessThan(page.TICK_MS)
       // Just back, the clock says so at once
       if (page.visibleSince.peek() === Date.now())
         expect(now).toBe(Date.now())

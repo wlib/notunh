@@ -51,7 +51,7 @@ export const Free = ({ kind, counts, now }: { kind: Kind, counts: Counts, now: n
 
 /** "Usually busy now" or "Usually quiet now", or nothing when it's neither or we can't say yet */
 export const Usually = ({ id }: { id: string }) =>
-  r(() => {
+  () => {
     const word = usually(id, hourOfWeek.value)
     return word && <span class="usually" data-usually={word}>Usually {word} now</span>
-  })
+  }

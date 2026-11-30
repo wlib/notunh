@@ -6,7 +6,7 @@
 // subscribe to every session. The same rows answer search and say what meets at a place. And the week, a day at a
 // time, folded as the home folds today. A club's description and members are never read, so never shown
 
-import { type DerivativeNode, r } from "bruh/reactive"
+import { type Read, r } from "bruh/reactive"
 import { type Event, isOn, whereOf } from "../../social/event.mts"
 import { INTERESTS, type Interest, type Join, type Listing } from "../../social/series.mts"
 import { calendarPath } from "../../social/calendar.mts"
@@ -72,7 +72,7 @@ export const ActivityView = ({ id }: { id: string }) =>
       </p>
       <p class="view-facts join"><strong>How to join</strong> · {JOIN[listing.join]}</p>
       <div class="view-actions">
-        <button type="button" class="button primary" aria-pressed={r(() => String(following.value))} onclick={() => state.setFollowed(listing.key, !following.peek())}>
+        <button type="button" class="button primary" aria-pressed={r(() => following.value ? "true" : "false")} onclick={() => state.setFollowed(listing.key, !following.peek())}>
           {r(() => following.value ? `Following ${listing.name}` : `Follow ${listing.name}`)}
         </button>
         <a class="button" href={listing.url} target="_blank" rel="noopener">{SOURCE_LINK[listing.kind]}</a>
@@ -105,7 +105,7 @@ export const SeriesHere = ({ name }: { name: string }) =>
 const FOUND = 5
 
 /** Search's clubs and activities: those whose name has every word typed, each once, those meeting first */
-export const SeriesResults = ({ query }: { query: DerivativeNode<string> }) =>
+export const SeriesResults = ({ query }: { query: Read<string> }) =>
   r(() => {
     const words = query.value.trim().toLocaleLowerCase().split(/\s+/).filter(word => word.length > 1)
     if (!words.length)

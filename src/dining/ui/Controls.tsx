@@ -59,7 +59,7 @@ const SearchInput = () => {
 
 const Days = () =>
   <div class="days" role="group" aria-label="Day">
-    {r(() => days.value.map(each =>
+    {() => days.value.map(each =>
       <button
         type="button"
         aria-pressed={r(() => day.value === each ? "true" : "false")}
@@ -71,7 +71,7 @@ const Days = () =>
         <span><DayName of={each} /></span>
         <span class="muted"><Day of={each} month="short" day="numeric" /></span>
       </button>
-    ))}
+    )}
   </div>
 
 const FilterChips = ({ kind, items }: { kind: keyof Filters, items: string[] }) =>
@@ -97,12 +97,12 @@ const FiltersPanel = () => {
   return (
     <details class="filters">
       <summary>
-        Diets and allergens{r(() => count.value ? ` · ${count.value} on` : "")}
+        Diets and allergens{() => count.value ? ` · ${count.value} on` : ""}
       </summary>
       <p class="eyebrow">Only show</p>
-      {r(() => <FilterChips kind="diets" items={index.value.diets} />)}
+      {() => <FilterChips kind="diets" items={index.value.diets} />}
       <p class="eyebrow">Hide anything with</p>
-      {r(() => <FilterChips kind="avoid" items={index.value.contains} />)}
+      {() => <FilterChips kind="avoid" items={index.value.contains} />}
     </details>
   )
 }
@@ -110,7 +110,7 @@ const FiltersPanel = () => {
 export const Controls = () =>
   <div class="controls">
     <SearchInput />
-    {r(() => !isSearching.value &&
+    {() => !isSearching.value &&
       <>
         <Segmented
           label="Dining hall"
@@ -134,6 +134,6 @@ export const Controls = () =>
           disabled={value => !meals.value.includes(value)}
         />
       </>
-    )}
+    }
     <FiltersPanel />
   </div>

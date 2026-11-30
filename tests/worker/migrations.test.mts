@@ -41,3 +41,25 @@ test("the migrations take the database the deployed Worker has to the one this W
     db.exec(sql)
   expect(schemaOf(db)).toEqual(schemaOf(d1().sqlite))
 })
+
+test("rows the Worker before writes between the migration and the deploy, or beside this Worker while both run, carry their own writer's stamp, so a device's writes are never measured by another's clock", () => {
+  const db = new DatabaseSync(":memory:")
+  for (const sql of migrationsIn(MIGRATIONS))
+    db.exec(sql)
+  // This Worker keeps a write of a device whose clock ran an hour ahead: stamped by the Worker's clock, its own stamp beside
+  db.prepare("insert into state (person, key, value, at, by, wrote) values ('p', 'dining-hall', '\"hoco\"', 1000, 'y', 3601000)").run()
+  // The Worker before, as it wrote state: value, stamp and writer, never the writer's own stamp
+  const before = db.prepare(`insert into state (person, key, value, at, by) values ('p', ?, ?, ?, ?)
+    on conflict (person, key) do update set value = excluded.value, at = excluded.at, by = excluded.by where excluded.at > state.at`)
+  before.run("dining-hall", "\"philbrook\"", 2000, "x")
+  before.run("map-goals", "[]", 1500, "x")
+  const rows = () => db.prepare("select key, at, by, wrote from state order by key").all()
+  expect(rows()).toEqual([{ key: "dining-hall", at: 2000, by: "x", wrote: 2000 }, { key: "map-goals", at: 1500, by: "x", wrote: 1500 }])
+  // This Worker's own writes say their writer's stamp, which stands
+  db.prepare("update state set value = '\"hoco\"', at = 2500, by = 'z', wrote = 9000 where key = 'dining-hall'").run()
+  expect(rows()[0]).toEqual({ key: "dining-hall", at: 2500, by: "z", wrote: 9000 })
+  // Once that Worker is gone, the triggers go too
+  for (const sql of migrationsIn(new URL("after-deploy/", MIGRATIONS)))
+    db.exec(sql)
+  expect(db.prepare("select name from sqlite_master where type = 'trigger'").all()).toEqual([])
+})

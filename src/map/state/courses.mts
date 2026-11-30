@@ -5,22 +5,22 @@
 // (src/courses/saved.mts), with your classes for the rest of today, or else your next, and how a class reminder's
 // queue resolves. Classes are never markers or rows in the week: only yours are, in Yours. Reactive values only, no DOM
 
-import { type DerivativeNode, r } from "bruh/reactive"
+import { type Read, getScope, r, runIn } from "bruh/reactive"
 import { createCourses, createLaterTerms, laterTerms } from "../../courses/browser/terms.mts"
 import { type Dated, SAVED, SavedFormat, datedFrom, nextOf, parseKey, resolverOf, savedIn, withSaved, withoutSaved } from "../../courses/saved.mts"
 import type { Found } from "../../courses/search.mts"
-import { createPrereqs, createPrograms, loadProgram } from "../../programs/browser/prereqs.mts"
+import { createPrereqs, createProgram, createPrograms } from "../../programs/browser/prereqs.mts"
 import type { Program } from "../../programs/program.mts"
 import type { Resolver } from "../../reminders/queue.mts"
 import { dayStart } from "../../shared/time.mts"
 import { today } from "../../shell/lifecycle.mts"
 import type { MapData } from "./data.mts"
-import { remembered } from "../../shell/state.mts"
+import { synced } from "../../shell/sync.mts"
 
-export const createCoursesState = ({ coursesIndex, prereqsIndex, now }: Pick<MapData, "coursesIndex" | "prereqsIndex"> & { now: DerivativeNode<number> }) => {
+export const createCoursesState = ({ coursesIndex, prereqsIndex, now }: Pick<MapData, "coursesIndex" | "prereqsIndex"> & { now: Read<number> }) => {
   /** Whether anything has asked for the courses yet */
   const isAsked = r(false)
-  const savedKeys = remembered(SAVED, SavedFormat)
+  const savedKeys = synced(SAVED, SavedFormat)
   const { courses, hasFailed: coursesFailed } = createCourses(coursesIndex, r(() => isAsked.value || savedKeys.value.length > 0))
 
   /** Loads the live terms, if nothing has yet */
@@ -41,9 +41,9 @@ export const createCoursesState = ({ coursesIndex, prereqsIndex, now }: Pick<Map
   /** The sections saved here among the live terms, each class once: a term past its end has dropped out */
   const saved = r((): Found[] => courses.value ? savedIn(savedKeys.value, courses.value.terms) : [])
   const save = (found: Found) =>
-    savedKeys.value = withSaved(savedKeys.peek(), found)
+    void savedKeys.edit(keys => withSaved(keys, found))
   const unsave = (found: Found) =>
-    savedKeys.value = withoutSaved(savedKeys.peek(), found)
+    void savedKeys.edit(keys => withoutSaved(keys, found))
 
   /** Your saved classes for Yours: the rest of today's, one under way among them, or else the next to start */
   const classes = r((): Dated[] => {
@@ -85,10 +85,12 @@ export const createCoursesState = ({ coursesIndex, prereqsIndex, now }: Pick<Map
     if (!programsAsked.peek())
       programsAsked.value = true
   }
-  const programFiles = new Map<string, Promise<Program>>()
+  // Each as long as the courses' state, whichever view asked first
+  const scope = getScope()
+  const programFiles = new Map<string, Read<Program | undefined>>()
   const programIn = (file: string) => {
     if (!programFiles.has(file))
-      programFiles.set(file, loadProgram(file, { onError: () => {} }))
+      programFiles.set(file, runIn(scope, () => createProgram(file)))
     return programFiles.get(file)!
   }
 

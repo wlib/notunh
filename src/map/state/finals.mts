@@ -5,7 +5,7 @@
 // for. What's read of them: a section's sittings, and your saved sections' as events, soonest first, with those that
 // clash. Reactive values only, no DOM
 
-import { type DerivativeNode, r } from "bruh/reactive"
+import { type Read, r } from "bruh/reactive"
 import * as v from "valibot"
 import { type CoursesIndex, type CourseEvent, type Section, type Term, activeTerms } from "../../courses/course.mts"
 import { type Final, Told, conflicting, eventOfFinal, finalsOf } from "../../courses/finals.mts"
@@ -21,7 +21,7 @@ const Kept = v.record(v.string(), Told)
 /** A sitting of one of your finals: its section, and the event it is */
 export type YourFinal = Found & { final: Final, event: CourseEvent, clashes: boolean }
 
-export const createFinals = ({ coursesIndex, saved, now }: { coursesIndex: DerivativeNode<CoursesIndex>, saved: DerivativeNode<Found[]>, now: DerivativeNode<number> }) => {
+export const createFinals = ({ coursesIndex, saved, now }: { coursesIndex: Read<CoursesIndex>, saved: Read<Found[]>, now: Read<number> }) => {
   const told = r<Record<string, Told>>((() => {
     const kept = v.safeParse(Kept, stored(KEPT))
     return kept.success ? kept.output : {}

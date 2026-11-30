@@ -7,7 +7,7 @@ import type { createLive } from "./live.mts"
 import type { createRiding } from "./riding.mts"
 import type { createTrip } from "./trip.mts"
 import type { createPage } from "./page.mts"
-import { distinct, isSameSet } from "../../shell/state.mts"
+import { isSameSet } from "../../shell/state.mts"
 
 const SOON = 3600 // s
 
@@ -50,13 +50,13 @@ export const createView = (
   })
 
   /** Routes with a bus out or one due within the hour, else all of today's, reaching the map only on a change */
-  const activeRoutes = distinct((): ReadonlySet<string> => {
+  const activeRoutes = r((): ReadonlySet<string> => {
     const active = new Set(liveCounts.value.keys())
     for (const run of runs.value)
       if (run.departures[0] <= now.value + SOON && run.departures.at(-1)! >= now.value)
         active.add(run.trip.route)
     return active.size ? active : runningToday.value
-  }, isSameSet)
+  }, { isEqual: isSameSet })
 
   /** Routes the user chose to show, overriding the active ones */
   const chosenRoutes = r<ReadonlySet<string>>()

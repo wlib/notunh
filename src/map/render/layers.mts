@@ -2,7 +2,7 @@
 // lanes side by side where they share a street, the stops, the laundry and dining buildings, the fraternities' and
 // sororities' houses, today's events, and which routes and buses stand out
 
-import { r, watch, type Reactive } from "bruh/reactive"
+import { r, watch, type Read } from "bruh/reactive"
 import type { GeoJSONSource, Map as MapLibre } from "maplibre-gl"
 import type { Feed } from "../../transit/feed.mts"
 import type { Itinerary } from "../../routing/plan.mts"
@@ -370,15 +370,15 @@ export const addLayers = (map: MapLibre) => {
 export const drawLayers = (
   map: MapLibre,
   state: {
-    feed:             Reactive<Feed>,
-    buildings:        Reactive<readonly Building[]>,
-    gazetteer:        Reactive<readonly GazetteerPlace[]>,
-    todayPlaced:      Reactive<readonly Placed[]>,
-    saves:            Reactive<Saves>,
-    now:              Reactive<number>,
-    shownRoutes:      Reactive<ReadonlySet<string>>,
-    highlightedRoute: Reactive<string | undefined>,
-    itinerary:        Reactive<Itinerary | undefined>
+    feed:             Read<Feed>,
+    buildings:        Read<readonly Building[]>,
+    gazetteer:        Read<readonly GazetteerPlace[]>,
+    todayPlaced:      Read<readonly Placed[]>,
+    saves:            Read<Saves>,
+    now:              Read<number>,
+    shownRoutes:      Read<ReadonlySet<string>>,
+    highlightedRoute: Read<string | undefined>,
+    itinerary:        Read<Itinerary | undefined>
   }
 ) => {
   watch(() => {

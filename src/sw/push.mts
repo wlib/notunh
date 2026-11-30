@@ -2,11 +2,13 @@
 // permission from a site whose push shows none (https://webkit.org/blog/12945/). The phone words it from what the
 // Worker saw at the stop and the reminder it keeps (src/reminders/reminder.mts), and closes the reminder's earlier
 // notification first, as Safari ignores tag (https://bugs.webkit.org/show_bug.cgi?id=258922). Tapping one opens the map.
-// A class reminder goes on to its next visit once the push of its current one is shown (src/reminders/queue.mts)
+// Shown, the push is kept as its reminder's last, and a class reminder goes on to its next visit (src/reminders/queue.mts),
+// in one edit, and the Worker is sent what it hasn't answered, all before the push's work is done: the notification
+// first, always; then the move, durable; then the sync
 
 import * as v from "valibot"
 import { Wake } from "../reminders/watch.mts"
-import { type Kept, textOf } from "../reminders/reminder.mts"
+import { type Kept, CANCELLED, textOf } from "../reminders/reminder.mts"
 import { Ask, askUrl, askedId, showAsk } from "../social/ask.mts"
 
 type Extendable = { waitUntil(promise: Promise<unknown>): void }
@@ -27,15 +29,19 @@ export type PushScope = {
   location: { origin: string }
 }
 
-/** The reminders the phone keeps, src/reminders/browser/store.mts in the service worker */
-export type Store = { reminderOf(id: string): Promise<Kept | undefined>, keep(kept: Kept): Promise<unknown> }
-
-/** Moves a class reminder on from the visit a push is of, and sets the next with the Worker (src/reminders/browser/sync.mts) */
-export type MoveOn = (id: string, wake: Wake) => Promise<unknown>
+/** The reminders the phone keeps, src/reminders/browser/store.mts and sync.mts in the service worker */
+export type Store = {
+  /** A reminder as kept now, or "cancelled" where a page cancelled it a moment ago and the Worker's still to hear */
+  reminderOf(id: string): Promise<Kept | "cancelled" | undefined>
+  /** Keeps a push as its reminder's last shown, and moves a class reminder on, in one edit against what's kept then (pushed in sync.mts) */
+  pushed(wake: Wake): Promise<unknown>
+  /** Sends the Worker what it hasn't answered (sync in store.mts) */
+  sync(): Promise<unknown>
+}
 
 const ICON = "/icon-192.png"
 
-export const startPush = (scope: PushScope, store: Store, now = () => Date.now() / 1000, moveOn?: MoveOn) => {
+export const startPush = (scope: PushScope, store: Store, now = () => Date.now() / 1000) => {
   const show = async ({ data }: PushLike) => {
     const json = data?.json()
     // An event set at a time asks those who marked it "Going?" (src/social/ask.mts)
@@ -44,21 +50,20 @@ export const startPush = (scope: PushScope, store: Store, now = () => Date.now()
       return
     }
     const pushed = v.parse(Wake, json)
-    const kept = await store.reminderOf(pushed.reminder).catch(() => undefined)
+    // Pushes can arrive out of order, so one older than the last shown shows the last again, and the newest is kept.
     // A push from before a class reminder moved on is of a visit gone by, which only says to look
+    const standing = await store.reminderOf(pushed.reminder).catch(() => undefined)
+    const kept = standing === "cancelled" ? undefined : standing
     const reminder = kept?.queue && pushed.at <= kept.queue.since ? undefined : kept
-    // Pushes can arrive out of order, so one older than the last shown shows the last again, and the newest is kept
     const wake = reminder?.last && pushed.at < reminder.last.at ? reminder.last : pushed
-    if (reminder && wake !== reminder.last)
-      await store.keep({ ...reminder, last: wake }).catch(() => {})
-    const { title, body } = textOf(wake, reminder, now())
+    const { title, body } = standing === "cancelled" ? CANCELLED : textOf(wake, reminder, now())
     const tag = `reminder-${wake.reminder}`
     // Safari keeps every notification of a tag, so the one this replaces is closed first
     for (const notification of await scope.registration.getNotifications({ tag }).catch(() => []))
       notification.close()
     await scope.registration.showNotification(title, { body, tag, renotify: true, icon: ICON })
-    if (reminder?.queue)
-      await moveOn?.(reminder.id, pushed).catch(() => {})
+    await store.pushed(pushed).catch(() => {})
+    await store.sync().catch(() => {})
   }
 
   // A push this worker can't read, as one of a shape it doesn't know, still shows something

@@ -63,10 +63,6 @@ export const Reminder = v.object({
 })
 export type Reminder = v.InferOutput<typeof Reminder>
 
-/** Where a reminder stands with the Worker: kept here before the Worker's taken it, taken, or cancelled here before the Worker's heard */
-export const STATES = ["setting", "set", "cancelling"] as const
-export type State = typeof STATES[number]
-
 /** A visit still to come in a class reminder's queue, with where it is as the map had it, which the service worker can't look up */
 export const Target = v.object({ visit: Visit, to: Place })
 export type Target = v.InferOutput<typeof Target>
@@ -80,8 +76,11 @@ export type Target = v.InferOutput<typeof Target>
 export const Queue = v.object({ section: v.string(), next: v.array(Target), complete: v.boolean(), travel: v.number(), since: v.number() })
 export type Queue = v.InferOutput<typeof Queue>
 
-/** A reminder as kept on the phone: where it stands, the last push shown for it, which a push older than it defers to, and for a class, its queue */
-export const Kept = v.object({ ...Reminder.entries, state: v.picklist(STATES), last: v.optional(Wake), queue: v.optional(Queue) })
+/**
+ * A reminder as kept on the phone: the last push shown for it, which a push older than it defers to, and for a class,
+ * its queue. Where it stands with the Worker is its watch's, as the shared state has it (src/reminders/browser/store.mts)
+ */
+export const Kept = v.object({ ...Reminder.entries, last: v.optional(Wake), queue: v.optional(Queue) })
 export type Kept = v.InferOutput<typeof Kept>
 
 /** s, the heads-up before you have to leave, as a reminder is by default, and the ones to choose from */
@@ -120,9 +119,9 @@ export const leadTime = ({ walk, isLive, headsUp }: { walk: number, isLive: bool
 export const isTooSoon = ({ start, headsUp }: Pick<Reminder, "start" | "headsUp">, now: number) =>
   start - now <= headsUp + TOO_SOON
 
-/** Whether a kept reminder is still one to show: not being cancelled, and of a trip not yet over */
-export const isCurrent = ({ state, end }: Pick<Kept, "state" | "end">, now: number) =>
-  state !== "cancelling" && end > now
+/** Whether a kept reminder is still one to show: of a trip not yet over */
+export const isCurrent = ({ end }: Pick<Kept, "end">, now: number) =>
+  end > now
 
 /** The best of some ways there, as `options` ranks them, which a visit's reminder takes as nobody picked one */
 export const bestOf = (options: Itinerary[], now: number, by: number | undefined) =>
@@ -261,6 +260,9 @@ export const LAST_KNOWN = "That was the last one I knew; open notunh to keep goi
 const isLastKnown = ({ queue }: Pick<Kept, "queue">) =>
   queue !== undefined && !queue.next.length && !queue.complete
 
+/** What a push of a reminder cancelled here says, while the Worker's still to hear */
+export const CANCELLED = { title: "Reminder cancelled", body: "You cancelled this reminder. Open notunh if you still want it." }
+
 /**
  * What a push's notification says, or without the reminder kept here, as when it's been forgotten, only to look.
  * Terse: when to leave, the first bus and how it's running, the walk, and where the trip ends up and when, only
@@ -279,8 +281,6 @@ const wordsOf = (wake: Wake, reminder: Kept | undefined, now: number): { title: 
   const ride = firstRide(reminder)
   const bus = ride && `Bus ${ride.routeName}`
   const another = `Open notunh for another way to ${to}.`
-  if (reminder.state === "cancelling")
-    return { title: "Reminder cancelled", body: `You cancelled the reminder for ${to}. Open notunh if you still want it.` }
   const meaning = meaningOf(wake)
   if (meaning.kind === "lost")
     return { title: "notunh lost track of this trip", body: `The timetable changed since you set a reminder for ${to}. ${another}` }

@@ -190,15 +190,17 @@ export const pins = sqliteTable("pins", {
 
 /**
  * Your things kept for you as a person, beside each device's copy (src/shared/sync.mts): one row a key, its value as
- * JSON, and when and by which device it was written, the newer of two writes winning. Moved with a device to the
- * person it's linked to, or recovered as by a UNH address, keeping each key's newer row
+ * JSON, and when and by which device it was last written. A write is kept only where it's newer than the row
+ * (worker/social.mts), so the rows are every device's writes merged, in whatever order they came
  */
 export const state = sqliteTable("state", {
   person: text().notNull(),
   key:    text().notNull(),
   value:  text({ mode: "json" }).notNull(),
   at:     integer().notNull(),
-  by:     text().notNull()
+  by:     text().notNull(),
+  /** Its writer's own stamp of the write, which orders one device's writes by its own clock (src/shared/sync.mts) */
+  wrote:  integer().notNull().default(0)
 }, table => [
   primaryKey({ columns: [table.person, table.key] }),
   // A calendar feed is asked for by its token alone (calendar.mts), so the one key whose value names its person is indexed by it

@@ -147,7 +147,7 @@ const aStep: fc.Arbitrary<Step> = fc.oneof(
 test("a page opened starts at its top, and one Back or Forward returns to is scrolled where it was left", () =>
   fc.assert(fc.property(fc.array(aStep, { maxLength: 40 }), steps => {
     const browser = historyOf()
-    const pages = createPage(() => {})
+    const pages = createPage()
     // Where each entry was left, by its place in the history, and where the one shown is
     const left: (number | undefined)[] = [undefined]
     let at = 0

@@ -1,13 +1,13 @@
 /// <reference types="node" />
-// The social routes (worker/social.mts): each command as a device by its secret, what anyone reads back, and the
+// The social procedures (worker/social.mts): each command as a device by its secret, what anyone reads back, and the
 // rules: idempotent pins, marks idempotent per device, nobody going before the host sets a time, only the host sets
 // it, edits and deletes, an edit keeps marks on times kept and spots above those going, setting asks those who marked
 // that time and nobody else, spots fill, two reports hide, linking moves a device and its pins, codes verify a UNH
 // address, and public pins take one
 
-import { test, expect, vi, afterEach } from "vitest"
-import fc from "fast-check"
-import { app } from "../../worker/api.mts"
+import { expect, vi, afterEach } from "vitest"
+import { test, fc } from "@fast-check/vitest"
+import { api, app } from "../../worker/api.mts"
 import type { Env } from "../../worker/env.mts"
 import { HIDE, MAX_PINS_A_DAY } from "../../worker/social.mts"
 import type { Message } from "../../worker/mail.mts"
@@ -16,8 +16,10 @@ import { addDays } from "../../src/shared/time.mts"
 import { sortedTimes, spanOf, timesToEdit } from "../../src/social/marks.mts"
 import { type Ask, askOf } from "../../src/social/ask.mts"
 import { parseCode, shown } from "../../src/social/link.mts"
-import { d1 } from "./d1.mts"
-import { type Key, MAX_BYTES, SYNCED, isNewer } from "../../src/shared/sync.mts"
+import { d1, scheduled } from "./d1.mts"
+import { type Entries, type Key, MAX_BYTES, SYNCED, takenByVersion } from "../../src/shared/sync.mts"
+import { versionOf } from "../../src/shared/format.mts"
+import { type Device as Things, toSend, written } from "bruh/merge"
 import { browser, vapidKeys } from "./webpush.mts"
 
 // The Worker's clock, pinned: a pin's day is counted on Durham's, and codes expire by it
@@ -36,25 +38,34 @@ const worker = (vars: Partial<Env> = {}) => {
     EMAIL: { send: async ({ to, subject, text }: Message) => (sent.push({ to, subject, text }), { messageId: `test-${sent.length}` }) },
     ...vars
   } as unknown as Env
-  /** A device: an id and a secret, asking the Worker as itself */
+  /** A procedure called as bruh/rpc's proxy calls it, with any headers, its trailing undefined arguments left out */
+  const called = (headers: Record<string, string>, name: keyof typeof api, ...given: unknown[]) => {
+    const args = given.slice(0, given.findLastIndex(arg => arg !== undefined) + 1)
+    return app.fetch(new Request(`http://notunh.app/api/${name}`, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(args) }), env)
+  }
+  /** A device: an id and a secret, calling the Worker as itself */
   const device = (name: string) => {
     const id = name.padEnd(16, "_")
     const secret = `secret-of-${id}`
-    const ask = async (method: string, path: string, body?: unknown) => {
-      const url = method === "GET" || method === "DELETE" && !body ? `http://notunh.app${path}${path.includes("?") ? "&" : "?"}device=${id}` : `http://notunh.app${path}`
-      return app.fetch(new Request(url, {
-        method,
-        headers: { authorization: `Bearer ${secret}`, ...body ? { "content-type": "application/json" } : {} },
-        body: body ? JSON.stringify({ device: id, ...body }) : undefined
-      }), env)
-    }
-    return { id, secret, ask }
+    const call = (procedure: keyof typeof api, ...args: unknown[]) =>
+      called({ authorization: `Bearer ${id}.${secret}` }, procedure, ...args)
+    return { id, secret, call }
   }
+  /** A procedure called as no device */
+  const nobody = (procedure: keyof typeof api, ...args: unknown[]) =>
+    called({}, procedure, ...args)
   const anyone = (path: string) => app.fetch(new Request(`http://notunh.app${path}`), env)
-  return { env, sent, device, anyone }
+  return { env, sent, device, called, nobody, anyone }
 }
 
 type Device = ReturnType<ReturnType<typeof worker>["device"]>
+
+/** What a procedure answered: the words of a refusal a person can expect, which is its value, or else the status */
+const said = async (answer: Response | Promise<Response>) => {
+  const response = await answer
+  const refusal: unknown = response.status === 200 ? Object(await response.clone().json()).refused : undefined
+  return typeof refusal === "string" ? refusal : response.status
+}
 
 const soon = () => NOW + 3_600_000
 
@@ -70,83 +81,95 @@ const newPin = (overrides: Record<string, unknown> = {}) => ({
 })
 
 const made = async (device: Device, overrides: Record<string, unknown> = {}) => {
-  const response = await device.ask("POST", "/api/pins", newPin(overrides))
-  expect(response.status, await response.clone().text()).toBe(201)
+  const response = await device.call("makePin", newPin(overrides))
+  expect(response.status, await response.clone().text()).toBe(200)
   return await response.json() as Pin
 }
 
 test("a pin is made once under its id, read by anyone without who made it, and read as the maker's by its maker", async () => {
-  const { device, anyone } = worker()
+  const { device, nobody } = worker()
   const ana = device("ana")
   const body = newPin()
   const pin = await made(ana, body)
   expect(pin).toMatchObject({ id: body.id, title: "Tennis", place: "Field House", source: "pin", url: `https://notunh.app/p/${body.id}`, going: 0, yours: true, isGoing: false })
   // Again, as a retry, is the same pin, not another
-  expect((await ana.ask("POST", "/api/pins", body)).status).toBe(201)
-  const read = await (await anyone(`/api/pins/${body.id}`)).json() as Pin
+  expect((await ana.call("makePin", body)).status).toBe(200)
+  const read = await (await nobody("pin", body.id)).json() as Pin
   expect(read).not.toHaveProperty("yours")
   expect(JSON.stringify(read)).not.toContain("ana")
   // Another device can't take the id
-  expect((await device("bo").ask("POST", "/api/pins", body)).status).toBe(409)
+  expect((await device("bo").call("makePin", body)).status).toBe(409)
 })
 
 test("a secret set by a device's first command is the one every later command needs", async () => {
-  const { env, device } = worker()
+  const { device, called, nobody } = worker()
   const ana = device("ana")
   await made(ana)
-  const forged = await app.fetch(new Request("http://notunh.app/api/pins", { method: "POST", headers: { authorization: "Bearer not-the-secret-at-all", "content-type": "application/json" }, body: JSON.stringify({ device: ana.id, ...newPin() }) }), env)
-  expect(forged.status).toBe(401)
-  expect((await app.fetch(new Request("http://notunh.app/api/pins", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ device: ana.id, ...newPin() }) }), env)).status).toBe(401)
+  expect((await called({ authorization: `Bearer ${ana.id}.not-the-secret-at-all` }, "makePin", newPin())).status).toBe(401)
+  expect((await called({ authorization: `Bearer ${ana.secret}` }, "makePin", newPin())).status).toBe(401)
+  expect((await nobody("makePin", newPin())).status).toBe(401)
+})
+
+test("a procedure is called by POST with a JSON array of its arguments from this site, and no other is", async () => {
+  const { env, device } = worker()
+  const ana = device("ana")
+  const json = { "content-type": "application/json" }
+  expect((await app.fetch(new Request("http://notunh.app/api/nothing", { method: "POST", headers: json, body: "[]" }), env)).status).toBe(404)
+  expect((await app.fetch(new Request("http://notunh.app/api/me", { method: "POST", headers: json, body: JSON.stringify({}) }), env)).status).toBe(400)
+  expect((await app.fetch(new Request("http://notunh.app/api/me", { method: "POST", headers: { ...json, "sec-fetch-site": "cross-site" }, body: "[]" }), env)).status).toBe(403)
+  // What a form on another site's page can post without a preflight isn't taken
+  expect((await app.fetch(new Request("http://notunh.app/api/me", { method: "POST", body: "[]" }), env)).status).toBe(415)
+  const refused = await ana.call("makePin", newPin({ title: "" }))
+  expect(refused.status).toBe(400)
+  expect(await refused.text()).toMatch(/^title: /)
 })
 
 test("what's checked: text lengths, the window, a place, one to three times, spots, and the daily count", async () => {
   const { device } = worker()
   const ana = device("ana")
-  const refused = async (overrides: Record<string, unknown>, status: number) =>
-    expect((await ana.ask("POST", "/api/pins", newPin(overrides))).status, JSON.stringify(overrides)).toBe(status)
+  const refused = async (overrides: Record<string, unknown>, answer: number | string) =>
+    expect(await said(ana.call("makePin", newPin(overrides))), JSON.stringify(overrides)).toBe(answer)
   await refused({ title: "" }, 400)
   await refused({ title: "x".repeat(81) }, 400)
   await refused({ description: "x".repeat(501) }, 400)
   await refused({ times: [{ start: soon(), end: soon() - 1 }] }, 400)
-  await refused({ times: [{ start: NOW - 2 * 86_400_000, end: NOW }] }, 400)
+  await refused({ times: [{ start: NOW - 2 * 86_400_000, end: NOW }] }, "An event is for the coming weeks")
   await refused({ times: [] }, 400)
   await refused({ times: timesOf(4) }, 400)
   await refused({ place: undefined }, 400)
   await refused({ spots: 0 }, 400)
   await refused({ spots: 1.5 }, 400)
-  await refused({ visibility: "public" }, 403)
-  await refused({ times: timesOf(3), spots: 4 }, 201)
+  await refused({ visibility: "public" }, "Listing an event takes a verified UNH address")
+  await refused({ times: timesOf(3), spots: 4 }, 200)
   for (let i = 1; i < MAX_PINS_A_DAY; i++)
     await made(ana)
   await refused({}, 429)
 })
 
 test("going is a count anyone sees and a toggle each device has, and the host alone deletes", async () => {
-  const { device, anyone } = worker()
+  const { device, nobody } = worker()
   const [ana, bo, cy] = [device("ana"), device("bo"), device("cy")]
   const pin = await made(ana)
-  const go = async (who: Device, going: boolean) => (await (await who.ask("POST", `/api/pins/${pin.id}/going`, { going })).json()) as Pin
+  const go = async (who: Device, going: boolean) => (await (await who.call("setGoing", pin.id, going)).json()) as Pin
   expect(await go(bo, true)).toMatchObject({ going: 1, isGoing: true, yours: false })
   expect(await go(bo, true)).toMatchObject({ going: 1 })
   expect(await go(cy, true)).toMatchObject({ going: 2, isGoing: true })
   expect(await go(bo, false)).toMatchObject({ going: 1, isGoing: false })
-  expect((await (await anyone(`/api/pins/${pin.id}`)).json() as Pin).going).toBe(1)
-  expect((await bo.ask("DELETE", `/api/pins/${pin.id}`, {})).status).toBe(403)
-  expect((await ana.ask("DELETE", `/api/pins/${pin.id}`, {})).status).toBe(204)
-  expect((await anyone(`/api/pins/${pin.id}`)).status).toBe(404)
-  expect((await cy.ask("POST", `/api/pins/${pin.id}/going`, { going: true })).status).toBe(404)
+  expect((await (await nobody("pin", pin.id)).json() as Pin).going).toBe(1)
+  expect(await said(bo.call("deletePin", pin.id))).toBe("Not your event")
+  expect((await ana.call("deletePin", pin.id)).status).toBe(204)
+  expect((await nobody("pin", pin.id)).status).toBe(204)
+  expect(await said(cy.call("setGoing", pin.id, true))).toBe("No such event")
 })
 
 test("spots fill: Going reads as taken of the spots, the one after the last is refused as Full, and leaving frees one", async () => {
   const { device } = worker()
   const [ana, bo, cy] = [device("ana"), device("bo"), device("cy")]
   const pin = await made(ana, { spots: 2 })
-  const go = (who: Device, going: boolean) => who.ask("POST", `/api/pins/${pin.id}/going`, { going })
+  const go = (who: Device, going: boolean) => who.call("setGoing", pin.id, going)
   expect(await (await go(ana, true)).json()).toMatchObject({ going: 1, spots: 2 })
   expect(await (await go(bo, true)).json()).toMatchObject({ going: 2, isGoing: true })
-  const full = await go(cy, true)
-  expect(full.status).toBe(409)
-  expect(await full.text()).toBe("Full")
+  expect(await said(go(cy, true))).toBe("Full")
   // Going again while going isn't another spot
   expect(await (await go(bo, true)).json()).toMatchObject({ going: 2 })
   await go(ana, false)
@@ -164,22 +187,22 @@ const picking = async (count: number, others: number, vars: Partial<Env> = {}) =
 }
 
 const mark = async (who: Device, pin: Pin, time: number, marked: boolean, subscription?: unknown) =>
-  who.ask("POST", `/api/pins/${pin.id}/marks`, { time, marked, ...subscription ? { subscription } : {} })
+  who.call("mark", pin.id, time, marked, subscription)
 
 const setTime = (who: Device, pin: Pin, time: number) =>
-  who.ask("POST", `/api/pins/${pin.id}/set`, { time })
+  who.call("setTime", pin.id, time)
 
 test("an event of times to pick keeps them earliest first, spans them, takes marks until the host sets one, which makes it ordinary", async () => {
   const { host, people: [bo], pin, times } = await picking(3, 1)
   expect(pin).toMatchObject({ times, marks: [0, 0, 0], start: times[0].start, end: times[2].end, going: 0, marked: [] })
   expect(pin).not.toHaveProperty("chosen")
   expect(await (await mark(bo, pin, 2, true)).json()).toMatchObject({ marks: [0, 0, 1], marked: [2] })
-  expect((await mark(bo, pin, 3, true)).status).toBe(400)
+  expect(await said(mark(bo, pin, 3, true))).toBe("No such time")
   const set = await (await setTime(host, pin, 2)).json() as Pin
   expect(set).toMatchObject({ chosen: 2, start: times[2].start, end: times[2].end, marks: [0, 0, 1], going: 0 })
-  expect((await mark(bo, pin, 1, true)).status).toBe(409)
-  expect((await setTime(host, pin, 1)).status).toBe(409)
-  expect(await (await bo.ask("POST", `/api/pins/${pin.id}/going`, { going: true })).json()).toMatchObject({ going: 1, isGoing: true })
+  expect(await said(mark(bo, pin, 1, true))).toBe("The time's set")
+  expect(await said(setTime(host, pin, 1))).toBe("The time's set")
+  expect(await (await bo.call("setGoing", pin.id, true)).json()).toMatchObject({ going: 1, isGoing: true })
 })
 
 /** What a device does to an event while its time is to pick: marks or unmarks a time, or tries to go */
@@ -201,16 +224,16 @@ test("marks are idempotent per device: each time's count is the devices whose la
 
 test("nobody is going before the host sets a time, whatever anyone taps, and Set enrolls nobody", () =>
   fc.assert(fc.asyncProperty(fc.array(Step, { maxLength: 15 }), fc.nat(2), async (steps, chosen) => {
-    const { host, people, pin, anyone } = await picking(3, 4)
+    const { host, people, pin, nobody } = await picking(3, 4)
     for (const { who, kind, time } of steps) {
-      const answer = kind === "go" ? await people[who].ask("POST", `/api/pins/${pin.id}/going`, { going: true }) : await mark(people[who], pin, time, kind === "mark")
-      expect(answer.status).toBe(kind === "go" ? 409 : 200)
+      const answer = kind === "go" ? await people[who].call("setGoing", pin.id, true) : await mark(people[who], pin, time, kind === "mark")
+      expect(await said(answer)).toBe(kind === "go" ? "The time's still to pick" : 200)
     }
-    expect((await host.ask("POST", `/api/pins/${pin.id}/going`, { going: true })).status).toBe(409)
-    expect((await (await anyone(`/api/pins/${pin.id}`)).json() as Pin).going).toBe(0)
+    expect(await said(host.call("setGoing", pin.id, true))).toBe("The time's still to pick")
+    expect((await (await nobody("pin", pin.id)).json() as Pin).going).toBe(0)
     expect(await (await setTime(host, pin, chosen)).json()).toMatchObject({ chosen, going: 0 })
     for (const person of people)
-      expect(await (await person.ask("GET", `/api/pins/${pin.id}`)).json()).toMatchObject({ isGoing: false })
+      expect(await (await person.call("pin", pin.id)).json()).toMatchObject({ isGoing: false })
   }), { numRuns: 30 })
 )
 
@@ -218,9 +241,9 @@ test("only the host sets the time, once, from any of the host's devices", () =>
   fc.assert(fc.asyncProperty(fc.array(fc.nat(3), { maxLength: 6 }), fc.nat(2), async (tries, chosen) => {
     const { host, people, pin } = await picking(3, 4)
     for (const who of tries)
-      expect((await setTime(people[who], pin, chosen)).status).toBe(403)
+      expect(await said(setTime(people[who], pin, chosen))).toBe("Not your event")
     expect(await (await setTime(host, pin, chosen)).json()).toMatchObject({ chosen, yours: true })
-    expect((await setTime(host, pin, (chosen + 1) % 3)).status).toBe(409)
+    expect(await said(setTime(host, pin, (chosen + 1) % 3))).toBe("The time's set")
   }), { numRuns: 20 })
 )
 
@@ -234,7 +257,7 @@ const editOf = (pin: Pin, changes: Record<string, unknown> = {}) => ({
 })
 
 const edit = (who: Device, pin: Pin, changes: Record<string, unknown> = {}) =>
-  who.ask("PUT", `/api/pins/${pin.id}`, editOf(pin, changes))
+  who.call("editPin", pin.id, editOf(pin, changes))
 
 const edited = async (who: Device, pin: Pin, changes: Record<string, unknown> = {}) => {
   const response = await edit(who, pin, changes)
@@ -255,15 +278,15 @@ const anEdit = fc.record({
 
 test("only the host edits an event, from any of the host's devices, and what's edited is what anyone reads back", () =>
   fc.assert(fc.asyncProperty(anEdit, fc.nat(1), async (changes, by) => {
-    const { device, anyone } = worker()
+    const { device, nobody } = worker()
     const [phone, laptop, bo] = [device("phone"), device("laptop"), device("bo")]
     const pin = await made(phone, { times: timesOf(2), spots: 5 })
-    const { code } = await (await laptop.ask("POST", "/api/link", {})).json() as { code: string }
-    await phone.ask("POST", `/api/link/${code}`, {})
-    expect((await edit(bo, pin, changes)).status).toBe(403)
+    const { code } = await (await laptop.call("linkCode")).json() as { code: string }
+    await phone.call("approve", code)
+    expect(await said(edit(bo, pin, changes))).toBe("Not your event")
     const host = [phone, laptop][by]
     const saved = await edited(host, pin, changes)
-    const read = await (await anyone(`/api/pins/${pin.id}`)).json() as Pin
+    const read = await (await nobody("pin", pin.id)).json() as Pin
     expect({ ...saved, yours: undefined, isGoing: undefined, marked: undefined }).toEqual({ ...read, yours: undefined, isGoing: undefined, marked: undefined })
     expect(saved.yours).toBe(true)
     const times = sortedTimes(changes.times)
@@ -282,7 +305,7 @@ test("an edit's times are checked as a pin's are where they're new, so one under
   vi.setSystemTime(NOW + 2 * 86_400_000)
   try {
     expect(await edited(ana, pin, { title: "Tennis, still" })).toMatchObject({ title: "Tennis, still", start: pin.start })
-    expect((await edit(ana, pin, { times: [{ start: pin.start - 3_600_000, end: pin.end }] })).status).toBe(400)
+    expect(await said(edit(ana, pin, { times: [{ start: pin.start - 3_600_000, end: pin.end }] }))).toBe("An event is for the coming weeks")
   }
   finally {
     vi.setSystemTime(NOW)
@@ -293,28 +316,28 @@ test("an edit is checked as a pin is made, listing it takes a verified address, 
   const { device, sent } = worker()
   const [ana, bo, cy] = [device("ana"), device("bo"), device("cy")]
   const pin = await made(ana)
-  const refused = async (changes: Record<string, unknown>, status: number) =>
-    expect((await edit(ana, pin, changes)).status, JSON.stringify(changes)).toBe(status)
+  const refused = async (changes: Record<string, unknown>, answer: number | string) =>
+    expect(await said(edit(ana, pin, changes)), JSON.stringify(changes)).toBe(answer)
   await refused({ title: "" }, 400)
   await refused({ title: "x".repeat(81) }, 400)
   await refused({ description: "x".repeat(501) }, 400)
   await refused({ times: [{ start: soon(), end: soon() - 1 }] }, 400)
-  await refused({ times: [{ start: NOW - 2 * 86_400_000, end: NOW }] }, 400)
+  await refused({ times: [{ start: NOW - 2 * 86_400_000, end: NOW }] }, "An event is for the coming weeks")
   await refused({ times: [] }, 400)
   await refused({ times: timesOf(4) }, 400)
   await refused({ place: undefined }, 400)
   await refused({ spots: 0 }, 400)
-  await refused({ visibility: "public" }, 403)
-  await ana.ask("POST", "/api/email", { address: "ana@unh.edu" })
-  await ana.ask("POST", "/api/email/verify", { address: "ana@unh.edu", code: sent[0].subject.slice(0, 6) })
+  await refused({ visibility: "public" }, "Listing an event takes a verified UNH address")
+  await ana.call("sendCode", "ana@unh.edu")
+  await ana.call("verify", "ana@unh.edu", sent[0].subject.slice(0, 6))
   expect(await edited(ana, pin, { visibility: "public" })).toMatchObject({ visibility: "public" })
   // Edits aren't pins made, so they're not counted as those are
   for (let i = 0; i < MAX_PINS_A_DAY; i++)
     await edited(ana, pin, { title: `Tennis ${i}` })
-  await bo.ask("POST", `/api/pins/${pin.id}/reports`, {})
-  await cy.ask("POST", `/api/pins/${pin.id}/reports`, {})
-  expect((await edit(ana, pin)).status).toBe(404)
-  expect((await ana.ask("PUT", "/api/pins/no-such-pin-at-all", editOf(pin))).status).toBe(404)
+  await bo.call("report", pin.id)
+  await cy.call("report", pin.id)
+  expect(await said(edit(ana, pin))).toBe("No such event")
+  expect(await said(ana.call("editPin", "no-such-pin-at-all", editOf(pin)))).toBe("No such event")
 })
 
 test("spots never drop below those going, and an edit refused for it changes nothing", async () => {
@@ -322,13 +345,11 @@ test("spots never drop below those going, and an edit refused for it changes not
   const [ana, bo, cy] = [device("ana"), device("bo"), device("cy")]
   const pin = await made(ana, { spots: 4 })
   for (const who of [bo, cy])
-    await who.ask("POST", `/api/pins/${pin.id}/going`, { going: true })
-  const refused = await edit(ana, pin, { spots: 1, title: "Squash" })
-  expect(refused.status).toBe(409)
-  expect(await refused.text()).toBe("More are going than that")
-  expect(await (await ana.ask("GET", `/api/pins/${pin.id}`)).json()).toMatchObject({ title: "Tennis", spots: 4, going: 2 })
+    await who.call("setGoing", pin.id, true)
+  expect(await said(edit(ana, pin, { spots: 1, title: "Squash" }))).toBe("More are going than that")
+  expect(await (await ana.call("pin", pin.id)).json()).toMatchObject({ title: "Tennis", spots: 4, going: 2 })
   expect(await edited(ana, pin, { spots: 2 })).toMatchObject({ spots: 2, going: 2 })
-  expect((await device("dee").ask("POST", `/api/pins/${pin.id}/going`, { going: true })).status).toBe(409)
+  expect(await said(device("dee").call("setGoing", pin.id, true))).toBe("Full")
   const unlimited = await edited(ana, pin, { spots: undefined })
   expect(unlimited).not.toHaveProperty("spots")
   // Moved to another time, those going still are
@@ -357,7 +378,7 @@ test("times edited keep each mark on its time where that's kept and drop the res
         return was < 0 || !keep.includes(was) ? 0 : marked.filter(marks => marks.includes(was)).length
       }))
       for (const [who, marks] of marked.entries())
-        expect((await (await people[who].ask("GET", `/api/pins/${pin.id}`)).json() as Pin).marked)
+        expect((await (await people[who].call("pin", pin.id)).json() as Pin).marked)
           .toEqual(marks.filter(i => keep.includes(i)).map(i => indexOf(times[i])).sort((a, b) => a - b))
     }
   ), { numRuns: 30 })
@@ -367,7 +388,7 @@ test("a set time edited away clears it, one time makes an ordinary event keeping
   const { host, people: [bo, cy], pin, times } = await picking(3, 2)
   await mark(bo, pin, 1, true)
   const set = await (await setTime(host, pin, 1)).json() as Pin
-  await bo.ask("POST", `/api/pins/${pin.id}/going`, { going: true })
+  await bo.call("setGoing", pin.id, true)
   // Times as the host sees them, the one set, change nothing but what's said
   expect(await edited(host, set, { title: "Chess" })).toMatchObject({ title: "Chess", chosen: 1, times, marks: [0, 1, 0], going: 1 })
   // Another one time, which makes it an ordinary event at that time, with who's going still going
@@ -377,7 +398,7 @@ test("a set time edited away clears it, one time makes an ordinary event keeping
   // Several again are to pick from, so nobody's going, and Going waits for the host to set one
   const reopened = await edited(host, moved, { times: [times[0], times[2]] })
   expect(reopened).toMatchObject({ times: [times[0], times[2]], marks: [0, 0], going: 0 })
-  expect((await cy.ask("POST", `/api/pins/${pin.id}/going`, { going: true })).status).toBe(409)
+  expect(await said(cy.call("setGoing", pin.id, true))).toBe("The time's still to pick")
   expect(await (await mark(cy, pin, 1, true)).json()).toMatchObject({ marks: [0, 1] })
 })
 
@@ -433,87 +454,104 @@ test("a subscription its push service says is gone isn't pushed to again", async
 })
 
 test("reports from two devices hide a pin from everyone, from one device twice don't", async () => {
-  const { device, anyone } = worker()
+  const { device, nobody, anyone } = worker()
   const [ana, bo, cy] = [device("ana"), device("bo"), device("cy")]
   const pin = await made(ana)
-  const report = async (who: Device) => (await (await who.ask("POST", `/api/pins/${pin.id}/reports`, {})).json()) as { hidden: boolean }
+  const report = async (who: Device) => (await (await who.call("report", pin.id)).json()) as { hidden: boolean }
   expect(await report(bo)).toEqual({ hidden: false })
   expect(await report(bo)).toEqual({ hidden: false })
-  expect((await anyone(`/api/pins/${pin.id}`)).status).toBe(200)
+  expect((await nobody("pin", pin.id)).status).toBe(200)
   expect(await report(cy)).toEqual({ hidden: HIDE <= 2 })
-  expect((await anyone(`/api/pins/${pin.id}`)).status).toBe(404)
+  expect((await nobody("pin", pin.id)).status).toBe(204)
   expect((await anyone(`/p/${pin.id}`)).status).toBe(404)
 })
 
 test("a code links the device that shows it to the person of the device that approves it, pins and all, within its time", async () => {
-  const { device, anyone } = worker()
+  const { device, nobody } = worker()
   const [phone, laptop, other] = [device("phone"), device("laptop"), device("other")]
   const pin = await made(laptop, { times: timesOf(2) })
-  const { code, expires } = await (await laptop.ask("POST", "/api/link", {})).json() as { code: string, expires: number }
+  const { code, expires } = await (await laptop.call("linkCode")).json() as { code: string, expires: number }
   expect(parseCode(code)).toBe(code)
   expect(expires).toBeGreaterThan(NOW)
-  expect(await (await laptop.ask("GET", `/api/link/${code}`)).json()).toMatchObject({ linked: false })
+  expect(await (await laptop.call("linked", code)).json()).toMatchObject({ linked: false })
   // Only the device that made the code may ask after it
-  expect((await phone.ask("GET", `/api/link/${code}`)).status).toBe(404)
-  expect((await anyone(`/api/link/${code}`)).status).toBe(401)
+  expect((await phone.call("linked", code)).status).toBe(204)
+  expect((await nobody("linked", code)).status).toBe(401)
   // Approving your own code links nothing
-  expect((await laptop.ask("POST", `/api/link/${shown(code)}`, {})).status).toBe(409)
-  expect((await phone.ask("POST", `/api/link/${code.toLowerCase()}`, {})).status).toBe(200)
-  expect(await (await laptop.ask("GET", `/api/link/${code}`)).json()).toMatchObject({ linked: true })
+  expect(await said(laptop.call("approve", shown(code)))).toBe("That device is already yours")
+  expect((await phone.call("approve", code.toLowerCase())).status).toBe(200)
+  expect(await (await laptop.call("linked", code)).json()).toMatchObject({ linked: true })
   // One person now: the laptop's pin is the phone's to set and delete, and the code is spent
-  expect((await phone.ask("POST", `/api/pins/${pin.id}/set`, { time: 1 })).status).toBe(200)
-  const me = await Promise.all([phone, laptop].map(async who => (await (await who.ask("GET", "/api/me")).json() as { person: string }).person))
+  expect((await phone.call("setTime", pin.id, 1)).status).toBe(200)
+  const me = await Promise.all([phone, laptop].map(async who => (await (await who.call("me")).json() as { person: string }).person))
   expect(me[0]).toBe(me[1])
-  expect((await other.ask("POST", `/api/link/${code}`, {})).status).toBe(404)
-  expect((await other.ask("POST", "/api/link/NOPE-CODE", {})).status).toBe(400)
+  expect(await said(other.call("approve", code))).toBe("No such code, or it's expired")
+  expect((await other.call("approve", "NOPE-CODE")).status).toBe(400)
 })
 
 test("a six-digit code sent to a UNH address verifies the person who typed it back, with five guesses, and lets them list pins", async () => {
-  const { device, sent, anyone } = worker()
+  const { device, sent, nobody } = worker()
   const ana = device("ana")
-  expect((await ana.ask("POST", "/api/email", { address: "ana@gmail.com" })).status).toBe(400)
-  expect((await ana.ask("POST", "/api/email", { address: " Ana.B@Wildcats.UNH.edu " })).status).toBe(200)
+  expect((await ana.call("sendCode", "ana@gmail.com")).status).toBe(400)
+  expect((await ana.call("sendCode", " Ana.B@Wildcats.UNH.edu ")).status).toBe(200)
   expect(sent).toHaveLength(1)
   expect(sent[0].to).toBe("ana.b@wildcats.unh.edu")
   const code = sent[0].subject.match(/^(\d{6}) /)![1]
   expect(sent[0].text).toContain(`#verify=${encodeURIComponent("ana.b@wildcats.unh.edu")}:${code}`)
   const wrong = String((Number(code) + 1) % 1_000_000).padStart(6, "0")
   for (let i = 0; i < 4; i++)
-    expect((await ana.ask("POST", "/api/email/verify", { address: "ana.b@wildcats.unh.edu", code: wrong })).status).toBe(403)
+    expect(await said(ana.call("verify", "ana.b@wildcats.unh.edu", wrong))).toBe("Not the code")
   // Another device can't use ana's attempt
-  expect((await device("bo").ask("POST", "/api/email/verify", { address: "ana.b@wildcats.unh.edu", code })).status).toBe(404)
-  expect(await (await ana.ask("POST", "/api/email/verify", { address: "ana.b@wildcats.unh.edu", code })).json()).toEqual({ verified: "ana.b@wildcats.unh.edu", joined: false })
-  expect(await (await ana.ask("GET", "/api/me")).json()).toMatchObject({ verified: "ana.b@wildcats.unh.edu" })
+  expect(await said(device("bo").call("verify", "ana.b@wildcats.unh.edu", code))).toBe("No code to check; ask for another")
+  expect(await (await ana.call("verify", "ana.b@wildcats.unh.edu", code)).json()).toEqual({ verified: "ana.b@wildcats.unh.edu", joined: false })
+  expect(await (await ana.call("me")).json()).toMatchObject({ verified: "ana.b@wildcats.unh.edu" })
   const pin = await made(ana, { visibility: "public" })
   const day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(pin.start)
-  const listed = await (await anyone(`/api/pins?day=${day}`)).json() as Pin[]
+  const listed = await (await nobody("pinsFrom", day)).json() as Pin[]
   expect(listed.map(({ id }) => id)).toEqual([pin.id])
   expect(listed[0]).not.toHaveProperty("yours")
   // Asked for from the day before, it's listed only once the days asked for reach its own
   const before = addDays(day, -1)
-  expect(await (await anyone(`/api/pins?day=${before}&days=1`)).json()).toEqual([])
-  expect((await (await anyone(`/api/pins?day=${before}&days=2`)).json() as Pin[]).map(({ id }) => id)).toEqual([pin.id])
-  expect((await anyone(`/api/pins?day=${day}&days=0`)).status).toBe(400)
-  expect((await anyone(`/api/pins?day=${day}&days=${PINS_AHEAD + 1}`)).status).toBe(400)
+  expect(await (await nobody("pinsFrom", before, 1)).json()).toEqual([])
+  expect((await (await nobody("pinsFrom", before, 2)).json() as Pin[]).map(({ id }) => id)).toEqual([pin.id])
+  expect((await nobody("pinsFrom", day, 0)).status).toBe(400)
+  expect((await nobody("pinsFrom", day, PINS_AHEAD + 1)).status).toBe(400)
   // A sixth guess is one too many, so a fresh code is needed
-  await ana.ask("POST", "/api/email", { address: "ana.b@wildcats.unh.edu" })
-  for (let i = 0; i < 5; i++)
-    await ana.ask("POST", "/api/email/verify", { address: "ana.b@wildcats.unh.edu", code: wrong })
+  await ana.call("sendCode", "ana.b@wildcats.unh.edu")
+  for (let i = 0; i < 4; i++)
+    await ana.call("verify", "ana.b@wildcats.unh.edu", wrong)
+  expect(await said(ana.call("verify", "ana.b@wildcats.unh.edu", wrong))).toBe("Too many tries; ask for another code")
   const [, last] = sent
-  expect((await ana.ask("POST", "/api/email/verify", { address: "ana.b@wildcats.unh.edu", code: last.subject.slice(0, 6) })).status).toBe(404)
+  expect(await said(ana.call("verify", "ana.b@wildcats.unh.edu", last.subject.slice(0, 6)))).toBe("No code to check; ask for another")
 })
 
 test("each kill switch answers 503 for its feature and nothing else", async () => {
   const { device } = worker({ SOCIAL_OFF: "pins link" })
   const ana = device("ana")
-  expect((await ana.ask("POST", "/api/pins", newPin())).status).toBe(503)
-  expect((await ana.ask("POST", "/api/link", {})).status).toBe(503)
-  expect((await ana.ask("POST", "/api/email", { address: "ana@unh.edu" })).status).toBe(200)
+  expect((await ana.call("makePin", newPin())).status).toBe(503)
+  expect((await ana.call("linkCode")).status).toBe(503)
+  expect((await ana.call("sendCode", "ana@unh.edu")).status).toBe(200)
 })
 
 //#region Your things, kept for you
 
-type Kept = { entries: Record<string, { value: unknown, at: number, by: string }> }
+type Stamped = { value: unknown, at: number, by: string, wrote?: number }
+
+/** Entries sent as they are, stamps and all, by the `state` procedure as a device, which answers all its person's things as kept, or refuses */
+const send = async (who: Device, entries: Record<string, Partial<Stamped>>) => {
+  const answer = await who.call("state", entries)
+  return answer.ok ? await answer.json() as Entries : answer.status
+}
+
+/** What the Worker keeps for a device's person */
+const thingsOf = async (who: Device) =>
+  await send(who, {}) as Entries
+
+/** One exchange of a device's things with the Worker, as src/shell/sync.mts makes it */
+const exchanged = async (who: Device, things: Things) => {
+  const sent = toSend(things)
+  return takenByVersion(things, sent, await send(who, sent) as Entries)
+}
 
 /**
  * A write to a key, by a browser, at a time, of the version its code writes, said as data says it
@@ -528,12 +566,20 @@ const write = fc.record({
   value: shape === "cleared" ? null : shape === "bare" ? [stamp.by, stamp.at, value] : { [stamp.by]: stamp.at, value, ...version !== undefined && { version } }
 }))
 
-/** The newest of some writes to each key, by isNewer, as every device and the Worker order them */
-const newest = (writes: readonly { key: Key, value: unknown, at: number, by: string }[]) => {
-  const out: Record<string, { value: unknown, at: number, by: string }> = {}
+/** Whether a write is newer than another, or than none: of a newer version, else as bruh/merge orders them */
+const isNewer = (a: Stamped, b: Stamped | undefined) => {
+  if (!b)
+    return true
+  const [va, vb] = [versionOf(a.value), versionOf(b.value)]
+  return va > vb || (va === vb && (a.at > b.at || (a.at === b.at && a.by > b.by)))
+}
+
+/** The newest of some writes to each key, as every device and the Worker order them */
+const newest = (writes: readonly ({ key: Key } & Stamped)[]) => {
+  const out: Record<string, Stamped> = {}
   for (const { key, ...entry } of writes)
     if (isNewer(entry, out[key]))
-      out[key] = entry
+      out[key] = { ...entry, wrote: entry.at }
   return out
 }
 
@@ -543,15 +589,13 @@ test("the Worker keeps each key's newest write, whichever of a person's devices 
     const devices = [device("phone"), device("laptop"), device("tablet")]
     // One person: the phone approves the others' codes
     for (const other of devices.slice(1)) {
-      const { code } = await (await other.ask("POST", "/api/link", {})).json() as { code: string }
-      expect((await devices[0].ask("POST", `/api/link/${code}`, {})).status).toBe(200)
+      const { code } = await (await other.call("linkCode")).json() as { code: string }
+      expect((await devices[0].call("approve", code)).status).toBe(200)
     }
     let at = 0
     for (let i = 0; at < writes.length; i++) {
       const batch = writes.slice(at, at += 1 + cuts[i % cuts.length])
-      const entries = Object.fromEntries(batch.map(({ key, ...entry }) => [key, entry]))
-      const answer = await devices[senders[i % Math.max(1, senders.length)] ?? 0].ask("POST", "/api/state", { entries })
-      expect(answer.status).toBe(200)
+      await send(devices[senders[i % Math.max(1, senders.length)] ?? 0], Object.fromEntries(batch.map(({ key, ...entry }) => [key, entry])))
     }
     // A batch names a key once, so a key written twice in one is its last there, as a device sends it
     const sent: typeof writes = []
@@ -559,33 +603,39 @@ test("the Worker keeps each key's newest write, whichever of a person's devices 
     for (let i = 0; at < writes.length; i++)
       sent.push(...Object.values(Object.fromEntries(writes.slice(at, at += 1 + cuts[i % cuts.length]).map(found => [found.key, found]))))
     for (const asking of devices)
-      expect((await (await asking.ask("POST", "/api/state", { entries: {} })).json() as Kept).entries).toEqual(newest(sent))
+      expect(await thingsOf(asking)).toEqual(newest(sent))
   }), { numRuns: 25 }))
 
-test("a write is never kept as later than the Worker's clock, only keys kept for you are taken, and values are bounded", async () => {
-  const { device } = worker()
+test("a write is never kept as later than the Worker's clock, only keys kept for you are taken, values are bounded, so a person's things are never more than a row a key, and an older write isn't kept", async () => {
+  const { env, device } = worker()
   const ana = device("ana")
   const ahead = NOW + 86_400_000
-  const { entries } = await (await ana.ask("POST", "/api/state", { entries: { "parking-permit": { value: "commuter", at: ahead, by: "a" } } })).json() as Kept
-  expect(entries["parking-permit"].at).toBeLessThanOrEqual(NOW)
-  expect(entries["parking-permit"].value).toBe("commuter")
-  expect((await ana.ask("POST", "/api/state", { entries: { "map-trip": { value: 1, at: 1, by: "a" } } })).status).toBe(400)
-  expect((await ana.ask("POST", "/api/state", { entries: { "map-goals": { value: "x".repeat(MAX_BYTES), at: 1, by: "a" } } })).status).toBe(400)
-  expect((await ana.ask("POST", "/api/state", { entries: { "map-goals": { at: 1, by: "a" } } })).status).toBe(400)
+  const entries = await send(ana, { "parking-permit": { value: "commuter", at: ahead, by: "a" } }) as Entries
+  expect(entries["parking-permit"]).toEqual({ value: "commuter", at: NOW, by: "a", wrote: ahead })
+  // What a page would never send is refused whole, and nothing of it kept
+  for (const [key, entry] of [["map-trip", { value: 1, at: 1, by: "a" }], ["map-goals", { value: "x".repeat(MAX_BYTES), at: 1, by: "a" }], ["map-goals", { at: 1, by: "a" }], ["map-goals", { value: 1, at: 1, by: "x".repeat(65) }]] as const)
+    expect(await send(ana, { [key]: entry, "dining-hall": { value: "hoco", at: 1, by: "a" } })).toBe(400)
+  // A key every object has of its own accord names nothing, and nothing is made of it
+  expect(Object.keys(await send(ana, { ["__proto__"]: { value: 1, at: 1, by: "a" } }) as Entries)).toEqual(["parking-permit"])
+  expect((await ana.call("state")).status).toBe(400)
+  // Every key at its largest is all a person can ever have kept
+  await send(ana, Object.fromEntries(SYNCED.map(key => [key, { value: "x".repeat(MAX_BYTES - 2), at: ahead + 1, by: "a" }])))
+  const db = (env.DB as unknown as ReturnType<typeof d1>).sqlite
+  expect(db.prepare("select count(*) as rows, sum(length(value)) as bytes from state").get()).toEqual({ rows: SYNCED.length, bytes: SYNCED.length * MAX_BYTES })
+  // An older write than what's kept isn't kept, by another device or by the same one arriving late
+  await send(ana, { "parking-permit": { value: "resident", at: 1, by: "b" }, "dining-hall": { value: "old", at: 2, by: "a" } })
+  expect(await thingsOf(ana)).toMatchObject({ "parking-permit": { value: "x".repeat(MAX_BYTES - 2) }, "dining-hall": { value: "x".repeat(MAX_BYTES - 2), at: NOW } })
   // Another person's things are theirs alone
-  expect((await (await device("bo").ask("POST", "/api/state", { entries: {} })).json() as Kept).entries).toEqual({})
+  expect(await thingsOf(device("bo"))).toEqual({})
 })
 
 test("a value cleared is kept as null, ordered as any other write, and every linked device goes on syncing", async () => {
   const { device } = worker()
   const [phone, laptop] = [device("phone"), device("laptop")]
-  const { code } = await (await laptop.ask("POST", "/api/link", {})).json() as { code: string }
-  await phone.ask("POST", `/api/link/${code}`, {})
-  const valuesOf = async (asking: Device, entries: Record<string, unknown> = {}) => {
-    const answer = await asking.ask("POST", "/api/state", { entries })
-    expect(answer.status, await answer.clone().text()).toBe(200)
-    return Object.fromEntries(Object.entries((await answer.json() as Kept).entries).map(([key, { value }]) => [key, value]))
-  }
+  const { code } = await (await laptop.call("linkCode")).json() as { code: string }
+  await phone.call("approve", code)
+  const valuesOf = async (asking: Device, entries: Record<string, Partial<Stamped>> = {}) =>
+    Object.fromEntries(Object.entries(await send(asking, entries) as Entries).map(([key, { value }]) => [key, value]))
   await valuesOf(phone, { "parking-permit": { value: "commuter", at: 10, by: "p" }, "class-standing": { value: "senior", at: 10, by: "p" } })
   // The laptop removes the permit and goes back to all windows, and the phone takes both as cleared
   expect(await valuesOf(laptop, { "parking-permit": { value: null, at: 20, by: "l" }, "class-standing": { value: null, at: 20, by: "l" } })).toEqual({ "parking-permit": null, "class-standing": null })
@@ -598,59 +648,179 @@ test("a value cleared is kept as null, ordered as any other write, and every lin
   expect((await valuesOf(laptop, { "class-standing": { value: null, at: 50, by: "l" } }))["class-standing"]).toEqual({ version: 1, standing: "senior" })
 })
 
-/** A request bearing only the cookie a response set, as a browser whose own storage was cleared sends */
-const withCookie = (env: Env, setCookie: string | null, path: string, init: RequestInit = {}) =>
-  app.fetch(new Request(`https://notunh.app${path}`, { ...init, headers: { ...init.headers, ...setCookie && { cookie: setCookie.split(";")[0] } } }), env)
+test.prop([fc.integer({ min: 1, max: 3_600_000 }), fc.array(fc.record({ value: fc.integer(), isExchanged: fc.boolean(), isAnswerLost: fc.boolean() }), { minLength: 1, maxLength: 8 })], { numRuns: 30 })(
+  "a phone whose clock runs ahead keeps the latest of its quick writes of one key, however they fall between exchanges all within one instant of the Worker's clock, and whichever answers are lost",
+  async (ahead, writes) => {
+    const { device } = worker()
+    const phone = device("phone")
+    let things: Things = { by: "p", entries: {}, unsent: [] }
+    for (const { value, isExchanged, isAnswerLost } of writes) {
+      things = written(things, "dining-diets", value, NOW + ahead)
+      if (isExchanged) {
+        const after = await exchanged(phone, things)
+        if (!isAnswerLost)
+          things = after
+      }
+    }
+    things = await exchanged(phone, things)
+    expect(things.unsent).toEqual([])
+    expect(things.entries["dining-diets"].value).toBe(writes.at(-1)!.value)
+    expect((await thingsOf(phone))["dining-diets"]).toEqual(things.entries["dining-diets"])
+  }
+)
+
+test.prop([fc.integer({ min: 1, max: 3_600_000 }), fc.array(fc.integer(), { minLength: 2, maxLength: 4 }), fc.scheduler()], { numRuns: 30 })(
+  "tabs of a phone whose clock runs ahead, each writing a key and asking at once with no lock between them, their requests interleaved at every read and write of D1 and their answers taken as they come, keep the phone's last write, on the Worker and the phone",
+  async (ahead, values, s) => {
+    const { env, device } = worker()
+    const phone = device("phone")
+    let things: Things = { by: "p", entries: {}, unsent: [] }
+    const db = env.DB
+    env.DB = scheduled(db, s)
+    const asking = values.map(async value => {
+      things = written(things, "dining-diets", value, NOW + ahead)
+      const sent = toSend(things)
+      const answer = await send(phone, sent) as Entries
+      things = takenByVersion(things, sent, answer)
+    })
+    await s.waitFor(Promise.all(asking), async turn => {
+      await new Promise(resolve => setTimeout(resolve, 1))
+      return turn()
+    })
+    env.DB = db
+    expect((await thingsOf(phone))["dining-diets"]?.value).toBe(values.at(-1))
+    expect(things.entries["dining-diets"].value).toBe(values.at(-1))
+    expect(things.unsent).toEqual([])
+  }
+)
+
+test.prop([fc.array(write, { maxLength: 12 })], { numRuns: 30 })("an exchange asked again, as when its answer never came, is answered the same and changes nothing", async writes => {
+  const { env, device } = worker()
+  const phone = device("phone")
+  const db = (env.DB as unknown as ReturnType<typeof d1>).sqlite
+  for (const { key, ...entry } of writes) {
+    const first = await send(phone, { [key]: entry })
+    const rows = db.prepare("select * from state order by key").all()
+    expect(await send(phone, { [key]: entry })).toEqual(first)
+    expect(db.prepare("select * from state order by key").all()).toEqual(rows)
+  }
+})
+
+/** A procedure called bearing only the cookie a response set, as a browser whose own storage was cleared calls it, over https */
+const withCookie = (env: Env, setCookie: string | null, name: keyof typeof api, ...args: unknown[]) =>
+  app.fetch(new Request(`https://notunh.app/api/${name}`, { method: "POST", headers: { "content-type": "application/json", ...setCookie && { cookie: setCookie.split(";")[0] } }, body: JSON.stringify(args) }), env)
 
 test("a command sets the device's cookie, which alone gets its id and secret back and asks as it, and no other device's", async () => {
-  const { env, device } = worker()
+  const { env, device, called } = worker()
   const ana = device("ana")
-  const answer = await ana.ask("POST", "/api/state", { entries: { "courses-saved": { value: ["202610:12496"], at: 5, by: "a" } } })
+  await send(ana, { "courses-saved": { value: ["202610:12496"], at: 5, by: "a" } })
+  const answer = await ana.call("state", {})
   const setCookie = answer.headers.get("set-cookie")
   expect(setCookie).toContain("HttpOnly")
+  // A read alone renews nothing
+  expect((await ana.call("pinsFrom", "2026-10-07")).headers.get("set-cookie")).toBeNull()
   // Storage cleared: the cookie alone is the device again
-  const session = await withCookie(env, setCookie, "/api/session")
+  const session = await withCookie(env, setCookie, "session")
   expect(session.status).toBe(200)
   expect(await session.json()).toEqual({ device: ana.id, secret: ana.secret })
   expect(session.headers.get("set-cookie")).toContain("Secure")
-  const kept = await withCookie(env, setCookie, "/api/state", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ device: ana.id, entries: {} }) })
-  expect((await kept.json() as Kept).entries["courses-saved"].value).toEqual(["202610:12496"])
-  // Not for another device it names, nor with no cookie, nor a secret that isn't the one set
-  expect((await withCookie(env, setCookie, "/api/state", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ device: device("bo").id, entries: {} }) })).status).toBe(401)
+  const state = await (await withCookie(env, setCookie, "state", {})).json() as Entries
+  expect(state["courses-saved"]?.value).toEqual(["202610:12496"])
+  // Not with no cookie, nor a secret that isn't the one set; a browser with none is answered nothing, as no error
+  expect((await withCookie(env, null, "state", {})).status).toBe(401)
   for (const cookie of [null, `notunh-device=${ana.id}.${"x".repeat(32)}`]) {
-    const none = await withCookie(env, cookie, "/api/session")
+    const none = await withCookie(env, cookie, "session")
     expect(none.status).toBe(204)
     expect(await none.text()).toBe("")
     expect(none.headers.get("set-cookie")).toBeNull()
   }
+  // A bearer token is taken over the cookie, so a page that keeps its own id and secret is that device
+  const bo = device("bo")
+  const me = await called({ authorization: `Bearer ${bo.id}.${bo.secret}`, cookie: setCookie!.split(";")[0] }, "me")
+  expect(await me.json()).toMatchObject({ person: bo.id })
 })
 
 test("linking keeps each key's newer write of the two people's, and a UNH address verified before gets a wiped device back", async () => {
   const { device, sent } = worker()
   const [phone, laptop] = [device("phone"), device("laptop")]
-  await phone.ask("POST", "/api/state", { entries: { "parking-permit": { value: "commuter", at: 10, by: "p" }, "dining-hall": { value: "philbrook", at: 30, by: "p" } } })
-  await laptop.ask("POST", "/api/state", { entries: { "parking-permit": { value: "resident", at: 20, by: "l" }, "dining-hall": { value: "holloway", at: 5, by: "l" }, "map-goals": { value: [], at: 1, by: "l" } } })
-  const { code } = await (await laptop.ask("POST", "/api/link", {})).json() as { code: string }
-  await phone.ask("POST", `/api/link/${code}`, {})
-  const linked = (await (await laptop.ask("POST", "/api/state", { entries: {} })).json() as Kept).entries
+  await send(phone, { "parking-permit": { value: "commuter", at: 10, by: "p" }, "dining-hall": { value: "philbrook", at: 30, by: "p" } })
+  await send(laptop, { "parking-permit": { value: "resident", at: 20, by: "l" }, "dining-hall": { value: "holloway", at: 5, by: "l" }, "map-goals": { value: [], at: 1, by: "l" } })
+  const { code } = await (await laptop.call("linkCode")).json() as { code: string }
+  await phone.call("approve", code)
+  const linked = await thingsOf(laptop)
   expect(Object.fromEntries(Object.entries(linked).map(([key, { value }]) => [key, value]))).toEqual({ "parking-permit": "resident", "dining-hall": "philbrook", "map-goals": [] })
+  expect(await thingsOf(phone)).toEqual(linked)
 
   // The phone verifies its address; then its storage and cookie are gone, and it's a new device
-  await phone.ask("POST", "/api/email", { address: "pat@unh.edu" })
-  await phone.ask("POST", "/api/email/verify", { address: "pat@unh.edu", code: sent.at(-1)!.subject.slice(0, 6) })
+  await phone.call("sendCode", "pat@unh.edu")
+  await phone.call("verify", "pat@unh.edu", sent.at(-1)!.subject.slice(0, 6))
   const fresh = device("fresh-phone")
-  expect((await (await fresh.ask("POST", "/api/state", { entries: {} })).json() as Kept).entries).toEqual({})
-  await fresh.ask("POST", "/api/email", { address: "pat@unh.edu" })
-  const recovered = await fresh.ask("POST", "/api/email/verify", { address: "pat@unh.edu", code: sent.at(-1)!.subject.slice(0, 6) })
+  expect(await thingsOf(fresh)).toEqual({})
+  await fresh.call("sendCode", "pat@unh.edu")
+  const recovered = await fresh.call("verify", "pat@unh.edu", sent.at(-1)!.subject.slice(0, 6))
   expect(await recovered.json()).toEqual({ verified: "pat@unh.edu", joined: true })
-  expect((await (await fresh.ask("POST", "/api/state", { entries: {} })).json() as Kept).entries).toEqual(linked)
-  const people = await Promise.all([phone, laptop, fresh].map(async who => (await (await who.ask("GET", "/api/me")).json() as { person: string }).person))
+  expect(await thingsOf(fresh)).toEqual(linked)
+  const people = await Promise.all([phone, laptop, fresh].map(async who => (await (await who.call("me")).json() as { person: string }).person))
   expect(new Set(people).size).toBe(1)
+})
+
+const during = fc.record({ by: fc.nat(2), key: fc.constantFrom<Key>("dining-hall", "parking-permit", "map-goals"), value: fc.integer() })
+
+test.prop([fc.array(during, { maxLength: 6 }), fc.scheduler()], { numRuns: 30 })("writes of either person's things while one is linked to the other, at once and interleaved at every read and write of D1, lose nothing: each write the Worker answered is kept, or a newer of its key, by the person linked to, whichever device asks, and no row is left with a person nobody is any more", async (writes, s) => {
+  const { env, device } = worker()
+  const [ana, ann, ben] = [device("ana"), device("ann"), device("ben")]
+  // Ana and Ann are one person, Ben another, each with things of their own already
+  const { code: paired } = await (await ann.call("linkCode")).json() as { code: string }
+  expect((await ana.call("approve", paired)).status).toBe(200)
+  const before: ({ key: Key } & Stamped)[] = [{ key: "dining-hall", value: "hoco", at: 1, by: ana.id }, { key: "parking-permit", value: "resident", at: 2, by: ben.id }]
+  await send(ana, { [before[0].key]: before[0] })
+  await send(ben, { [before[1].key]: before[1] })
+  const { code } = await (await ana.call("linkCode")).json() as { code: string }
+  // From here on, every read and write of D1 waits its turn
+  const db = env.DB
+  env.DB = scheduled(db, s)
+  const taken: ({ key: Key } & Stamped)[] = [...before]
+  const writers = [ana, ann, ben]
+  const linking = ben.call("approve", code)
+  const writing = writes.map(async ({ by, key, value }, i) => {
+    const sent = { key, value, at: 10 + i, by: writers[by].id }
+    if (typeof await send(writers[by], { [key]: sent }) === "object")
+      taken.push(sent)
+  })
+  // Each turn given once every request has reached its next read or write, past the work between, as hashing secrets
+  const [linked] = await s.waitFor(Promise.all([linking, ...writing]), async turn => {
+    await new Promise(resolve => setTimeout(resolve, 1))
+    return turn()
+  })
+  env.DB = db
+  expect(linked.status, await linked.clone().text()).toBe(200)
+  const things = await thingsOf(ben)
+  for (const { key, ...stamp } of taken)
+    expect(things[key] && !isNewer(stamp, things[key])).toBe(true)
+  expect(await thingsOf(ana)).toEqual(things)
+  expect(await thingsOf(ann)).toEqual(things)
+  const people = await Promise.all([ana, ann, ben].map(async who => (await (await who.call("me")).json() as { person: string }).person))
+  expect(new Set(people)).toEqual(new Set([ben.id]))
+  expect((db as unknown as ReturnType<typeof d1>).sqlite.prepare("select distinct person from state").all()).toEqual([{ person: ben.id }])
+})
+
+test("a device's writes still to send when it's linked are written to the person it's linked to", async () => {
+  const { device } = worker()
+  const [phone, laptop] = [device("phone"), device("laptop")]
+  let things = await exchanged(laptop, written({ by: "l", entries: {}, unsent: [] }, "dining-hall", "hoco", 5))
+  // The laptop writes while it's offline, and is linked before it's back
+  things = written(things, "parking-permit", "commuter", 7)
+  const { code } = await (await laptop.call("linkCode")).json() as { code: string }
+  await phone.call("approve", code)
+  things = await exchanged(laptop, things)
+  expect(things.unsent).toEqual([])
+  expect(things.entries).toMatchObject({ "parking-permit": { value: "commuter", at: 7 }, "dining-hall": { value: "hoco" } })
+  expect(await thingsOf(phone)).toEqual(things.entries)
 })
 
 test("the code's message is plain and short: the code, how long it lasts, the link to confirm, and what to do if it wasn't you", async () => {
   const { device, sent } = worker()
-  await device("ana").ask("POST", "/api/email", { address: "ana@unh.edu" })
+  await device("ana").call("sendCode", "ana@unh.edu")
   const [{ to, subject, text }] = sent
   const code = subject.slice(0, 6)
   expect(to).toBe("ana@unh.edu")
@@ -665,7 +835,7 @@ test("a code the email service refuses to send says so, and the binding is given
   const given: unknown[] = []
   const { device } = worker({ MAIL_FROM: "codes@notunh.app", EMAIL: { send: async (message: unknown) => { given.push(message); throw Object.assign(new Error("suppressed"), { code: "E_RECIPIENT_SUPPRESSED" }) } } as unknown as SendEmail })
   vi.spyOn(console, "error").mockImplementation(() => {})
-  expect((await device("ana").ask("POST", "/api/email", { address: "ana@unh.edu" })).status).toBe(502)
+  expect((await device("ana").call("sendCode", "ana@unh.edu")).status).toBe(502)
   expect(given[0]).toMatchObject({ from: { email: "codes@notunh.app", name: "notunh" }, to: "ana@unh.edu" })
 })
 

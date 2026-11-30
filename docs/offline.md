@@ -8,17 +8,17 @@ Every page opens from cache, code and data both, and the service worker (`src/sw
 
 - `<meta name="release">` is when it was built, `<meta name="published">` when it was published again, as a rollback is. Releases are ordered by the later.
 - Its code: scripts, stylesheets, icons, the web manifest, and code loaded later (MapLibre's worker, PostHog), which `vite.config.mts` adds as prefetches by following dynamic imports. Every npm package is its own chunk, so an app change leaves MapLibre cached.
-- A link per bundled JSON file, by `data-name`, hashed like code, so the HTML says exactly which code and data a page is. A script after them fetches each during parsing, and the first load takes that response (`src/shell/load.mts`); not preloads, as Safari never hands a preload to `fetch()`.
+- A link per bundled JSON file, by `data-name`, hashed like code, so the HTML says exactly which code and data a page is. A script after them fetches each during parsing, and the first load takes that response (`src/shell/observed.mts`); not preloads, as Safari never hands a preload to `fetch()`.
 
 Absolute URLs (canonical, `og:image`) aren't part of a build, so the worker neither stages nor keeps them.
 
 ## Loading data
 
-Pages read data through `latest(name, format)` (`src/shell/build.mts`), a reactive slot that swaps in whatever file the newest build names once it's loaded. Immutable files load through `loadImmutable` (`src/shell/load.mts`):
+Pages read data through `latest(name, format)` (`src/shell/build.mts`), a reactive slot that swaps in whatever file the newest build names once it's loaded. Every immutable file, a slot's or one loaded later like a dining menu or a term's sections, is a `resource` of bruh's (`bruh/time`) with the page's policy (`src/shell/observed.mts`):
 
 - A file is read by its format ([storage.md](storage.md#versions)): its version, and that version's schema. A bare schema is a format of version 0, as every file but the model is. Schemas check shape and provenance, trusting big arrays of our own making.
-- A file failing its schema is a failed load. A load is abandoned after a minute, and retried after 5 s, 15 s, 1 min, then every 5 min, and at once on coming back into view, until it loads or isn't wanted. Retries use `cache: "reload"`, which the worker honors, so a bad cached copy is replaced.
-- A file of a newer version than the code reads is never retried: only newer code reads it.
+- A file failing its schema is a failed load. A load is abandoned after a minute, and retried after 5 s, 15 s, 1 min, then every 5 min while the page is in view, and at once on coming back into view, until it loads or isn't wanted. Retries use `cache: "reload"`, which the worker honors, so a bad cached copy is replaced.
+- A file of a newer version than the code reads is never asked for again: only newer code reads it, and its retries fail at once.
 - A page waits for its slots' first loads; one with a fallback (the map's model) starts with it if the first try fails.
 
 **What may mix.** Files from different builds meet in a page, so each pair either matches within one file or joins only by what lasts:
@@ -44,11 +44,11 @@ Then open windows are told. Each changed data file loads into its slot, keeping 
 
 Pages also check on coming back into view and every 15 minutes in view; after an hour away, one starts fresh. A copy published before the one kept, as from a lagging edge, is ignored, which is why rolling back means publishing again ([deploying.md](deploying.md#rolling-back)).
 
-`src/sw/worker.mts` keeps two contracts apart: **answering is best effort** about the cache (a failed put, full quota, or cache that won't open never fails a response), and **staging is strict** (anything that can't be kept, or answers as the wrong kind, keeps the release out). A write whose body stalls is abandoned at one minute, so neither holds up the other.
+The worker is bruh's shell (`bruh/sw`) under notunh's policy (`src/sw/worker.mts`: which page each address opens, what's a page, an icon, a hashed file or live, the home page offline, the quota's rungs, and the listeners). The shell keeps two contracts apart: **answering is best effort** about the cache (a failed put, full quota, or cache that won't open never fails a response), and **staging is strict** (anything that can't be kept, or answers as the wrong kind, keeps the release out). A write whose body stalls is abandoned at one minute, so neither holds up the other.
 
 ## Retention
 
-One Cache Storage cache keeps the closure of every generation in use, and nothing else (`src/sw/retention.mts`):
+One Cache Storage cache keeps the closure of every generation in use, and nothing else (bruh's shell):
 
 - each cached page's current and previous copy;
 - whatever open windows say they run, via a `MessageChannel` census with a second to answer;
@@ -56,7 +56,7 @@ One Cache Storage cache keeps the closure of every generation in use, and nothin
 
 Writes and prunes share one queue, so nothing is kept mid-prune. Pruning runs after a newer page is kept, on activation, and when the quota is hit. There's no LRU or byte cap: the worker keeps only pages, `/assets/`, `/data/` and icons, about 14 MB with two generations per page, against a 1 GiB floor quota.
 
-On `QuotaExceededError` a put climbs a ladder (`SURRENDERABLE`): prune, then drop all tiles, then the style's fonts and sprites, each rung once per storm (till a put succeeds or a page is taken in), past the top answering uncached. Pages, what they name, and the style JSON are never surrendered.
+On `QuotaExceededError` a put climbs a ladder: prune, then the rungs `src/sw/worker.mts` names (`SURRENDERABLE`): drop all tiles, then the style's fonts and sprites, each rung once per storm (till a put succeeds or a page is taken in), past the top answering uncached. Pages, what they name, and the style JSON are never surrendered.
 
 The cache says the version of what it keeps in its name (`app-v2`), bumped when that changes meaning; activation deletes its older versions' caches and no other: not a newer version's, nor `reminders-v1` ([reminders.md](reminders.md)). If an open tab's hashed file is gone (404, or offline with no copy), the worker reloads that tab once, since old code can't recover by itself; a page that answers the census retries its own files instead.
 

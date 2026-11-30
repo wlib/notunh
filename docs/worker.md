@@ -17,7 +17,9 @@ Bus samples are one gzipped row per source per minute polled (`src/transit/obser
 
 ## API
 
-`worker/api.mts`, with the social routes in `worker/social.mts`. Bodies are Valibot-checked. Private routes take `Authorization: Bearer $BUILD_TOKEN`, else 401. A device's routes take its secret as a bearer token, or its `notunh-device` cookie (`worker/session.mts`).
+`worker/api.mts`, with the social procedures in `worker/social.mts`. Bodies are Valibot-checked. Private routes take `Authorization: Bearer $BUILD_TOKEN`, else 401.
+
+What pages and the service worker call are procedures, the `api` object in `worker/api.mts`: plain async functions of their arguments, each reading the request as Hono has it through bruh/rpc's `context()` before it first awaits (`call()` in `worker/procedure.mts`). bruh/rpc's `serve` answers them at `POST /api/<name>` with a JSON array of its arguments, with what it returns as JSON (204 for nothing). A refusal a person can expect for doing what they meant to, as a wrong code, an event that's full, or one gone or too far ahead, is the procedure's value, `{ refused }` with its words (`REFUSALS` in `worker/social.mts`), which the page shows as they are. Any other is a Response thrown (`refused()`), its words as text under its status: a check that fails (400, saying what's wrong), a wrong secret (401), a feature switched off (503), or too much from one address (429), which the page gets as bruh/rpc's `Refused`, or as an error for 429. Pages call them through `#api` (`src/shell/api.mts`), bruh/rpc's `remote`, typed by the Worker project's declarations (`npm run typecheck` emits them into `.types/`): `package.json`'s `imports` map `#api` to that proxy under the `browser` condition and to `worker/api.mts` under `workerd` and by default, `workerd` first, as wrangler bundles with `workerd`, `worker`, and `browser`. A device's calls bear its id and secret as `Authorization: Bearer <device>.<secret>`, or its `notunh-device` cookie (`worker/session.mts`), which a command renews.
 
 | Route | Auth | |
 |---|---|---|
@@ -35,17 +37,23 @@ Bus samples are one gzipped row per source per minute polled (`src/transit/obser
 | `GET /api/photo?src=…&w=500\|1280` | public | A photo the served build's profiles show, by its address there, fetched as published, made no wider than `w` with the Images binding as the best of AVIF, WebP or JPEG its `Accept` names, and kept at the edge and in browsers for good; any other photo or width is 404, so it's neither an open proxy nor a way to run up transformations, and a source failing is 502 (`worker/photos.mts`) |
 | `GET /api/rooms/:day[/:space]` | public; says more to a verified device asking as itself | A day's bookings from 25Live, of the map's rooms or one of them ([courses.md](courses.md#rooms-to-book)) |
 | `GET /api/finals/:term` | a device with a verified UNH address; anyone else 403 | Every section's final in a term, as stored nightly ([courses.md](courses.md#finals)); `private, no-store` |
-| `GET /api/push/key`, `PUT`/`DELETE /api/reminders/:id`, `DELETE /api/push/devices/:device` | device | [reminders.md](reminders.md#routes) |
-| `GET /api/pins?day=…&days=…`, `/api/pins/:id`, `/p/:id`, `/map/<page>`, `/map/card/<page>` | public; says more to the device asking as itself | The public pins on a day or some days from it, one, and a shared page headed with what it's of, and its card ([deploying.md](deploying.md#search-and-sharing)) |
-| `POST /api/pins`, `PUT /api/pins/:id`, `POST /api/pins/:id/{marks,set,going,reports}`, `DELETE /api/pins/:id` | device | Make, edit (host), mark a time, set the time (host), go, report, delete (host) |
-| `POST /api/link`, `GET`/`POST /api/link/:code` | device | A code to link devices, its standing, its approval |
-| `POST /api/email`, `POST /api/email/verify` | device | A code emailed to a UNH address, and its check, which may join the device to the address's person |
+| `/p/:id`, `/map/<page>`, `/map/card/<page>` | public | A shared page headed with what it's of, and its card ([deploying.md](deploying.md#search-and-sharing)) |
 | `GET /api/calendar/{event/<id>,series/<slug>,section/<term>/<crn>}.ics` | public | A calendar file of an event, a curated series, or a section's meetings ([recurrence.md](recurrence.md#calendars-out)) |
 | `GET /api/calendar/feed/<token>.ics` | the token | A person's feed, their saved sections and the events they host or go to, by the token kept as theirs; any other is 404 |
 | `POST /api/calendar/fetch` `{ url }` | public, rate limited | Someone's own calendar feed, fetched for a browser that CORS keeps from it and handed straight back; only a public https host by name, nothing kept or logged ([recurrence.md](recurrence.md#a-calendar-in)) |
-| `GET /api/me` | device | Who the device is |
-| `POST /api/state` `{ device, entries }` | device | Your things written since last asked; answers all kept for the person ([storage.md](storage.md#your-things-kept-for-you)) |
-| `GET /api/session` | cookie | The device's id and secret, for a browser whose storage lost them; 204 with nothing where the cookie keeps none |
+
+| Procedure | Auth | |
+|---|---|---|
+| `pushKey()`, `reminders(sent, subscription?)`, `forgetDevice()` | device | [reminders.md](reminders.md#routes) |
+| `pinsFrom(day, days)`, `pin(id)` | public; says more to the device asking as itself | The public pins on a day or some days from it, and one, or nothing for one gone |
+| `makePin(pin)`, `editPin(id, pin)`, `mark(id, time, marked, subscription?)`, `setTime(id, time)`, `setGoing(id, going)`, `report(id)`, `deletePin(id)` | device | Make, edit (host), mark a time, set the time (host), go, report, delete (host) |
+| `linkCode()`, `linked(code)`, `approve(code)` | device | A code to link devices, its standing, its approval |
+| `sendCode(address)`, `verify(address, code)` | device | A code emailed to a UNH address, and its check, which may join the device to the address's person |
+| `me()` | device | Who the device is |
+| `state(entries, asked)` | device | Your things: the latest entry of each key written since the device last asked, merged in where newer, by version first (`absorbedByVersion` in `src/shared/sync.mts`, over bruh/merge's `absorbed`); answers with all the person's things ([storage.md](storage.md#your-things-kept-for-you)) |
+| `session()` | cookie | The device's id and secret, for a browser whose storage lost them; nothing (204) where the cookie keeps none |
+
+Main's routes before the procedures (`/api/state`, `/api/pins…`, `/api/link…`, `/api/email…`, `/api/me`, `/api/session`, `/api/push/key`, `/api/reminders/:id`, `/api/push/devices/:device`) are still answered as they were, each rewritten as its procedure, for pages of before still open ([rollout.md](rollout.md)).
 
 Scripts use `scripts/worker.mts`: `node --env-file=.dev.vars scripts/worker.mts health|storage|rows <name> [day]`, `--local` for `npm run worker`.
 

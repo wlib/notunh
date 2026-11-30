@@ -50,6 +50,20 @@
       "when": 1794935009571,
       "tag": "0006_calendar_feed",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1795752319243,
+      "tag": "0007_state_wrote",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1795752323640,
+      "tag": "0008_drop_state_wrote_triggers",
+      "breakpoints": true
     }
   ]
 }

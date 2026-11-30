@@ -96,7 +96,7 @@ if (isSending)
 // Asked once, on whichever page someone opens first, without getting in the way of it
 document.body.append(
   <div class="usage-prompt-slot">
-    {r(() => !choice.value && !isPrivate &&
+    {() => !choice.value && !isPrivate &&
       <aside class="usage-prompt" aria-label="Usage stats">
         <p>Let notunh collect non-identifying usage stats? <a href="/#usage">See details</a></p>
         <div class="actions">
@@ -104,6 +104,6 @@ document.body.append(
           <button class="button primary" type="button" onclick={() => choice.value = "yes"}>Ok</button>
         </div>
       </aside>
-    )}
+    }
   </div>
 )

@@ -94,7 +94,7 @@ const Steps = ({ itinerary }: { itinerary: Itinerary }) =>
 
 /** When to leave: how soon, or with a time to get there by, when, and when it gets there */
 const Leave = ({ itinerary: { start, end } }: { itinerary: Itinerary }) =>
-  r(() => {
+  () => {
     const wait = start - state.now.value
     return (
       state.by.value !== undefined ? <>Leave at <Time seconds={start} /> · arrives <Time seconds={end} /></> :
@@ -102,7 +102,7 @@ const Leave = ({ itinerary: { start, end } }: { itinerary: Itinerary }) =>
       wait < 3600                  ? <>Leave in <Minutes value={minutes(wait)} /></> :
                                      <>Leave at <Time seconds={start} /></>
     )
-  })
+  }
 
 /** The times and legs of a departure, and when to leave for it */
 const Summary = ({ itinerary: it }: { itinerary: Itinerary }) =>
@@ -143,7 +143,7 @@ const WayCard = ({ departures }: { departures: Itinerary[] }) => {
       aria-expanded={r(() => isSelected.value ? "true" : "false")}
       onclick={() => choose(shown.peek())}
     >
-      {r(() => <Summary itinerary={shown.value} />)}
+      {() => <Summary itinerary={shown.value} />}
     </button>
 
   return (
@@ -152,7 +152,7 @@ const WayCard = ({ departures }: { departures: Itinerary[] }) => {
       {departures.length > 1 &&
         <div class="also" role="group" aria-label="Other departures">
           Also{" "}
-          {r(() => <List type="unit" items={othersOf(departures, shown.value).map(other =>
+          {() => <List type="unit" items={othersOf(departures, shown.value).map(other =>
             <button
               type="button"
               class="also-time"
@@ -166,11 +166,11 @@ const WayCard = ({ departures }: { departures: Itinerary[] }) => {
             >
               <Time seconds={other.start} />
             </button>
-          )} />)}
+          )} />}
         </div>
       }
-      {r(() => isSelected.value && <Steps itinerary={shown.value} />)}
-      {r(() => isSelected.value && <Remind itinerary={shown.value} />)}
+      {() => isSelected.value && <Steps itinerary={shown.value} />}
+      {() => isSelected.value && <Remind itinerary={shown.value} />}
     </li>
   )
 }
@@ -180,7 +180,7 @@ const WayCard = ({ departures }: { departures: Itinerary[] }) => {
  * Before the buses where it feels better than the best of them, else after
  */
 const WalkOption = ({ first }: { first: boolean }) =>
-  r(() => {
+  () => {
     const option = state.walk.value
     const isSelected = r(() => state.selected.value === "walk")
     return option && option.isFirst === first &&
@@ -195,26 +195,26 @@ const WalkOption = ({ first }: { first: boolean }) =>
         >
           <Icon name="walk" />
           {state.itineraries.value.length ? "Or walk" : "Walk"} <Minutes value={option.minutes} /> · <Distance meters={option.meters} />
-          {r(() => state.by.value !== undefined && state.itinerary.value && isSelected.value && <> · leave <Time seconds={state.itinerary.value.start} /></>)}
+          {() => state.by.value !== undefined && state.itinerary.value && isSelected.value && <> · leave <Time seconds={state.itinerary.value.start} /></>}
         </button>
-        {r(() => isSelected.value && state.itinerary.value && <Remind itinerary={state.itinerary.value} />)}
+        {() => isSelected.value && state.itinerary.value && <Remind itinerary={state.itinerary.value} />}
       </>
-  })
+  }
 
 export const Itineraries = () =>
   <section class="itineraries" aria-live="polite">
-    {r(() => !state.makesIt.value && state.itineraries.value.length > 0 &&
+    {() => !state.makesIt.value && state.itineraries.value.length > 0 &&
       <p class="muted notice">Nothing gets there by <Time seconds={state.by.value!} /> · soonest first</p>
-    )}
+    }
     <WalkOption first={true} />
-    {r(() =>
+    {() =>
       state.ways.value.length
         ? <ul>
             {state.ways.value.map(departures => <WayCard departures={departures} />)}
           </ul>
         : <p class="muted">No bus gets there in the next few hours.</p>
-    )}
+    }
     <Escort />
     <WalkOption first={false} />
-    {r(() => state.visiting.value && <div class="lines"><LinkLine to={parkingFor(state.visiting.value)}>Parking</LinkLine></div>)}
+    {() => state.visiting.value && <div class="lines"><LinkLine to={parkingFor(state.visiting.value)}>Parking</LinkLine></div>}
   </section>

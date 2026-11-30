@@ -4,7 +4,7 @@
 // calling; search's rows for them; and in directions, UNH Police's walking escort where no bus goes between two places
 // on campus. All of it is in the app as built, so it's there offline
 
-import { type DerivativeNode, r } from "bruh/reactive"
+import { type Read, r } from "bruh/reactive"
 import { campusOf } from "../../places/gazetteer.mts"
 import { DISPATCH, type Phone, PHONES, offersEscort, phonesFor, telOf } from "../phones.mts"
 import { state } from "../state/map.mts"
@@ -41,7 +41,7 @@ export const PhonesView = () => {
 }
 
 /** Search's numbers for what's typed, each calling, and the page of them all */
-export const PhoneResults = ({ query }: { query: DerivativeNode<string> }) =>
+export const PhoneResults = ({ query }: { query: Read<string> }) =>
   r(() => {
     const { isPage, phones } = phonesFor(query.value)
     return isPage &&

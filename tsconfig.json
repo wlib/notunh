@@ -13,6 +13,8 @@
     "target": "ESNext",
     "module": "ESNext",
     "moduleResolution": "bundler",
+    // So #api is the browser's proxy of the Worker's procedures (package.json), typed by their declarations
+    "customConditions": ["browser"],
     "lib": ["ESNext", "DOM", "DOM.Iterable"],
 
     "jsx": "react-jsx",

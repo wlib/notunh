@@ -35,3 +35,5 @@ src/map/profiles.json
 src/courses/courses.json
 # What scripts/leads.mts last found, for /refresh-events to judge; its verdicts are kept in leads-seen.json
 leads.md
+# The Worker's declarations, which type the browser's proxy of its procedures (`npm run typecheck`)
+.types/

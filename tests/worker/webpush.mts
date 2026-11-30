@@ -2,7 +2,7 @@
 // has the user agent do, and a VAPID key pair of the Worker's
 
 import { expect } from "vitest"
-import type { Vapid } from "../../worker/push.mts"
+import type { Vapid } from "send-push"
 import { toBase64Url } from "../../src/shared/base64url.mts"
 
 const encoder = new TextEncoder()

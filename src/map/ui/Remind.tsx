@@ -7,13 +7,13 @@
 // heads-up, whose card's own "leave in" is the reminder. And the reminders kept on this phone, rows of Yours on the
 // home, each opening its trip again as its notification's tap does, or cancelled there
 
-import { type SourceNode, r } from "bruh/reactive"
+import { type Write, r } from "bruh/reactive"
 import type { Itinerary } from "../../routing/plan.mts"
 import { HEADS_UP, HEADS_UPS, type Kept, type Reminder, isCurrent, isTooSoon, reminderOf, unplanned } from "../../reminders/reminder.mts"
 import { type Resolver, queueOf } from "../../reminders/queue.mts"
 import { OFFSETS, type Visit, isSameOccasion, thereBy } from "../../shared/visit.mts"
 import { randomBase64Url } from "../../shared/base64url.mts"
-import { cancel, kept, loadKept, prepare, ready, remind, support, topUp } from "../state/reminders.mts"
+import { cancel, kept, loadKept, prepare, ready, remind, setting, support, topUp } from "../state/reminders.mts"
 import { ClockTime, Minutes, minutesText } from "../../shell/intl.tsx"
 import { capture } from "../../shell/usage.tsx"
 import { Icon } from "../../shell/ui.tsx"
@@ -36,11 +36,11 @@ export const currentReminders = r(() => [...kept.value.values()].filter(reminder
 
 /** The reminders kept here, as rows of Yours: each a tap from its trip, in directions, or from being cancelled */
 export const Reminders = () =>
-  r(() => currentReminders.value.map(reminder =>
+  () => currentReminders.value.map(reminder =>
     <Row
       time={<>leave <Time seconds={reminder.start} /></>}
       what={reminder.visit?.occurrence?.title ?? reminder.to.name}
-      sub={<><Icon name="bell" /> Reminder{reminder.by !== undefined && <> · there by <Time seconds={reminder.by} /></>}{reminder.state === "setting" && " · set once online"}</>}
+      sub={<><Icon name="bell" /> Reminder{reminder.by !== undefined && <> · there by <Time seconds={reminder.by} /></>}{setting.value.has(reminder.id) && " · set once online"}</>}
       onclick={() => {
         void open(reminder)
         state.go({ kind: "directions" })
@@ -52,7 +52,7 @@ export const Reminders = () =>
         </button>
       }
     />
-  ))
+  )
 
 /** Where a visit is on the map, for a class's queue to keep, as the service worker can't look it up */
 const locate = (visit: Visit) =>
@@ -66,7 +66,7 @@ export const topUpClasses = (resolve: Resolver) =>
   topUp(resolve, locate)
 
 /** When to be there for a visit: at its start, or some minutes before, a choice that belongs to the visit, which Directions and Remind share */
-export const ArrivalOffset = ({ offset, at }: { offset: SourceNode<number>, at: number }) =>
+export const ArrivalOffset = ({ offset, at }: { offset: Write<number>, at: number }) =>
   <div class="offsets" role="group" aria-label="Be there">
     {OFFSETS.map(ms =>
       <button type="button" class="chip" aria-pressed={r(() => offset.value === ms ? "true" : "false")} onclick={() => offset.value = ms}>
@@ -79,7 +79,7 @@ export const ArrivalOffset = ({ offset, at }: { offset: SourceNode<number>, at: 
  * Remind for a visit: its arrival offset, unless the page shows one for Directions too and shares it here, and for
  * a class, its section's id and the courses' resolver, which make it go on to the next meetings
  */
-type VisitProps = { visit: Visit, offset?: SourceNode<number>, section?: { id: string, resolve: Resolver } }
+type VisitProps = { visit: Visit, offset?: Write<number>, section?: { id: string, resolve: Resolver } }
 
 /** The reminder a visit sets, as of now: by the best way from where you are, or till that's known, to be there by its time */
 const reminderFor = (visit: Visit, headsUp: number): Reminder | undefined => {
@@ -111,11 +111,9 @@ export const Remind = (props: { itinerary: Itinerary } | VisitProps) => {
   )
   const section = "section" in props ? props.section : undefined
   const set = r(() => [...kept.value.values()].find(reminder =>
-    reminder.state !== "cancelling" && (
-      section       ? reminder.queue?.section === section.id :
-      visit.value   ? reminder.visit !== undefined && isSameOccasion(reminder.visit, visit.value) :
-                      reminder.way === planned.value?.way
-    )
+    section       ? reminder.queue?.section === section.id :
+    visit.value   ? reminder.visit !== undefined && isSameOccasion(reminder.visit, visit.value) :
+                    reminder.way === planned.value?.way
   ))
   const tooSoon = r(() => !planned.value || isTooSoon(planned.value, state.now.value))
 
@@ -148,12 +146,12 @@ export const Remind = (props: { itinerary: Itinerary } | VisitProps) => {
 
   return (
     <div class="remind">
-      {r(() => {
+      {() => {
         const reminder = set.value
         if (reminder)
           return (
             <p class="reminder-set">
-              <Icon name="bell" /> <strong>{reminder.state === "set" ? "Reminder set" : "Reminder saved, set once online"}</strong> · leave <Time seconds={reminder.start} />{" · "}
+              <Icon name="bell" /> <strong>{setting.value.has(reminder.id) ? "Reminder saved, set once online" : "Reminder set"}</strong> · leave <Time seconds={reminder.start} />{" · "}
               <button type="button" class="link" onclick={() => void cancel(reminder.id)}>Cancel</button>
             </p>
           )
@@ -165,9 +163,9 @@ export const Remind = (props: { itinerary: Itinerary } | VisitProps) => {
             {select}
           </>
         )
-      })}
+      }}
       {"visit" in props && !props.offset && <ArrivalOffset offset={offset!} at={props.visit.arriveBy} />}
-      {r(() => problem.value && <p class="muted">{problem.value}</p>)}
+      {() => problem.value && <p class="muted">{problem.value}</p>}
     </div>
   )
 }

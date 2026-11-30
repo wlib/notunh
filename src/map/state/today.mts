@@ -3,19 +3,18 @@
 // still to pick is listed, but isn't anywhere at any time yet (src/social/marks.mts). Reactive values only, no DOM
 
 import { r, watch } from "bruh/reactive"
-import type { DerivativeNode } from "bruh/reactive"
+import type { Read } from "bruh/reactive"
 import { type Event, type EventsData, type Pin, PINS_AHEAD, placeOf, today as todayOf } from "../../social/event.mts"
 import { isUnset } from "../../social/marks.mts"
 import * as api from "../../social/browser/api.mts"
 import type { Place } from "../../places/search.mts"
 import type { MapData } from "./data.mts"
 import { today } from "../../shell/lifecycle.mts"
-import type { Own } from "../../shell/state.mts"
 
 /** An event with the place the map puts it at */
 export type Placed = { event: Event, place: Place }
 
-export const createToday = ({ events, gazetteer, now }: Pick<MapData, "events" | "gazetteer"> & { now: DerivativeNode<number> }, own: Own) => {
+export const createToday = ({ events, gazetteer, now }: Pick<MapData, "events" | "gazetteer"> & { now: Read<number> }) => {
   /** The public pins the Worker lists from today for the weeks the home shows, as last heard; none until it answers, and none while offline */
   const listed = r<Pin[]>([])
 
@@ -24,7 +23,7 @@ export const createToday = ({ events, gazetteer, now }: Pick<MapData, "events" |
     api.pinsFrom(today.peek(), PINS_AHEAD).then(pins => listed.value = pins, () => {})
 
   // Once as the map loads, and again each day
-  own(watch([today], () => void refresh()))
+  watch([today], () => void refresh())
 
   /** Everything on today, soonest first: the build's events and the pins listed, those long over left out */
   const list = r((): (Event | Pin)[] => todayOf<Event | Pin>([...(events.value as EventsData).events, ...listed.value], now.value * 1000))

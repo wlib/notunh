@@ -54,7 +54,7 @@ const setFor = (meetings: Visit[], offset: number, now: number): Kept | undefine
   if (!first)
     return
   const reminder = unplanned("r1", HERE, first, 600)
-  return { ...reminder, state: "set", queue: queueOf(reminder, "202610:12496", meetings, locate, now) }
+  return { ...reminder, queue: queueOf(reminder, "202610:12496", meetings, locate, now) }
 }
 
 /** Whether a visit is one of a pattern's meetings, by the offset asked */
@@ -126,22 +126,6 @@ test("moving on is idempotent: the same push again, or nothing heard again, leav
   }), { numRuns: 300 })
 })
 
-test("a class reminder being cancelled never moves on or tops up, which would set it with the Worker again", () => {
-  fc.assert(fc.property(pattern, fc.array(step, { maxLength: 12 }), (section, steps) => {
-    const meetings = meetingsOf(section)
-    const set = setFor(meetings, 0, NOW)
-    if (!set)
-      return
-    const cancelling: Kept = { ...set, state: "cancelling" }
-    let now = NOW
-    for (const { after, what, delay } of steps) {
-      now += after
-      expect(movedOn(cancelling, now, what === "push" ? wakeAt(now - delay) : undefined)).toBe(cancelling)
-      expect(toppedUp(cancelling, meetings, locate, now)).toBe(cancelling)
-    }
-  }), { numRuns: 100 })
-})
-
 test("a room change replaces the queue, and the visit it's for too where that's changed, under the same id, to be set with the Worker again", () => {
   fc.assert(fc.property(pattern, fc.constantFrom("N101", "G05"), fc.integer({ min: 0, max: 30 }), fc.integer({ min: 0, max: 3 * 86_400 }), (section, room, from, after) => {
     const meetings = meetingsOf(section)
@@ -163,7 +147,7 @@ test("a room change replaces the queue, and the visit it's for too where that's 
     expect([topped.visit, ...topped.queue!.next.map(({ visit }) => visit)]).toEqual(ahead.map(({ visit }) => visit))
     expect(topped.id).toBe(kept.id)
     const isSame = isSameOccasion(ahead[0].visit, kept.visit!)
-    expect(topped.state).toBe(isSame ? "set" : "setting")
+    expect(topped.visit).toEqual(isSame ? kept.visit : ahead[0].visit)
     if (!isSame)
       expect(topped.queue!.since).toBe(now)
   }), { numRuns: 300 })

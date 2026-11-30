@@ -21,17 +21,18 @@ export const d1 = () => {
       all: async () => ({ results: db.prepare(sql).all(...values), success: true, meta: { size_after: size_after() } }),
       raw: async () => db.prepare(sql).all(...values).map(row => Object.values(row)),
       first: async () => db.prepare(sql).get(...values) ?? null,
-      run: async () => ({ results: [], success: true, meta: { changes: Number(db.prepare(sql).run(...values).changes) } })
+      run: async () => ({ results: [], success: true, meta: { changes: Number(db.prepare(sql).run(...values).changes) } }),
+      /** As a batch runs it: at once, within the batch's transaction */
+      sync: () => ({ results: db.prepare(sql).all(...values), success: true, meta: { size_after: size_after() } })
     }
   }
   return {
     prepare: (sql: string) => prepare(sql),
+    // One transaction, run whole before anything else is, as D1 runs a batch
     batch: async (statements: any[]) => {
       db.exec("BEGIN")
       try {
-        const results = []
-        for (const statement of statements)
-          results.push(await statement.all())
+        const results = statements.map(statement => statement.sync())
         db.exec("COMMIT")
         return results
       }
@@ -43,4 +44,23 @@ export const d1 = () => {
     /** For looking at what was written */
     sqlite: db
   } as unknown as D1Database & { sqlite: DatabaseSync }
+}
+
+/**
+ * A database whose every statement, and every batch, waits its turn of a fast-check scheduler, so requests run at once
+ * interleave at each of their reads and writes, as concurrent requests to D1 do; a batch is still one transaction
+ */
+export const scheduled = (db: D1Database, scheduler: { schedule<T>(task: Promise<T>, label?: string): Promise<T> }): D1Database => {
+  const wrap = (statement: any, sql: string): any => ({
+    bind:  (...values: unknown[]) => wrap(statement.bind(...values), sql),
+    all:   async () => (await scheduler.schedule(Promise.resolve(), sql), statement.all()),
+    raw:   async () => (await scheduler.schedule(Promise.resolve(), sql), statement.raw()),
+    first: async () => (await scheduler.schedule(Promise.resolve(), sql), statement.first()),
+    run:   async () => (await scheduler.schedule(Promise.resolve(), sql), statement.run()),
+    sync:  () => statement.sync()
+  })
+  return {
+    prepare: (sql: string) => wrap(db.prepare(sql), sql),
+    batch:   async (statements: unknown[]) => (await scheduler.schedule(Promise.resolve(), "batch"), db.batch(statements as D1PreparedStatement[]))
+  } as unknown as D1Database
 }

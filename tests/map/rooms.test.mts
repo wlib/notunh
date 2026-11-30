@@ -39,7 +39,7 @@ const courses = {
 const flush = () => new Promise(resolve => setTimeout(resolve))
 
 const rooms = () =>
-  createRooms({ rooms: r(SNAPSHOT), courses: r<Courses | undefined>(courses) }, () => {})
+  createRooms({ rooms: r(SNAPSHOT), courses: r<Courses | undefined>(courses) })
 
 beforeEach(() => {
   asked.length = 0

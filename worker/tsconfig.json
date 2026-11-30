@@ -7,6 +7,12 @@
   "compilerOptions": {
     // The Workers runtime rather than the browser's DOM
     "types": ["@cloudflare/workers-types"],
-    "lib": ["ESNext"]
+    "lib": ["ESNext"],
+    // Its declarations, which type the browser's proxy of its procedures (src/shell/api.mts), and nothing else
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "rootDir": "..",
+    "outDir": "../.types"
   }
 }

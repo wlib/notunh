@@ -40,6 +40,9 @@ test("a session's series is the same whatever day it's on, and a game, a booking
   const skate = (id: number, days: number): Event => ({ ...rec("Open Skate", "", days), id: `rec:rink-${id}`, url: "https://campusrec.unh.edu/programs/open-skate-stick-puck" })
   expect(seriesOf(skate(1, 0))).toEqual({ key: "rec:open-skate", kind: "rec", name: "Open Skate" })
   expect(seriesOf(skate(2, 7))).toEqual(seriesOf(skate(1, 0)))
+  expect(seriesOf({ ...skate(3, 1), title: "Stick & Puck" })?.key).toBe("rec:stick-puck")
+  // Any other session that links no program page is no series, however its title repeats
+  expect(seriesOf({ ...skate(1, 0), id: "rec:abc-0" })).toBeUndefined()
   expect(seriesOf({ ...practice(22), title: "Women's Soccer game: Maine" })).toBeUndefined()
   expect(seriesOf(oneOff("athletics:1"))).toBeUndefined()
   expect(seriesOf({ ...oneOff("curated:russian-conversation-hour-2026-11-20-1400"), source: "curated" })?.key).toBe("curated:russian-conversation-hour")

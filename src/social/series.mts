@@ -19,6 +19,9 @@ const MEETING = /^presence:(.+)\/meeting\/\d{4}-\d\d-\d\d$/
 /** A Campus Rec program on Fusion, by its page, which each of its sessions links to */
 const PROGRAM = /[?&]courseId=([\w-]+)/
 
+/** A skating session on the rink's calendar (sources.mts), which links no program page */
+const RINK = /^rec:rink-\d+$/
+
 /** A sport club, by its events page */
 const CLUB = /\/club\/(\d+)\//
 
@@ -27,8 +30,8 @@ export const seriesOf = (event: Pick<Event, "id" | "source" | "url" | "title">):
   const club = event.id.match(MEETING)?.[1]
   if (club)
     return { key: `presence:${club}`, kind: "club", name: event.title.replace(/ meeting$/, "") }
-  // A Campus Rec program by its page on Fusion, else by its name, as its skating, which the rink's calendar tells, is
-  const program = event.source === "rec" ? event.url.match(PROGRAM)?.[1] ?? slugOf(event.title) : undefined
+  // A Campus Rec program by its page on Fusion, its skating by its name
+  const program = event.source !== "rec" ? undefined : RINK.test(event.id) ? slugOf(event.title) : event.url.match(PROGRAM)?.[1]
   if (program)
     return { key: `rec:${program}`, kind: "rec", name: event.title }
   const team = event.source === "dserec" && isPractice(event) ? event.url.match(CLUB)?.[1] : undefined

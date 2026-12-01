@@ -231,3 +231,31 @@ test("the home shows today's reminder in Today at the time it pings, and the nex
   await expect(page).toHaveURL(/\/map\/you$/)
   await expect(page.getByRole("list", { name: "Reminders" }).getByRole("listitem")).toHaveCount(2)
 })
+
+test("a running laundry machine offers Remind me, whose sheet says when it's done and sets a reminder at that time, which You lists and its push names", async ({ page, context, fixture }) => {
+  const { sent } = await stubReminders(context)
+  await page.clock.setFixedTime(todayAt("20:00"))
+  const now = todayAt("20:00")
+  const machine = { id: "m4", room: "loc_755d1e", number: "4", kind: "washer", model: "W", status: "running", raw: "RUNNING", at: now, remaining: 38 * 60 }
+  await page.route("**/api/laundry/rooms/loc_755d1e", route => route.fulfill({ json: { at: now, isStale: false, machines: [machine], history: {} } }))
+  await open(page, fixture.origin, "/laundry/adams-tower/")
+  const tile = page.locator(".machine", { hasText: "38 min" })
+  await tile.getByRole("button", { name: "Remind me", exact: true }).click()
+  const sheet = sheetOf(page)
+  await expect(sheet.getByText("When Washer 4 in Adams Tower is done, about 38 min from now.")).toBeVisible()
+  await expect(sheet.getByRole("group", { name: "Heads-up" })).toHaveCount(0)
+  await shootBoth(page, "built-sheet-laundry")
+  await sheet.getByRole("button", { name: "Remind me when done" }).click()
+  await expect(sheet).toBeHidden()
+  await expect(tile.getByRole("button", { name: "8:38 PM reminder" })).toHaveAttribute("aria-pressed", "true")
+  await expect.poll(() => sent.length).toBe(1)
+  // The Worker hears a time a minute past done, woken a minute before it, so at done, and nothing of the machine
+  const done = Math.round((now + 38 * 60_000) / 1000)
+  expect(sent[0].body!.watch).toEqual({ at: done + 60, lead: 60 })
+  expect(JSON.stringify(sent)).not.toMatch(/Washer|Adams/)
+  const [reminder] = await kept(page)
+  expect(reminder).toMatchObject({ start: done, laundry: { room: "loc_755d1e", machine: "Washer 4" }, to: { name: "Adams Tower" } })
+
+  await open(page, fixture.origin, "/map/you")
+  await expect(page.getByRole("list", { name: "Reminders" }).getByRole("button", { name: /Washer 4 done/ })).toContainText("8:38 PM")
+})

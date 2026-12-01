@@ -1,6 +1,6 @@
 # Reminders: when to leave, by Web Push
 
-**Remind me** on a chosen itinerary, on walking the whole way, or on any visit (an event, a class, a place and a time) pushes to the phone when it's time to go. It's one button wherever it's offered, opening one sheet, and every reminder is listed in You.
+**Remind me** on a chosen itinerary, on walking the whole way, or on any visit (an event, a class, a place and a time) pushes to the phone when it's time to go, and on a running laundry machine, when it's done. It's one button wherever it's offered, opening one sheet, and every reminder is listed in You.
 
 - **The phone plans**: the trip, whatever its shape (walked, a walk and a bus, buses with a change, a long walk then a bus), leaving now or to arrive by a time, with the walks' allowances, when to leave (the itinerary's own start), how long before the first bus to wake, and what the notification says.
 - **The Worker watches one time**: when to wake the phone, as a time and a lead before it, and where a bus makes that uncertain, the first bus's run (trip, scheduled time, stop). It forecasts that run with the map's model from the fixes it already records. With no run, as for a walk, it wakes the phone once at the time less the lead.
@@ -45,7 +45,7 @@
 
 ## Laundry
 
-A reminder may be a laundry machine's (`laundry: { room, machine }`, `laundryOf`): at its done time, to its room, with no legs and no heads-up. The Worker watches it as a fixed time the least lead after it (`{ at: done + MIN_LEAD, lead: MIN_LEAD }`), so it wakes the phone at the done time, which `FURTHEST_FIXED` already allows: nothing changes at the Worker. It's never planned again. Store version 5 and the service worker's wording of it came a release before anything offered one, so every phone has a service worker that can word it first ([rollout.md](rollout.md#reminders-store-version-5)).
+A reminder may be a laundry machine's (`laundry: { room, machine }`, `laundryOf`): at its done time, to its room, with no legs and no heads-up. The Worker watches it as a fixed time the least lead after it (`{ at: done + MIN_LEAD, lead: MIN_LEAD }`), so it wakes the phone at the done time, which `FURTHEST_FIXED` already allows: nothing changes at the Worker. It's never planned again, so its room's place isn't kept. A running machine's tile on its room's page (`src/laundry/ui/Machine.tsx`) offers **Remind me**, whose sheet says when it's done and how long from now, with no heads-up, and sets it with **Remind me when done**; it's a row of You's, "Washer 4 done". Store version 5 and the service worker's wording of it came a release before anything offered one, so every phone has a service worker that can word it first ([rollout.md](rollout.md#reminders-store-version-5)).
 
 ## Visits and class reminders
 

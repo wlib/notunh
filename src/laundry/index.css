@@ -329,3 +329,10 @@
     transition: none;
   }
 }
+
+/* Remind me when it's done, under a running machine's countdown, small for the tile */
+.machine .remind-button {
+  margin-block-start: 0.375rem;
+  padding-inline: 0.5rem;
+  font-size: 0.8rem;
+}

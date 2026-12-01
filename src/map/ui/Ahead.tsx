@@ -3,10 +3,10 @@
 // What's ahead: the academic calendar's deadlines, registration windows, breaks and term dates
 // (src/courses/calendar.mts), home games, one-off events from UNH's pages, and what's yours further out, your finals
 // among it where this device is told them (state/finals.mts). The home shows three rows at most, one of yours, one for
-// everyone and one public event, with the ways on to the week and the term, and says the next date in Campus too
-// (Campus.tsx). The term is a page of its own, by month, its registration windows narrowed to your class standing and
-// its games only those you've saved, as the rest are Athletics' schedule, not a plan. Dates and finals in the next few
-// days join Yours
+// everyone and one public event, then a row on to the term, and says the next date in Campus too (Campus.tsx). The
+// week is the home's days ahead (Week.tsx). The term is a page of its own, by month, its registration windows
+// narrowed to your class standing and its games only those you've saved, as the rest are Athletics' schedule, not a
+// plan. Dates and finals in the next few days join Yours
 
 import { r } from "bruh/reactive"
 import type { Event } from "../../social/event.mts"
@@ -120,11 +120,10 @@ export const PlanAhead = () =>
       return null
     return <>
       <h2 class="eyebrow">Plan ahead</h2>
-      <ul class="rows ahead">{picks.map(item => "event" in item ? <EventRow event={item.event} day="" /> : "yours" in item ? <FinalRow yours={item.yours} /> : <DateRow date={item} />)}</ul>
-      <nav class="onward" aria-label="Further ahead">
-        <button type="button" class="more" onclick={() => state.go({ kind: "week" })}>This week ›</button>
-        <button type="button" class="more" onclick={() => state.go({ kind: "ahead" })}>Full term ›</button>
-      </nav>
+      <ul class="rows ahead">
+        {picks.map(item => "event" in item ? <EventRow event={item.event} day="" /> : "yours" in item ? <FinalRow yours={item.yours} /> : <DateRow date={item} />)}
+        <Row class="onward" what="Full term" sub="Deadlines, breaks, and games by month" standing="›" onclick={() => state.go({ kind: "ahead" })} />
+      </ul>
     </>
   })
 

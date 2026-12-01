@@ -7,11 +7,13 @@
 // whichever is soonest or under way; then the halls serving or about to, each opening its menu (Campus.tsx); then
 // what's on now and the next few things today (state/today.mts) with the rest of what's yours today in its place among
 // them by its time, washed in gold, the card's own event too, what recurs folded under them by kind, and making an
-// event of your own as the last row. Then Yours beyond today, the sooner first (state/courses.mts, state/finals.mts,
-// state/calendars.mts, state/saves.mts), with deadlines and breaks in the next few days, the reminders set on this
-// phone (Remind.tsx) and the trips saved here (state/trip.mts); then plan ahead, three rows, and the week. With nothing
-// of yours it's the day's list alone, which leads. While the search is typed in, its suggestions lie over the page
-// (Search.tsx), which stays as it was beneath them, scrolled and opened as it was, and the sheet the size it was
+// event of your own as the last row. Then the days after today, tomorrow as a card and the rest of the week as tiles,
+// each opening the week at its day (Week.tsx). Then Yours beyond today, the sooner first (state/courses.mts,
+// state/finals.mts, state/calendars.mts, state/saves.mts), with deadlines and breaks in the next few days, the
+// reminders set on this phone (Remind.tsx) and the trips saved here (state/trip.mts); then plan ahead, three rows and
+// the term. With nothing of yours it's the day's list and the days after. While the search is typed in, its
+// suggestions lie over the page (Search.tsx), which stays as it was beneath them, scrolled and opened as it was, and
+// the sheet the size it was
 
 import { r } from "bruh/reactive"
 import type { BruhChild } from "bruh/browser"
@@ -31,6 +33,7 @@ import { DateRow, PlanAhead, dueSoon, finalsSoon } from "./Ahead.tsx"
 import { CampusIndex, DiningSoon } from "./Campus.tsx"
 import { Reminders, currentReminders } from "./Remind.tsx"
 import { Suggestions, SearchRow, isSearching } from "./Search.tsx"
+import { DaysAhead } from "./Week.tsx"
 
 /** When a row of Yours is: the time today, else the day with the time under it */
 const When = ({ at }: { at: number }) =>
@@ -316,6 +319,7 @@ export const Home = () => {
         <Parts />
         <section id="today" class="agenda-part" aria-label="Today">
           <Today yours={yours} />
+          <DaysAhead />
           <Yours yours={yours} />
           <PlanAhead />
         </section>

@@ -129,9 +129,9 @@ test("Plan ahead shows a saved game once and the next home game, and activity fi
   const preview = page.locator(".home .ahead")
   await expect(preview.getByText("Maine", { exact: true })).toHaveCount(1)
   await expect(preview.getByText("Vermont", { exact: true })).toHaveCount(1)
-  expect(await preview.locator("li").count()).toBeLessThanOrEqual(3)
+  expect(await preview.locator("li:not(.onward)").count()).toBeLessThanOrEqual(3)
   // The full term is a plan, not the Athletics schedule: the saved game, never the rest
-  await page.getByRole("button", { name: "Full term ›" }).click()
+  await preview.getByRole("button", { name: /Full term/ }).click()
   await expect(page.locator(".view .ahead").getByText("Maine", { exact: true })).toHaveCount(1)
   await expect(page.locator(".view .ahead").getByText("Vermont", { exact: true })).toHaveCount(0)
   await page.goBack()

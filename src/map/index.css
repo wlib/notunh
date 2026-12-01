@@ -458,10 +458,203 @@ body {
   color: color-mix(in oklch, var(--on-poster) 82%, var(--poster));
 }
 
-/* The ways on from today, side by side */
-.onward {
+/* The row on from plan ahead to the term, which has no time */
+.rows > li.onward > .row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.onward .row-what strong,
+.onward .row-state {
+  color: var(--accent);
+}
+
+/* The days after today, last on Today (ui/Week.tsx): tomorrow as a card in sky, then the rest of the week as tiles */
+.days-ahead {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.tomorrow {
+  display: grid;
+  gap: 0.5rem;
+  inline-size: 100%;
+  padding: 0.75rem 0.875rem 0.8rem;
+  text-align: start;
+  font: inherit;
+}
+
+.tomorrow-head {
   display: flex;
-  gap: 1.5rem;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.tomorrow-count {
+  font-size: 0.85rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tomorrow-leads {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.tomorrow-lead {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0.5rem;
+  font-size: 0.925rem;
+  font-weight: 650;
+}
+
+.tomorrow-time {
+  font-size: 0.8rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in oklch, var(--on-sky) 75%, var(--sky));
+}
+
+/* Yours on the card, starred in front of its name */
+.tomorrow-lead.gold .truncate::before {
+  content: "★ ";
+  /* The star's gold, deep enough to read on sky in either theme, as the poster's inks are the same in both */
+  color: oklch(60% 0.15 70);
+}
+
+.day-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(3.25rem, 1fr));
+  gap: 0.375rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.day-tile {
+  display: grid;
+  justify-items: center;
+  gap: 0.05rem;
+  inline-size: 100%;
+  min-block-size: var(--tap);
+  padding: 0.45rem 0.25rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  background: var(--surface-raised);
+  color: var(--text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.day-tile:hover {
+  border-color: var(--muted);
+}
+
+.day-tile-name {
+  font-size: 0.7rem;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.day-tile strong {
+  font-size: clamp(1.15rem, 5.5cqi, 1.35rem);
+  font-weight: 750;
+  letter-spacing: -0.025em;
+  line-height: 1.1;
+}
+
+.day-tile-count {
+  font-size: 0.7rem;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* A day with nothing to go to, quieter */
+.day-tile.quiet {
+  background: none;
+}
+
+.day-tile.quiet strong {
+  color: var(--muted);
+}
+
+/* A day with something of yours, washed in gold as your rows are, by a name of its own, as .yours is display: contents */
+.day-tile.gold {
+  border-color: color-mix(in oklch, var(--star) 55%, var(--border));
+  background: color-mix(in oklch, var(--star) 14%, var(--surface));
+}
+
+/* The week's page: a strip of the days kept at the top, and each day under its name, kept under the strip while its
+   day scrolls under it */
+.week-strip {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  margin-inline: calc(-1 * var(--inset));
+  padding: 0.375rem var(--inset);
+  background: var(--surface);
+}
+
+.week-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.week-strip .chip {
+  flex: none;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.week-strip .chip.gold {
+  border-color: color-mix(in oklch, var(--star) 55%, var(--border));
+}
+
+.week-strip .chip[aria-current] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.week-day {
+  display: grid;
+  scroll-margin-block-start: 3rem;
+}
+
+.day-head {
+  position: sticky;
+  /* Just under the strip: its chip and its padding */
+  inset-block-start: 3rem;
+  z-index: 1;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 0.75rem calc(-1 * var(--inset)) 0;
+  padding: 0.4rem var(--inset);
+  border-block-end: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 1rem;
+  font-weight: 750;
+  letter-spacing: -0.015em;
+}
+
+.day-head .muted {
+  font-size: 0.8rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.week-day > .muted {
+  padding-block: 0.5rem;
 }
 
 /* The campus index: a mark, a name, and what's so of it now */

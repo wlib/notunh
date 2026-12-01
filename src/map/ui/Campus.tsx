@@ -34,6 +34,7 @@ import { minutes, nowMs, walkTo } from "./common.tsx"
 import { Group, MyCourses } from "./Courses.tsx"
 import { DayName, Head, LinkLine, placeNamed } from "./Pages.tsx"
 import { SportsFact } from "./Sports.tsx"
+import { WeekFact } from "./Week.tsx"
 
 const capitalized = (word: string) =>
   word[0].toUpperCase() + word.slice(1)
@@ -330,17 +331,6 @@ const ClubsFact = () =>
     return next
       ? <><Count value={meeting.length} /> meet today · {next.session.start > now ? "next" : "now"} {next.listing.name}{next.session.start > now && <> <ClockTime at={new Date(next.session.start)} /></>}</>
       : <><Counted value={state.listings.value.filter(listing => listing.sessions.length).length} one="activity" other="activities" /> meeting this term</>
-  })
-
-/** What's still on today, and the next of it */
-const WeekFact = () =>
-  r(() => {
-    const now = nowMs()
-    const left = state.todayList.value.filter(event => event.end > now && !state.activityOf(event))
-    const next = left.find(event => event.start > now)
-    return left.length
-      ? <><Counted value={left.length} one="event" other="events" /> left today{next && <> · next <ClockTime at={new Date(next.start)} /></>}</>
-      : "Nothing more today · see the week"
   })
 
 /** Your next class, where you've saved any */

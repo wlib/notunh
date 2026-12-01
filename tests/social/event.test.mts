@@ -1,9 +1,9 @@
 import { test, expect } from "vitest"
 import fc from "fast-check"
 import { readFile } from "node:fs/promises"
-import { type Event, LINGER, isOn, pinPath, placeNames, placeOf, today, upcoming } from "../../src/social/event.mts"
+import { type Event, LINGER, daysFrom, isOn, pinPath, placeNames, placeOf, today, upcoming } from "../../src/social/event.mts"
 import type { Gazetteer } from "../../src/places/gazetteer.mts"
-import { DAY, addDays, dayStart, localDay } from "../../src/shared/time.mts"
+import { DAY, addDays, atClock, dayStart, localDay } from "../../src/shared/time.mts"
 
 // A Wednesday in term, from which the moments here range years either way
 const TODAY = "2026-10-07"
@@ -93,3 +93,39 @@ test("the days to come list each day after today that has something on, in order
     }
   ))
 )
+
+test("a run of days lists every day in order, those with nothing on included, each with what's on it soonest first and nothing else, whatever the day, the hour or the clocks do", () =>
+  fc.assert(fc.property(
+    fc.integer({ min: -1000, max: 1000 }), fc.integer({ min: 0, max: DAY - 1 }), fc.integer({ min: -2, max: 3 }), fc.integer({ min: 0, max: 10 }),
+    fc.array(fc.record({ offset: fc.integer({ min: -3 * DAY, max: 12 * DAY }), length: fc.integer({ min: 0, max: 30 * 3_600_000 }) }), { maxLength: 16 }),
+    (days, ms, from, length, items) => {
+      const now = dayStart(TODAY) + days * DAY + ms
+      const first = addDays(localDay(now), from)
+      const events = items.map(({ offset, length }, i) => event(now + offset, now + offset + length, `e${i}`))
+      const list = daysFrom(events, now, first, length)
+      expect(list.map(({ day }) => day)).toEqual(Array.from({ length }, (_, i) => addDays(first, i)))
+      for (const { day, events: listed } of list) {
+        expect(listed).toEqual(events.filter(item => isOn(item, day, now)).sort((a, b) => a.start - b.start))
+        for (const [j, item] of listed.entries())
+          if (j)
+            expect(item.start).toBeGreaterThanOrEqual(listed[j - 1].start)
+      }
+      // A place's week is the same days, from tomorrow, with nothing on left out
+      expect(upcoming(events, now, length)).toEqual(daysFrom(events, now, addDays(localDay(now), 1), length).filter(({ events }) => events.length > 0))
+    }
+  ))
+)
+
+test("an event across midnight is on both days, and the days the clocks change are each one day, never two or none", () => {
+  // The Sundays of 2026's fall back and 2027's spring forward, 25 and 23 hours long, each with an event late in it
+  for (const [change, hours] of [["2026-11-01", 25], ["2027-03-14", 23]] as const) {
+    const before = addDays(change, -1)
+    expect(dayStart(addDays(change, 1)) - dayStart(change)).toBe(hours * 3_600_000)
+    const late = event(atClock(change, "23:30"), atClock(addDays(change, 1), "00:30"), "late")
+    const early = event(atClock(change, "00:30"), atClock(change, "01:30"), "early")
+    const now = atClock(before, "12:00")
+    const list = daysFrom([late, early], now, before, 4)
+    expect(list.map(({ day }) => day)).toEqual([before, change, addDays(change, 1), addDays(change, 2)])
+    expect(list.map(({ events }) => events.map(({ id }) => id))).toEqual([[], ["early", "late"], ["late"], []])
+  }
+})

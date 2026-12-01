@@ -8,7 +8,7 @@
 import { test, expect } from "vitest"
 import fc from "fast-check"
 import type { Event } from "../../src/social/event.mts"
-import { FOLDS, directory, folded, interestOf, joinOf, recurs, seriesOf } from "../../src/social/series.mts"
+import { FOLDS, directory, folded, forGoing, interestOf, joinOf, leadsOf, recurs, seriesOf } from "../../src/social/series.mts"
 import { NO_SAVES, isFollowed, isSaved, pruned, readSaves, savedId, setOccurrenceSaved, setSeriesFollowed } from "../../src/social/saves.mts"
 import { isPractice } from "../../src/social/sport.mts"
 import { atClock } from "../../src/shared/time.mts"
@@ -105,6 +105,36 @@ test("a list folded drops nothing, keeps each one-off a row, gathers what recurs
     for (const event of rows)
       expect(isYours(event) || !isPractice(event) && !keys.has(seriesOf(event)?.key ?? "")).toBe(true)
   }))
+})
+
+test("a day leads with what's yours, then one-offs, then the next of each kind of what recurs, never a practice not yours, soonest first, and no more than asked", () => {
+  fc.assert(fc.property(fc.shuffledSubarray(LISTS), fc.shuffledSubarray(LISTS.map(({ id }) => id)), fc.integer({ min: -1, max: 26 }), fc.integer({ min: 0, max: 6 }), (listed, yours, days, most) => {
+    const events = [...listed].sort((a, b) => a.start - b.start)
+    const keys = new Set(directory(LISTS, [], at(-1)).map(({ key }) => key))
+    const isYours = (event: Event) => yours.includes(event.id)
+    const leads = leadsOf(events, key => keys.has(key), isYours, at(days), most)
+    const { rows, folds } = folded(events, key => keys.has(key), isYours, at(days))
+    const ranked = [...rows.filter(isYours), ...rows.filter(event => !isYours(event)), ...folds.filter(({ fold }) => fold !== "practice").map(({ next }) => next)]
+    expect(leads).toHaveLength(Math.min(most, ranked.length))
+    expect(new Set(leads).size).toBe(leads.length)
+    for (const [i, event] of leads.entries()) {
+      expect(events).toContain(event)
+      expect(isYours(event) || !isPractice(event)).toBe(true)
+      if (i)
+        expect(event.start).toBeGreaterThanOrEqual(leads[i - 1].start)
+    }
+    // Nothing left out ranks before what's in: what's yours first, then one-offs, then a fold's next
+    const rank = (event: Event) => ranked.indexOf(event)
+    const worst = Math.max(-1, ...leads.map(rank))
+    for (const event of ranked)
+      if (!leads.includes(event))
+        expect(rank(event)).toBeGreaterThan(worst)
+  }))
+})
+
+test("a day's count is everything on it but practices", () => {
+  expect(forGoing(LISTS).map(({ id }) => id)).toEqual(LISTS.filter(event => !isPractice(event)).map(({ id }) => id))
+  expect(forGoing([practice(22), practice(25)])).toEqual([])
 })
 
 test("saving a session saves that one alone, following an activity follows it alone, and each undone is as before", () => {

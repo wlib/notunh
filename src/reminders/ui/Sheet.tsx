@@ -14,7 +14,7 @@
 import { type Read, type Write, r } from "bruh/reactive"
 import type { BruhChild } from "bruh/browser"
 import { HEADS_UP, HEADS_UPS, type Kept, type Queue, type Reminder, firstRide, isTooSoon, pingOf, walkOf, watchOf } from "../reminder.mts"
-import { reminderFor } from "../status.mts"
+import { reminderFor, targetOf } from "../status.mts"
 import { randomBase64Url } from "../../shared/base64url.mts"
 import { cancel, kept, loadKept, lookAgain, prepare, reachable, ready, remind, statusIn, support } from "../../map/state/reminders.mts"
 import { remembered } from "../../shell/state.mts"
@@ -22,7 +22,7 @@ import { now } from "../../shell/lifecycle.mts"
 import { capture } from "../../shell/usage.tsx"
 import { ClockTime, Minutes } from "../../shell/intl.tsx"
 import { Icon } from "../../shell/ui.tsx"
-import { StatusLine, Unreachable } from "./Status.tsx"
+import { StatusLine, Unreachable, settingsOf } from "./Status.tsx"
 
 const isSupported = support()
 
@@ -43,6 +43,13 @@ export type Remindable = {
   isAt?: { says: (reminder: Reminder) => BruhChild, action: string }
 }
 
+/** A reminder kept, as the sheet takes it from a list: the same, its heads-up to change, or it to cancel */
+export const keptAs = (kept: Kept): Remindable => ({
+  target: () => targetOf(kept),
+  plan:   headsUp => r(() => ({ ...kept, headsUp: headsUp.value })),
+  queue:  () => kept.queue
+})
+
 /** The reminder kept for something offered, if any */
 const setFor = (remindable: Remindable) =>
   r(() => {
@@ -50,15 +57,20 @@ const setFor = (remindable: Remindable) =>
     return target === undefined ? undefined : reminderFor(kept.value.values(), target)
   })
 
-/** What a reminder's ping is, in a line: before leaving for the first bus, which it moves with, or the walk, or the way there still to plan */
+/**
+ * What a reminder's ping is, in a line: before leaving for the first bus, which it moves with, or the walk, or the way
+ * there as last planned, or, not planned yet, as where you are isn't known, before you're due there
+ */
 export const Says = ({ reminder }: { reminder: Reminder }) => {
   const ride = firstRide(reminder)
-  const before = <><Minutes value={Math.round(reminder.headsUp / 60)} /> before you leave</>
+  const headsUp = <Minutes value={Math.round(reminder.headsUp / 60)} />
+  const before = <>{headsUp} before you leave</>
   const there = <>, there <ClockTime at={new Date(reminder.end * 1000)} /></>
   return (
-    ride                 ? <>{before} for the <ClockTime at={new Date(ride.expected * 1000)} /> {ride.routeName} at {ride.stopName}. Moves if the bus runs late.</> :
-    reminder.legs.length ? <>{before} at <ClockTime at={new Date(reminder.start * 1000)} /> · <Minutes value={Math.max(1, Math.round(walkOf(reminder) / 60))} /> walk to {reminder.to.name}{there}</> :
-                           <>{before} at <ClockTime at={new Date(reminder.start * 1000)} /> · about <Minutes value={Math.max(1, Math.round((reminder.end - reminder.start) / 60))} /> to {reminder.to.name}{there}</>
+    ride                          ? <>{before} for the <ClockTime at={new Date(ride.expected * 1000)} /> {ride.routeName} at {ride.stopName}. Moves if the bus runs late.</> :
+    reminder.legs.length          ? <>{before} at <ClockTime at={new Date(reminder.start * 1000)} /> · <Minutes value={Math.max(1, Math.round(walkOf(reminder) / 60))} /> walk to {reminder.to.name}{there}</> :
+    reminder.end > reminder.start ? <>{before} at <ClockTime at={new Date(reminder.start * 1000)} /> · about <Minutes value={Math.round((reminder.end - reminder.start) / 60)} /> to {reminder.to.name}{there}</> :
+                                    <>{headsUp} before you're due at {reminder.to.name}, at <ClockTime at={new Date(reminder.end * 1000)} /></>
   )
 }
 
@@ -83,8 +95,8 @@ const HeadsUps = ({ headsUp }: { headsUp: Write<number> }) =>
 const shown = r<Remindable>()
 let dialog: HTMLDialogElement | undefined
 
-/** Opens the sheet for something offered */
-const openFor = (remindable: Remindable) => {
+/** Opens the sheet for something offered, or for a reminder kept (keptAs) */
+export const openSheet = (remindable: Remindable) => {
   shown.value = remindable
   void lookAgain()
   dialog?.showModal()
@@ -137,7 +149,7 @@ const Contents = ({ remindable, set: kept }: { remindable: Remindable, set: Kept
       if (status?.kind === "refused")
         return <StatusLine isWarned><strong>{status.reason}</strong></StatusLine>
       if (reach === "denied")
-        return <StatusLine isWarned><strong>Notifications are off for notunh.</strong> Turn them on in Settings › Notifications › notunh, then come back.</StatusLine>
+        return <StatusLine isWarned><strong>Notifications are off for notunh.</strong> Turn them on in {settingsOf()}, then come back.</StatusLine>
       if (reach !== "push" && reach !== "ask")
         return <Unreachable reach={reach} what="it" />
       if (status?.kind === "pending")
@@ -218,7 +230,7 @@ export const RemindButton = (remindable: Remindable) => {
     if (!ready.value || (!kept && (!reminder || isTooSoon(reminder, now.value / 1000))))
       return null
     return (
-      <button type="button" class="button remind-button" aria-pressed={kept ? "true" : "false"} onclick={() => openFor(remindable)}>
+      <button type="button" class="button remind-button" aria-pressed={kept ? "true" : "false"} onclick={() => openSheet(remindable)}>
         <Icon name="bell" />
         {kept ? <span><ClockTime at={new Date((remindable.isAt ? kept.start : pingOf(kept)) * 1000)} /> reminder</span> : "Remind me"}
       </button>

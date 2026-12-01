@@ -436,6 +436,32 @@ body {
 }
 
 /* What you're due at next: the one poster in the sheet, short enough to leave the list under it in view half up */
+/* The next reminder to ping within 12 hours, under the search, in the poster's blue as it's yours next */
+.reminder-strip {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  inline-size: 100%;
+  min-block-size: var(--tap);
+  padding: 0.6rem 0.85rem;
+  text-align: start;
+}
+
+/* Too small for the poster's arch, which would sit under what it says */
+.reminder-strip::after {
+  content: none;
+}
+
+.reminder-strip strong {
+  font-weight: 700;
+}
+
+.strip-more {
+  flex: none;
+  margin-inline-start: auto;
+  font-weight: 600;
+}
+
 .next {
   display: grid;
   gap: 0.125rem;

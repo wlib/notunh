@@ -6,12 +6,12 @@
 // calendars you've imported, a session you've saved, the next of an activity you follow or an event you're going to,
 // whichever is soonest or under way; then the halls serving or about to, each opening its menu (Campus.tsx); then
 // what's on now and the next few things today (state/today.mts) with the rest of what's yours today in its place among
-// them by its time, washed in gold, the card's own event too, what recurs folded under them by kind, and making an
-// event of your own as the last row. Then the days after today, tomorrow as a card and the rest of the week as tiles,
+// them by its time, washed in gold, the card's own event too, and today's reminders at the time each pings
+// (Reminders.tsx), what recurs folded under them by kind, and making an event of your own as the last row. Then the days after today, tomorrow as a card and the rest of the week as tiles,
 // each opening the week at its day (Week.tsx). Then Yours beyond today, the sooner first (state/courses.mts,
-// state/finals.mts, state/calendars.mts, state/saves.mts), with deadlines and breaks in the next few days, the
-// reminders set on this phone (Remind.tsx) and the trips saved here (state/trip.mts); then plan ahead, three rows and
-// the term. With nothing of yours it's the day's list and the days after. While the search is typed in, its
+// state/finals.mts, state/calendars.mts, state/saves.mts), with deadlines and breaks in the next few days and the
+// trips saved here (state/trip.mts); then plan ahead, three rows and the term. Above it all, under the search, the
+// next reminder to ping within 12 hours, as a strip in the poster's blue, which opens You's list of them. With nothing of yours it's the day's list and the days after. While the search is typed in, its
 // suggestions lie over the page (Search.tsx), which stays as it was beneath them, scrolled and opened as it was, and
 // the sheet the size it was
 
@@ -31,8 +31,7 @@ import { nowMs, walkTo } from "./common.tsx"
 import { DayName, EventLines, EventRow, FinalWhere, Row, placeNamed, sectionPage } from "./Pages.tsx"
 import { DateRow, PlanAhead, dueSoon, finalsSoon } from "./Ahead.tsx"
 import { CampusIndex, DiningSoon } from "./Campus.tsx"
-import { Reminders } from "./Remind.tsx"
-import { currentReminders } from "./Reminders.tsx"
+import { ReminderStrip, todayReminders } from "./Reminders.tsx"
 import { Suggestions, SearchRow, isSearching } from "./Search.tsx"
 import { DaysAhead } from "./Week.tsx"
 
@@ -199,7 +198,7 @@ type YoursNow = ReturnType<typeof yoursNow>
 /**
  * Yours beyond today: your next class where there's none left today, the next thing in your calendars, the sessions
  * you've saved, the next of each activity you follow and the events you're going to, the sooner first, then deadlines
- * and breaks in the next few days, the reminders and the saved trips, as one list, when there's any. What's yours
+ * and breaks in the next few days and the saved trips, as one list, when there's any. Reminders are You's. What's yours
  * today is in the day's own list, in its place
  */
 const Yours = ({ yours }: { yours: YoursNow }) => {
@@ -209,12 +208,11 @@ const Yours = ({ yours }: { yours: YoursNow }) => {
     <ul class="rows" aria-label="Yours">
       {r(() => later.value.map(({ row }) => row()))}
       {r(() => due.value.map(date => <DateRow date={date} />))}
-      <Reminders />
       <Goals />
     </ul>
   return (
     <section class="yours">
-      {r(() => (later.value.length > 0 || state.goals.value.length > 0 || currentReminders.value.length > 0 || due.value.length > 0) && <h2 class="eyebrow">Yours</h2>)}
+      {r(() => (later.value.length > 0 || state.goals.value.length > 0 || due.value.length > 0) && <h2 class="eyebrow">Yours</h2>)}
       {list}
     </section>
   )
@@ -244,7 +242,10 @@ const Today = ({ yours }: { yours: YoursNow }) =>
     // What else is yours today, which has no star, takes its place by its time, but for the card's own, said already
     const on = state.todayList.value.filter(event => event.start <= now && now < event.end)
     const later = state.todayList.value.filter(event => event.start > now)
-    const also = all.filter(item => item !== next && !item.event && isToday(item) && item.start > now).map(({ start, row }) => ({ start, row: row() }))
+    const also = [
+      ...all.filter(item => item !== next && !item.event && isToday(item) && item.start > now).map(({ start, row }) => ({ start, row: row() })),
+      ...todayReminders()
+    ]
     const { serving } = state.dining.value
     return <>
       {next && <Next next={next} />}
@@ -317,6 +318,7 @@ export const Home = () => {
     <SearchRow />
     <div class="home-body">
       <div class="agenda" inert={isSearching} aria-hidden={r(() => isSearching.value ? "true" : undefined)}>
+        <ReminderStrip />
         <Parts />
         <section id="today" class="agenda-part" aria-label="Today">
           <Today yours={yours} />

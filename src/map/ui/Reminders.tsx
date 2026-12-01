@@ -1,8 +1,10 @@
 /** @jsxImportSource bruh/browser */
 
 // Everything this phone reminds you of, in one place: You's Reminders, how this phone stands for them first, then
-// each reminder kept, soonest first, at the time it pings, with what it's for and how it stands, a tap from its trip
-// and ✕ from cancelled; then Asks, the events whose times you marked, which ask "Going?" once their host sets one
+// each reminder kept, soonest first, at the time it pings, with what it's for and how it stands, a tap from its sheet
+// and ✕ from cancelled; then Asks, the events whose times you marked, which ask "Going?" once their host sets one.
+// And on the home: today's in Today at the time each pings, and the next to ping within 12 hours as a strip in the
+// poster's blue, as it's yours next, which opens You
 
 import { r } from "bruh/reactive"
 import type { BruhChild } from "bruh/browser"
@@ -13,7 +15,8 @@ import * as social from "../../social/browser/api.mts"
 import { localDay } from "../../shared/time.mts"
 import { cancel, kept, loadKept, prepare, reachable, ready, statusIn, subscribeAgain } from "../state/reminders.mts"
 import { StatusLine, StatusText, Unreachable } from "../../reminders/ui/Status.tsx"
-import { ClockTime, Counted, Minutes } from "../../shell/intl.tsx"
+import { keptAs, openSheet } from "../../reminders/ui/Sheet.tsx"
+import { ClockTime, Count, Counted, Minutes } from "../../shell/intl.tsx"
 import { Icon } from "../../shell/ui.tsx"
 import { capture } from "../../shell/usage.tsx"
 import { state } from "../state/map.mts"
@@ -61,19 +64,25 @@ const Pinged = ({ reminder }: { reminder: Kept }) => {
   return <><ClockTime at={new Date(at)} /><small><DayName day={localDay(at)} /></small></>
 }
 
-/** A reminder as a row: when it pings, what it's for, and how it gets there or why it won't, a tap from its trip, and ✕ */
-export const ReminderRow = ({ reminder, time }: { reminder: Kept, time?: BruhChild }) =>
+/**
+ * A reminder as a row: when it pings, what it's for, and how it gets there or why it won't, a tap from its sheet, and
+ * ✕; on the home, at its time today, said to be a reminder, with when it gets there
+ */
+export const ReminderRow = ({ reminder, isToday }: { reminder: Kept, isToday?: boolean }) =>
   <Row
     class="reminder"
-    time={time ?? <Pinged reminder={reminder} />}
+    time={isToday ? <ClockTime at={new Date(pingOf(reminder) * 1000)} /> : <Pinged reminder={reminder} />}
     what={`Leave for ${whatOf(reminder)}`}
     sub={r(() => {
       const status = statusIn(reminder.id)
-      return status.kind === "set" ? howOf(reminder) : <StatusText status={status} />
+      return (
+        status.kind !== "set" ? <StatusText status={status} /> :
+        isToday               ? <><Icon name="bell" /> Reminder · there <ClockTime at={new Date(reminder.end * 1000)} /></> :
+                                howOf(reminder)
+      )
     })}
     onclick={() => {
-      void open(reminder)
-      state.go({ kind: "directions" })
+      openSheet(keptAs(reminder))
       capture("reminder_opened")
     }}
     aside={
@@ -136,3 +145,25 @@ export const Asks = () => {
     <ul class="rows" aria-label="Asks">{asks.value.map(pin => <AskRow pin={pin} />)}</ul>
   </section>)
 }
+
+/** Today's reminders still to come, each a row of Today at the time it pings */
+export const todayReminders = () =>
+  currentReminders.value
+    .filter(reminder => localDay(pingOf(reminder) * 1000) === localDay(nowMs()))
+    .map(reminder => ({ start: pingOf(reminder) * 1000, row: <ReminderRow reminder={reminder} isToday /> as BruhChild }))
+
+/** s ahead a reminder still to ping makes the home's strip */
+const STRIP_AHEAD = 12 * 3600
+
+/** The next reminder to ping within 12 hours, under the search in the poster's blue, and how many more there are, which opens You */
+export const ReminderStrip = () =>
+  r(() => {
+    const now = state.now.value
+    const [next, ...more] = currentReminders.value.filter(reminder => pingOf(reminder) > now)
+    return next && pingOf(next) - now <= STRIP_AHEAD &&
+      <button type="button" class="poster reminder-strip" onclick={() => state.go({ kind: "you" })}>
+        <Icon name="bell" />
+        <span class="truncate"><strong><ClockTime at={new Date(pingOf(next) * 1000)} /></strong> leave for {whatOf(next)}</span>
+        <span class="strip-more">{more.length > 0 && <><Count value={more.length} /> more </>}›</span>
+      </button>
+  })

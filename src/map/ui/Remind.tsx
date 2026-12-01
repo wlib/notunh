@@ -3,9 +3,7 @@
 // What each page offers Remind me for, as the one button and sheet take it (src/reminders/ui/Sheet.tsx): the chosen
 // itinerary, whatever its shape, or walking the whole way; an event's visit; a class's, every meeting of it by default
 // (src/reminders/queue.mts), from its section's page or its instructor's; and a place's, by a time asked in the sheet.
-// A visit's needs nothing saved or marked going, and goes by the best way from where you are. And the reminders kept
-// on this phone, rows of Yours on the home, each opening its trip again as its notification's tap does, or cancelled
-// there
+// A visit's needs nothing saved or marked going, and goes by the best way from where you are
 
 import { type Write, r } from "bruh/reactive"
 import { type Itinerary, wayKey } from "../../routing/plan.mts"
@@ -13,35 +11,11 @@ import { type Reminder, reminderOf, unplanned } from "../../reminders/reminder.m
 import { type Resolver, queueOf } from "../../reminders/queue.mts"
 import { type Visit, thereBy } from "../../shared/visit.mts"
 import { hhmm, localDay, nextAt } from "../../shared/time.mts"
-import { cancel, setting, topUp } from "../state/reminders.mts"
-import { capture } from "../../shell/usage.tsx"
-import { Icon } from "../../shell/ui.tsx"
-import { Time } from "./common.tsx"
+import { topUp } from "../state/reminders.mts"
 import { RemindButton } from "../../reminders/ui/Sheet.tsx"
 import { targetOf } from "../../reminders/status.mts"
-import { DayName, Row } from "./Pages.tsx"
-import { currentReminders, open } from "./Reminders.tsx"
+import { DayName } from "./Pages.tsx"
 import { state } from "../state/map.mts"
-
-/** The reminders kept here, as rows of Yours: each a tap from its trip, in directions, or from being cancelled */
-export const Reminders = () =>
-  () => currentReminders.value.map(reminder =>
-    <Row
-      time={<>leave <Time seconds={reminder.start} /></>}
-      what={reminder.visit?.occurrence?.title ?? reminder.to.name}
-      sub={<><Icon name="bell" /> Reminder{reminder.by !== undefined && <> · there by <Time seconds={reminder.by} /></>}{setting.value.has(reminder.id) && " · set once online"}</>}
-      onclick={() => {
-        void open(reminder)
-        state.go({ kind: "directions" })
-        capture("reminder_opened")
-      }}
-      aside={
-        <button type="button" class="clear" aria-label={`Cancel reminder for ${reminder.to.name}`} onclick={() => void cancel(reminder.id)}>
-          <Icon name="close" />
-        </button>
-      }
-    />
-  )
 
 /** Where a visit is on the map, for a class's queue to keep, as the service worker can't look it up */
 const locate = (visit: Visit) =>

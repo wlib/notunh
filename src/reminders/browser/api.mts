@@ -9,6 +9,6 @@ import { api } from "#api"
 export const key = async () =>
   fromBase64Url((await api.pushKey()).key)
 
-/** Has the Worker forget the device and its reminders, as when pushes no longer reach the phone; one it can't reach is left, as the device's watches run out anyway */
+/** Has the Worker forget the device and its reminders, as when pushes no longer reach the phone, and whether it heard */
 export const forget = () =>
-  api.forgetDevice().catch(() => {})
+  api.forgetDevice().then(() => true, () => false)

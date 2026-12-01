@@ -14,7 +14,7 @@ import { type Subscription, SHIFT } from "../../reminders/watch.mts"
 import { type Locate, type Resolver, toppedUp } from "../../reminders/queue.mts"
 import * as api from "../../reminders/browser/api.mts"
 import { type Ready, prepare as preparePush, subscribe, subscribed } from "../../reminders/browser/push.mts"
-import { cancelled, deviceKept, dismissed, reconciled, reminders, set, sync } from "../../reminders/browser/store.mts"
+import { cancelled, deviceKept, dismissed, forgotten, proposedAgain, reconciled, reminders, set, sync } from "../../reminders/browser/store.mts"
 import { moveOn } from "../../reminders/browser/sync.mts"
 
 export { support } from "../../reminders/browser/push.mts"
@@ -41,20 +41,20 @@ const told = (subscription?: Subscription) =>
 /**
  * Catches the Worker up on what it hasn't answered, with the subscription the browser holds, as the Worker may have
  * none. A class reminder past its visit unheard goes on to its next first, and reminders long gone are dropped, as
- * the Worker's watches of them are over. Reminders pushes no longer reach are dropped on both sides, the Worker told
- * while any are kept; the device itself stays, as it's also what pins and marks are made as
+ * the Worker's watches of them are over. Where pushes no longer reach the phone, the Worker forgets the device while
+ * it holds any watch, as its pushes would fail, and the reminders stay, shown as won't arrive; the device itself
+ * stays, as it's also what pins and marks are made as. Once pushes reach it again, each reminder still ahead that the
+ * Worker holds nothing of is proposed again
  */
 const catchUp = async () => {
   const now = Date.now() / 1000
-  const { device, reminders: before } = await reminders.read()
+  const { device, reminders: before, queue } = await reminders.read()
   if (!device)
     return
   const subscription = await subscribed()
   if (!subscription) {
-    if (Object.keys(before).length) {
-      await api.forget()
-      await reminders.edit(doc => ({ ...doc, reminders: {}, held: {}, queue: { ...doc.queue, pending: {}, refused: {} } }))
-    }
+    if (Object.keys(queue.state).length && await api.forget())
+      await reminders.edit(forgotten)
     return
   }
   for (const { id, queue } of Object.values(before))
@@ -62,7 +62,7 @@ const catchUp = async () => {
       await moveOn(id, now)
   await reminders.edit(doc => {
     const isCurrent = ([id]: [string, unknown]) => !Object.hasOwn(doc.reminders, id) || doc.reminders[id].start >= now - KEPT
-    return reconciled(Object.entries(doc.reminders).every(isCurrent) ? doc : { ...doc, reminders: Object.fromEntries(Object.entries(doc.reminders).filter(isCurrent)), held: Object.fromEntries(Object.entries(doc.held).filter(isCurrent)) })
+    return proposedAgain(reconciled(Object.entries(doc.reminders).every(isCurrent) ? doc : { ...doc, reminders: Object.fromEntries(Object.entries(doc.reminders).filter(isCurrent)), held: Object.fromEntries(Object.entries(doc.held).filter(isCurrent)) }), now)
   })
   await told(subscription)
 }

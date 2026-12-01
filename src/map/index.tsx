@@ -11,6 +11,7 @@ import { AppTitle } from "../shell/ui.tsx"
 import { Home } from "./ui/Home.tsx"
 import { topUpClasses } from "./ui/Remind.tsx"
 import { open as openReminder } from "./ui/Reminders.tsx"
+import { RemindSheet } from "../reminders/ui/Sheet.tsx"
 import { PageView, Toast, placeNamed } from "./ui/Pages.tsx"
 import { Status } from "./ui/Buses.tsx"
 import { isAsked, refreshVerified } from "./ui/You.tsx"
@@ -86,6 +87,7 @@ mount(document.getElementById("app")!, () => {
       {header}
       {body}
       <Toast />
+      <RemindSheet />
     </aside>
   return [mapElement, panel]
 })

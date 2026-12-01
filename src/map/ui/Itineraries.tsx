@@ -11,7 +11,8 @@ import { Icon } from "../../shell/ui.tsx"
 import { RouteBadge, StopLink, Time, minutes, route } from "./common.tsx"
 import { state } from "../state/map.mts"
 import { capture } from "../../shell/usage.tsx"
-import { Remind } from "./Remind.tsx"
+import { RemindTrip } from "./Remind.tsx"
+import { lastHeadsUp } from "../../reminders/ui/Sheet.tsx"
 import { parkingFor } from "./Parking.tsx"
 import { LinkLine } from "./Pages.tsx"
 import { Escort } from "./Phones.tsx"
@@ -92,13 +93,16 @@ const Steps = ({ itinerary }: { itinerary: Itinerary }) =>
     })}
   </ol>
 
-/** When to leave: how soon, or with a time to get there by, when, and when it gets there */
+/**
+ * When to leave: how soon, now once it's within the heads-up, when there's no more to remind of, or with a time to
+ * get there by, when, and when it gets there
+ */
 const Leave = ({ itinerary: { start, end } }: { itinerary: Itinerary }) =>
   () => {
     const wait = start - state.now.value
     return (
       state.by.value !== undefined ? <>Leave at <Time seconds={start} /> · arrives <Time seconds={end} /></> :
-      wait < 60                    ? "Leave now" :
+      wait <= lastHeadsUp.value    ? "Leave now" :
       wait < 3600                  ? <>Leave in <Minutes value={minutes(wait)} /></> :
                                      <>Leave at <Time seconds={start} /></>
     )
@@ -170,7 +174,7 @@ const WayCard = ({ departures }: { departures: Itinerary[] }) => {
         </div>
       }
       {() => isSelected.value && <Steps itinerary={shown.value} />}
-      {() => isSelected.value && <Remind itinerary={shown.value} />}
+      {() => isSelected.value && <div class="remind"><RemindTrip itinerary={shown.value} /></div>}
     </li>
   )
 }
@@ -197,7 +201,7 @@ const WalkOption = ({ first }: { first: boolean }) =>
           {state.itineraries.value.length ? "Or walk" : "Walk"} <Minutes value={option.minutes} /> · <Distance meters={option.meters} />
           {() => state.by.value !== undefined && state.itinerary.value && isSelected.value && <> · leave <Time seconds={state.itinerary.value.start} /></>}
         </button>
-        {() => isSelected.value && state.itinerary.value && <Remind itinerary={state.itinerary.value} />}
+        {() => isSelected.value && state.itinerary.value && <div class="remind"><RemindTrip itinerary={state.itinerary.value} /></div>}
       </>
   }
 

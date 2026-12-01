@@ -8,10 +8,9 @@
 
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { test as base, expect, type BrowserContext, type Page } from "@playwright/test"
-import { type Fixture, open, startFixture, synced } from "./fixture.mts"
-import { type Command, type Watches, WAKE_VERSION, commanded, pushOf } from "../../src/reminders/watch.mts"
-import { type Decided, type Sent as Proposed, decide } from "bruh/propose"
+import { test as base, expect, type BrowserContext, type Locator, type Page } from "@playwright/test"
+import { type Commanded, type Fixture, open, shoot, startFixture, stubReminders, synced } from "./fixture.mts"
+import { WAKE_VERSION, pushOf } from "../../src/reminders/watch.mts"
 import type { Kept } from "../../src/reminders/reminder.mts"
 import { type FeedData, arrivalTime, isServiceActive, serviceDayStart } from "../../src/transit/feed.mts"
 import { buildOf } from "../../src/shell/manifest.mts"
@@ -79,40 +78,12 @@ const oftenOf = (dist: string) => {
   return { from: from.name, to: feed.stops[farthest].name, at: new Date(serviceDayStart(day) + (busiest - 600) * 1000) }
 }
 
-const KEY = "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8"
-
-/** A watch set or cancelled with the Worker (the reminders procedure, worker/api.mts): which, the reminder it's of, what it was set with, and the device's credential */
-type Sent = { name: "set" | "cancel", id: string, body?: { subscription: unknown, watch: Record<string, unknown> }, secret?: string }
-
 /** The page on the map at a fixed time, with the Worker stubbed and what it's asked recorded, and the service worker's notifications recorded as shown */
 const setUp = async (page: Page, context: BrowserContext, fixture: Fixture, at: Date) => {
   await page.clock.setFixedTime(at)
   // Headless Chromium has no push service to subscribe with and denies notifications whatever's granted, which a map
   // that loads would take as pushes no longer reaching it
-  await context.addInitScript(() => {
-    Object.defineProperty(Notification, "permission", { get: () => "granted" })
-    const subscription = {
-      toJSON: () => ({ endpoint: "https://fcm.googleapis.com/fcm/send/stub", keys: { p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6", auth: "BTBZMqHH6r4Tts7J_aSIgg" } })
-    } as unknown as PushSubscription
-    PushManager.prototype.subscribe = async () => subscription
-    PushManager.prototype.getSubscription = async () => subscription
-  })
-  const sent: Sent[] = []
-  await context.route("**/api/pushKey", route => route.fulfill({ json: { key: KEY } }))
-  // The device's Reminders object, taking every watch it's told, each once
-  let object: Decided<Watches> = { state: {}, v: Date.now(), proposers: {} }
-  await context.route("**/api/reminders", async route => {
-    const [proposed, subscription] = route.request().postDataJSON() as [Proposed<Command>, unknown]
-    const secret = route.request().headers().authorization
-    const { decided, answer, accepted } = decide(object, secret?.match(/^Bearer ([\w-]+)\./)?.[1] ?? "", proposed, (watches: Watches, command: Command) => ({ state: commanded(watches, command) }), { pending: 32, bytes: 4096 })
-    object = decided
-    for (const command of accepted)
-      sent.push(command.kind === "set"
-        ? { name: "set", id: command.id, body: { subscription, watch: command.watch }, secret }
-        : { name: "cancel", id: command.id, secret })
-    await route.fulfill({ json: answer })
-  })
-  await context.route("**/api/forgetDevice", route => route.fulfill({ status: 204 }))
+  const { sent } = await stubReminders(context)
 
   const cdp = await context.newCDPSession(page)
   await cdp.send("ServiceWorker.enable")
@@ -157,8 +128,29 @@ const setUp = async (page: Page, context: BrowserContext, fixture: Fixture, at: 
 const liveAsked = (page: Page) =>
   page.waitForEvent("requestfailed", { predicate: request => request.url().includes("umoiq") })
 
-const idOf = ({ id }: Sent) =>
+const idOf = ({ id }: Commanded) =>
   id!
+
+/** Remind me's one sheet */
+const sheetOf = (page: Page) =>
+  page.getByRole("dialog", { name: "Remind me" })
+
+/** Sets a reminder from Remind me, within a part of the page or anywhere on it, at a heads-up if one's asked, and waits for the sheet to close */
+const remindFrom = async (page: Page, within: Page | Locator = page, headsUp?: string, shot?: string) => {
+  await within.getByRole("button", { name: "Remind me", exact: true }).click()
+  const sheet = sheetOf(page)
+  await expect(sheet).toBeVisible()
+  if (headsUp)
+    await sheet.getByRole("group", { name: "Heads-up" }).getByRole("button", { name: headsUp }).click()
+  if (shot)
+    await shoot(page, shot)
+  await sheet.getByRole("button", { name: /^Remind me at / }).click()
+  await expect(sheet).toBeHidden()
+}
+
+/** Remind me once a reminder's set: its ping time, pressed */
+const setButton = (within: Page | Locator) =>
+  within.getByRole("button", { name: / reminder$/ })
 
 test("a reminder set from an itinerary asks the Worker only to watch the first bus, a tap on its notification opens the trip again without a watch to replace, its push shows when to leave, and once told or past it's not planned again", async ({ page, context, fixture }) => {
   // Four loads of the map, each planning the trip again, with the waits between
@@ -167,9 +159,8 @@ test("a reminder set from an itinerary asks the Worker only to watch the first b
   const { sent, puts, kept, record, push, plan } = await setUp(page, context, fixture, ride.at)
   await plan(ride.from, ride.to)
   await page.locator(".itinerary-summary").first().click()
-  await page.getByRole("combobox", { name: "Heads-up before leaving" }).selectOption("300")
-  await page.getByRole("button", { name: "Remind me" }).click()
-  await expect(page.getByText("Reminder set")).toBeVisible()
+  await remindFrom(page, page, "5 min", "sheet-trip")
+  await expect(setButton(page)).toHaveAttribute("aria-pressed", "true")
 
   // The Worker hears of the first bus's run, its scheduled time, and the lead: nothing of where the trip goes, which
   // the phone keeps whole
@@ -198,7 +189,7 @@ test("a reminder set from an itinerary asks the Worker only to watch the first b
   await expect(page.getByPlaceholder("Where to?")).toHaveValue(ride.to)
   await expect(page).toHaveURL(`${fixture.origin}/map/directions`)
   await asked
-  await expect(page.getByText("Reminder set")).toBeVisible()
+  await expect(setButton(page)).toBeVisible()
   expect(puts()).toHaveLength(1)
 
   // The Worker wakes the phone with what it foretells of the bus, and the service worker words it from the reminder it
@@ -232,12 +223,14 @@ test("a reminder set from an itinerary asks the Worker only to watch the first b
   asked = liveAsked(page)
   await page.goto(`${fixture.origin}/map/?reminder=${encodeURIComponent(id)}`)
   await asked
-  await expect(page.getByText("Reminder set")).toBeVisible()
+  await expect(setButton(page)).toBeVisible()
   expect(puts()).toHaveLength(1)
 
-  // Cancelling it tells the Worker, by the device's secret, and the phone keeps nothing of it once the Worker's heard
-  await page.getByRole("button", { name: "Cancel", exact: true }).click()
-  await expect(page.getByRole("button", { name: "Remind me" })).toBeVisible()
+  // Cancelling it from its sheet tells the Worker, by the device's secret, and the phone keeps nothing of it once
+  // the Worker's heard
+  await setButton(page).click()
+  await sheetOf(page).getByRole("button", { name: "Cancel reminder" }).click()
+  await expect(page.getByRole("button", { name: "Remind me", exact: true })).toBeVisible()
   await expect.poll(() => sent.filter(({ name }) => name === "cancel").length).toBe(1)
   expect(sent.at(-1)).toMatchObject({ name: "cancel", id: puts()[0].id, secret: puts()[0].secret })
   await expect.poll(kept).toEqual([])
@@ -259,8 +252,8 @@ test("a later departure of the same way, tapped under its card, is the one chose
   await expect(summary).toBeFocused()
   await expect(card.getByRole("button", { name: `Leave at ${leave}`, exact: true })).toHaveCount(0)
 
-  await card.getByRole("button", { name: "Remind me" }).click()
-  await expect(card.getByText("Reminder set")).toBeVisible()
+  await remindFrom(page, card)
+  await expect(setButton(card)).toBeVisible()
   expect(puts()).toHaveLength(1)
   const [reminder] = await kept()
   expect(clockOf(reminder.start * 1000)).toBe(leave)
@@ -279,8 +272,8 @@ test("a trip to be there by a time leaves as late as makes it, its reminder keep
   await expect(page.getByRole("button", { name: "Arrive by" })).toHaveAttribute("aria-pressed", "true")
   await expect(leaveNow).toHaveText(/^Leave at .+ · arrives .+$/)
   await page.locator(".itinerary-summary").first().click()
-  await page.getByRole("button", { name: "Remind me" }).click()
-  await expect(page.getByText("Reminder set")).toBeVisible()
+  await remindFrom(page)
+  await expect(setButton(page)).toBeVisible()
   expect(puts()).toHaveLength(1)
   expect(Object.keys(puts()[0].body!.watch).sort()).toEqual(["at", "lead", "run"])
   const [reminder] = await kept()
@@ -312,8 +305,8 @@ test("a reminder set is a row of Yours on the home, where a tap opens its trip a
   await plan(ride.from, ride.to)
   await expect(listed).toHaveCount(0)
   await page.locator(".itinerary-summary").first().click()
-  await page.getByRole("button", { name: "Remind me" }).click()
-  await expect(page.getByText("Reminder set")).toBeVisible()
+  await remindFrom(page)
+  await expect(setButton(page)).toBeVisible()
   expect(puts()).toHaveLength(1)
 
   // Listed on the home, where opening it brings the trip back, its reminder shown set
@@ -322,7 +315,7 @@ test("a reminder set is a row of Yours on the home, where a tap opens its trip a
   await expect(listed).toBeVisible()
   await listed.click()
   await expect(page.getByPlaceholder("Where to?")).toHaveValue(ride.to)
-  await expect(page.getByText("Reminder set")).toBeVisible()
+  await expect(setButton(page)).toBeVisible()
 
   // Cancelled from the list, it's gone from it and from the trip, and the Worker is told
   await back()
@@ -354,8 +347,8 @@ test("walking the whole way can be reminded of too, which the Worker watches as 
   await page.getByLabel("Arrive by").dispatchEvent("change")
   await page.locator(".walk-option").click()
   await expect(page.locator(".walk-option")).toHaveText(/leave/)
-  await page.getByRole("button", { name: "Remind me" }).click()
-  await expect(page.getByText("Reminder set")).toBeVisible()
+  await remindFrom(page)
+  await expect(setButton(page)).toBeVisible()
   expect(puts()).toHaveLength(1)
   const { watch } = puts()[0].body!
   expect(Object.keys(watch).sort()).toEqual(["at", "lead"])

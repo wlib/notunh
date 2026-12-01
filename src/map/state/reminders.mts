@@ -101,7 +101,7 @@ window.addEventListener("visibilitychange", () => {
 /**
  * Sets a reminder, given what's ready, which a tap's handler must call straight away for iOS to ask for permission:
  * kept here with its watch for the Worker, then sent. A class's comes with its queue (queueOf). Rejects only for one
- * that can't be kept or the Worker refuses, which takes it away again
+ * that can't be kept or the Worker refuses, which takes it away again, with the Worker's reason as the error's cause
  */
 export const remind = async (ready: Ready, reminder: Reminder, queue?: Queue) => {
   const subscription = await subscribe(ready)
@@ -111,7 +111,7 @@ export const remind = async (ready: Ready, reminder: Reminder, queue?: Queue) =>
   const refusal = (await told(subscription))?.refused[id]
   if (refusal) {
     await reminders.edit(doc => dismissed(doc, id))
-    throw new Error(`The reminder wasn't set: ${refusal.reason}`)
+    throw new Error(`The reminder wasn't set: ${refusal.reason}`, { cause: refusal.reason })
   }
 }
 

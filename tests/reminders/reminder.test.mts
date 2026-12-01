@@ -181,7 +181,7 @@ test("bus in 10 min, 8 min walk, 1 min band: the phone wakes at least the heads-
     return leave - wake
   })
   // Default: the 8 min walk and 5 min heads-up, to the half minute; 2 min: no later than 2 min before leaving
-  expect(wakes).toEqual([120, 300, 600, 900].map(headsUp => Math.ceil((walk + headsUp) / 30) * 30 - walk))
+  expect(wakes).toEqual([120, 300, 600].map(headsUp => Math.ceil((walk + headsUp) / 30) * 30 - walk))
   expect(isTooSoon({ start: NOW + 600 + HEADS_UP + TOO_SOON + 1, headsUp: HEADS_UP }, NOW)).toBe(false)
 })
 

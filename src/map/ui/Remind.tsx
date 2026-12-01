@@ -8,7 +8,7 @@
 // home, each opening its trip again as its notification's tap does, or cancelled there
 
 import { type Write, r } from "bruh/reactive"
-import type { Itinerary } from "../../routing/plan.mts"
+import { type Itinerary, wayKey } from "../../routing/plan.mts"
 import { HEADS_UP, HEADS_UPS, type Reminder, isTooSoon, reminderOf, unplanned } from "../../reminders/reminder.mts"
 import { type Resolver, queueOf } from "../../reminders/queue.mts"
 import { OFFSETS, type Visit, isSameOccasion, thereBy } from "../../shared/visit.mts"
@@ -18,6 +18,8 @@ import { ClockTime, Minutes, minutesText } from "../../shell/intl.tsx"
 import { capture } from "../../shell/usage.tsx"
 import { Icon } from "../../shell/ui.tsx"
 import { Time } from "./common.tsx"
+import { RemindButton } from "../../reminders/ui/Sheet.tsx"
+import { targetOf } from "../../reminders/status.mts"
 import { Row } from "./Pages.tsx"
 import { currentReminders, open } from "./Reminders.tsx"
 import { state } from "../state/map.mts"
@@ -79,6 +81,13 @@ const reminderFor = (visit: Visit, headsUp: number): Reminder | undefined => {
     return reminderOf(state.feed.peek(), way, "", state.now.peek(), { headsUp, by: thereBy(visit) / 1000, visit })
   return to && unplanned("", { ...to, name: "Your location", isYou: true }, { visit, to }, 0, headsUp)
 }
+
+/** Remind me for an itinerary chosen, whatever its shape, or for walking the whole way: when to leave for it, by any time asked */
+export const RemindTrip = ({ itinerary }: { itinerary: Itinerary }) =>
+  <RemindButton
+    target={() => targetOf({ way: wayKey(itinerary) })}
+    plan={headsUp => r(() => reminderOf(state.feed.value, itinerary, "", state.now.peek(), { headsUp: headsUp.value, by: state.by.value }))}
+  />
 
 export const Remind = (props: { itinerary: Itinerary } | VisitProps) => {
   if (isSupported === "none")

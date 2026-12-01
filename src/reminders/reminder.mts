@@ -83,9 +83,9 @@ export type Queue = v.InferOutput<typeof Queue>
 export const Kept = v.object({ ...Reminder.entries, last: v.optional(Wake), queue: v.optional(Queue) })
 export type Kept = v.InferOutput<typeof Kept>
 
-/** s, the heads-up before you have to leave, as a reminder is by default, and the ones to choose from */
+/** s, the heads-up before you have to leave, as a reminder is by default, and the ones to choose from; one kept from before may be another */
 export const HEADS_UP = 300
-export const HEADS_UPS = [120, 300, 600, 900]
+export const HEADS_UPS = [120, 300, 600]
 /** s, the least and most a watch wakes the phone before its time */
 export const MIN_LEAD = 60
 export const MAX_LEAD = 3600

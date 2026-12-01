@@ -49,7 +49,7 @@ import { ClockRange, ClockTime, Count, Counted, Day, DayRange, List, Minutes, We
 import { capture } from "../../shell/usage.tsx"
 import { Icon } from "../../shell/ui.tsx"
 import { minutes, nowMs, walkTo } from "./common.tsx"
-import { ArrivalOffset, Remind } from "./Remind.tsx"
+import { Remind, RemindVisit } from "./Remind.tsx"
 import { AreaPageView, ParkingView, parkingFor } from "./Parking.tsx"
 import { Group } from "./Courses.tsx"
 import { ProgramView, ProgramsLine } from "./Program.tsx"
@@ -500,23 +500,24 @@ const PersonView = ({ courses, person }: { courses: Courses, person: Person }) =
 }
 
 /**
- * What a page offers for the visit it leads with: when to be there, Directions with when to leave for that, whatever
- * else goes beside it, and Remind, which shares the offset
+ * What a page offers for the visit it leads with: Directions with when to leave to be there at its start, then Remind
+ * me and whatever else goes beside it
  */
-const VisitActions = ({ visit, offset, what, children }: { visit: Visit, offset: Write<number>, what: string, children?: BruhChild }) =>
+const VisitActions = ({ visit, what, remind, children }: { visit: Visit, what: string, remind: BruhChild, children?: BruhChild }) =>
   <>
-    <ArrivalOffset offset={offset} at={visit.arriveBy} />
     <div class="view-actions">
-      <button type="button" class="button primary" onclick={() => directions({ ...visit, offset: offset.peek() }, what)}>
+      <button type="button" class="button primary" onclick={() => directions(visit, what)}>
         Directions{r(() => {
           const walk = walkTo(placeNamed(visit.destination.place))
-          const leave = walk === undefined ? undefined : thereBy({ ...visit, offset: offset.value }) - walk * 1000
+          const leave = walk === undefined ? undefined : thereBy(visit) - walk * 1000
           return leave !== undefined && leave > nowMs() && <> · leave <ClockTime at={new Date(leave)} /></>
         })}
       </button>
+    </div>
+    <div class="view-actions">
+      {remind}
       {children}
     </div>
-    <Remind visit={visit} offset={offset} />
   </>
 
 /** A person's next class: when, where, and what to do about getting there */
@@ -528,7 +529,7 @@ const NextClass = ({ next, offset }: { next: CourseEvent & { section: Section },
       {/* bruh has no relative time element: "in" is said here, and the minutes are its number's */}
       <p class="view-when"><When {...next} />{minutesAway < 60 && <span class="muted"> · in <Minutes value={Math.max(1, minutesAway)} /></span>}</p>
       <Facts where={next.where} place={next.place} extra={codeOf(next.section)} />
-      {visit && <VisitActions visit={visit} offset={offset} what={codeOf(next.section)} />}
+      {visit && <VisitActions visit={visit} what={codeOf(next.section)} remind={<Remind visit={visit} offset={offset} />} />}
     </>
   )
 }
@@ -948,7 +949,7 @@ const ScheduledNow = ({ name }: { name: string }) =>
   })
 
 /**
- * An event: when and where, Directions and Remind for getting there by its start, and for one made here, its
+ * An event: when and where, Directions and Remind me for getting there by its start, and for one made here, its
  * description, Going, the times to pick while its time is unset, its story to share, and editing, deleting or
  * reporting it; for UNH's, where it's from, as a line in the foot; for a game played, the sport and who against as
  * its title, then its final score, and nothing to save, add or get there by
@@ -958,7 +959,6 @@ const EventView = ({ id }: { id: string }) => {
   const series = slugIn(id)
   const found = r<Event | Pin | null | undefined>(known.get(id) ?? listedEvent(id))
   const problem = r<string>()
-  const offset = r(0)
   /** What the Worker says of the pin now, shown and kept; none for one gone */
   const told = (pin: Pin | undefined) => {
     found.value = pin ?? null
@@ -1014,7 +1014,7 @@ const EventView = ({ id }: { id: string }) => {
         {event.left !== undefined && <p class="view-facts"><SpotsLeft event={event} /></p>}
         {isAsked && <p class="ask" role="status">{askOf(pin).title}</p>}
         {visit
-          ? <VisitActions visit={visit} offset={offset} what={event.title}>{actions}</VisitActions>
+          ? <VisitActions visit={visit} what={event.title} remind={<RemindVisit visit={visit} />}>{actions}</VisitActions>
           : <div class="view-actions">{actions}</div>}
         {pin?.description && <p class="view-body">{pin.description}</p>}
         {pin && unset && <Times pin={pin} act={act} />}

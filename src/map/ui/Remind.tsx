@@ -89,6 +89,13 @@ export const RemindTrip = ({ itinerary }: { itinerary: Itinerary }) =>
     plan={headsUp => r(() => reminderOf(state.feed.value, itinerary, "", state.now.peek(), { headsUp: headsUp.value, by: state.by.value }))}
   />
 
+/** Remind me for a visit, an event's, with nothing saved or marked going: by the best way from where you are, there at its start */
+export const RemindVisit = ({ visit }: { visit: Visit }) =>
+  <RemindButton
+    target={() => targetOf({ way: "", visit })}
+    plan={headsUp => r(() => reminderFor(visit, headsUp.value))}
+  />
+
 export const Remind = (props: { itinerary: Itinerary } | VisitProps) => {
   if (isSupported === "none")
     return null

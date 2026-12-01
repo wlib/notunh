@@ -205,6 +205,25 @@ test("an event of times to pick keeps them earliest first, spans them, takes mar
   expect(await (await bo.call("setGoing", pin.id, true)).json()).toMatchObject({ going: 1, isGoing: true })
 })
 
+test("a device's asks are the pins whose times it marked, soonest first, until each has its time set or is unmarked", async () => {
+  const { host, people: [bo, cy], pin, device, nobody } = await picking(3, 2)
+  const later = await made(host, { times: timesOf(3).map(({ start, end }) => ({ start: start + 86_400_000, end: end + 86_400_000 })) })
+  const asks = async (who: Device) => (await (await who.call("asks")).json() as Pin[]).map(({ id, marked }) => ({ id, marked }))
+  expect(await asks(bo)).toEqual([])
+  await mark(bo, later, 0, true)
+  await mark(bo, pin, 2, true)
+  await mark(bo, pin, 1, true)
+  await mark(cy, later, 1, true)
+  expect(await asks(bo)).toEqual([{ id: pin.id, marked: [1, 2] }, { id: later.id, marked: [0] }])
+  expect(await asks(cy)).toEqual([{ id: later.id, marked: [1] }])
+  // Set, it's an ordinary event, and unmarked, it's no ask
+  await setTime(host, pin, 2)
+  await mark(bo, later, 0, false)
+  expect(await asks(bo)).toEqual([])
+  expect(await asks(device("nobody"))).toEqual([])
+  expect(await (await nobody("asks")).json()).toEqual([])
+})
+
 /** What a device does to an event while its time is to pick: marks or unmarks a time, or tries to go */
 const Step = fc.record({ who: fc.nat(3), kind: fc.constantFrom("mark", "unmark", "go"), time: fc.nat(2) })
 

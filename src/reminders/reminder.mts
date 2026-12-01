@@ -119,6 +119,10 @@ export const leadTime = ({ walk, isLive, headsUp }: { walk: number, isLive: bool
 export const isTooSoon = ({ start, headsUp }: Pick<Reminder, "start" | "headsUp">, now: number) =>
   start - now <= headsUp + TOO_SOON
 
+/** Epoch seconds the phone is pinged, as planned: the heads-up before leaving */
+export const pingOf = ({ start, headsUp }: Pick<Reminder, "start" | "headsUp">) =>
+  start - headsUp
+
 /** Whether a kept reminder is still one to show: of a trip not yet over */
 export const isCurrent = ({ end }: Pick<Kept, "end">, now: number) =>
   end > now

@@ -9,7 +9,7 @@
 
 import { type Write, r } from "bruh/reactive"
 import type { Itinerary } from "../../routing/plan.mts"
-import { HEADS_UP, HEADS_UPS, type Kept, type Reminder, isCurrent, isTooSoon, reminderOf, unplanned } from "../../reminders/reminder.mts"
+import { HEADS_UP, HEADS_UPS, type Reminder, isTooSoon, reminderOf, unplanned } from "../../reminders/reminder.mts"
 import { type Resolver, queueOf } from "../../reminders/queue.mts"
 import { OFFSETS, type Visit, isSameOccasion, thereBy } from "../../shared/visit.mts"
 import { randomBase64Url } from "../../shared/base64url.mts"
@@ -19,23 +19,10 @@ import { capture } from "../../shell/usage.tsx"
 import { Icon } from "../../shell/ui.tsx"
 import { Time } from "./common.tsx"
 import { Row } from "./Pages.tsx"
+import { currentReminders, open } from "./Reminders.tsx"
 import { state } from "../state/map.mts"
 
 const isSupported = support()
-
-/** Brings a reminder's trip back, as a notification's tap does: from where you are if it was, by its time, its way chosen */
-export const open = async (reminder: Kept) => {
-  if (reminder.from.isYou)
-    state.fromYou()
-  else
-    state.from.value = reminder.from
-  state.by.value = reminder.by
-  await state.directTo(reminder.to)
-  state.selected.value = reminder.way
-}
-
-/** The reminders kept here whose trips are still to come, soonest first */
-export const currentReminders = r(() => [...kept.value.values()].filter(reminder => isCurrent(reminder, state.now.value)).sort((a, b) => a.start - b.start))
 
 /** The reminders kept here, as rows of Yours: each a tap from its trip, in directions, or from being cancelled */
 export const Reminders = () =>

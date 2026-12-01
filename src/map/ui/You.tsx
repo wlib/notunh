@@ -1,6 +1,7 @@
 /** @jsxImportSource bruh/browser */
 
-// You, a page from the button in the search: what's yours, and who this device is to the Worker. My courses, the
+// You, a page from the button in the search: what's yours, and who this device is to the Worker. Your reminders and
+// the events that ask you "Going?" (Reminders.tsx), first. My courses, the
 // sections saved as a week and a list (Courses.tsx); My calendar, the calendars imported here (Calendars.tsx); a UNH email, verified by a code, which lets you list events on
 // everyone's map, and gets your things back on a device that's lost them; and your devices, linked by a code one
 // shows and another approves, which shares one identity, and your things (src/shell/sync.mts), between them. A code
@@ -19,6 +20,7 @@ import { MyCourses } from "./Courses.tsx"
 import { nowMs } from "./common.tsx"
 import { ActivityRow } from "./Explore.tsx"
 import { EventRow, Head } from "./Pages.tsx"
+import { Asks, YourReminders } from "./Reminders.tsx"
 
 /** The UNH address verified for this device's person, null for none, or undefined till the Worker's said */
 export const verified = r<string | null | undefined>(undefined)
@@ -226,7 +228,6 @@ const Email = () => {
   )
 }
 
-/** You: this device, your courses, your calendars, your UNH email, and your devices */
 /** The sessions you've saved still to come, soonest first, and the activities you follow, when there are any */
 const Saved = () =>
   r(() => {
@@ -244,9 +245,12 @@ const Saved = () =>
     </>
   })
 
+/** You: this device, your reminders and asks, what you've saved, your courses, your calendars, your UNH email, and your devices */
 export const YouView = () => <>
   <Head title="You" />
   <p class="view-facts">{() => verified.value ? <>This device · <strong>{verified.value}</strong></> : "This device · no account"}</p>
+  <YourReminders />
+  <Asks />
   <Saved />
   <MyCourses />
   <MyCalendar />

@@ -3,18 +3,17 @@
 // all one device's. Reads that need no device are asked as none where there's none yet, so the pin page works for
 // anyone with the link. A refusal a person can expect, as "Full" or a wrong code, is the procedure's value,
 // `{ refused }`, and any other a Refused (bruh/rpc), each with the Worker's own words, which the UI shows as they are.
-// A mark comes with the phone's push subscription where it can have one, so the host setting that time asks it
-// "Going?" (src/social/ask.mts). The rooms' bookings are read as a route of their own, shared at the edge, as a
+// A mark comes with the phone's push subscription where it can have one, subscribed as reminders are
+// (src/reminders/browser/push.mts), so the host setting that time asks it "Going?" (src/social/ask.mts). The rooms' bookings are read as a route of their own, shared at the edge, as a
 // verified device is told their titles (worker/rooms.mts), and the finals, which only a verified device is told
 // (worker/finals.mts)
 
-import { subscribe } from "send-push/client"
 import { Refused } from "bruh/rpc"
 import { Booked } from "../../courses/bookings.mts"
 import { Told } from "../../courses/finals.mts"
 import type { Day } from "../../shared/time.mts"
 import { device, deviceKept, recovered } from "../../reminders/browser/store.mts"
-import { key } from "../../reminders/browser/api.mts"
+import { readied, subscribe } from "../../reminders/browser/push.mts"
 import { readJson } from "../../shared/json.mts"
 import { bearerOf } from "../../../worker/session.mts"
 import { api } from "#api"
@@ -68,22 +67,13 @@ export const editPin = ({ id, ...edited }: NewPin) =>
 export const setGoing = (id: string, going: boolean) =>
   asDevice(() => api.setGoing(id, going))
 
-/** What subscribing needs, readied as the page loads, so a tap can subscribe at once, as iOS asks it to */
-let pushing: { registration: ServiceWorkerRegistration, key: Uint8Array<ArrayBuffer> } | undefined
-
-export const preparePush = () =>
-  "serviceWorker" in navigator && "PushManager" in window && Promise.all([navigator.serviceWorker.ready, key()])
-    .then(([registration, key]) => void (pushing = { registration, key }), () => {})
-
-/** The phone's push subscription, asking for permission the first time, or none where there can't be one */
-const subscribed = () =>
-  pushing && window.Notification?.permission !== "denied"
-    ? subscribe(pushing.registration, pushing.key).catch(() => undefined)
-    : Promise.resolve(undefined)
-
-/** Marks a time as working for this device, or unmarks it; called straight from a tap, for the permission prompt */
+/**
+ * Marks a time as working for this device, or unmarks it; called straight from a tap, for the permission prompt,
+ * with what the page readied beforehand (prepare)
+ */
 export const mark = (id: string, time: number, marked: boolean) => {
-  const subscription = marked ? subscribed() : Promise.resolve(undefined)
+  const ready = readied()
+  const subscription = marked && ready && window.Notification?.permission !== "denied" ? subscribe(ready).catch(() => undefined) : Promise.resolve(undefined)
   // The subscription as the browser gives it, which the Worker checks
   return subscription.then(subscription => asDevice(() => api.mark(id, time, marked, subscription as Parameters<typeof api.mark>[3])))
 }

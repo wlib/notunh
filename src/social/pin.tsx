@@ -88,8 +88,6 @@ mount(document.getElementById("app")!, () =>
   </div>
 )
 
-void api.preparePush()
-
 api.pin(id).then(
   found => {
     if (!found)

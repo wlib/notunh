@@ -4,47 +4,28 @@
 // cancelled is gone at once and its cancel sent after, and whatever the Worker hasn't answered is sent again when
 // the map loads or the phone comes back online, and decided once however often. A set the Worker refuses takes its
 // reminder with it, or leaves it as the Worker still holds it, in the edit that takes the answer in, and the refusal
-// is kept beside it until it's read. iOS asks for permission only straight from a tap, so the service worker and
-// the Worker's key are made ready beforehand, and the tap subscribes at once
-// (https://developer.apple.com/documentation/usernotifications/sending-web-push-notifications-in-web-apps-and-browsers).
-// A reminder is the phone's own, for a trip or a visit, whatever's saved or marked going. A class's carries a queue of
+// is kept beside it until it's read. Pushes are subscribed to as social's asks are (src/reminders/browser/push.mts),
+// straight from the tap that sets one. A reminder is the phone's own, for a trip or a visit, whatever's saved or marked going. A class's carries a queue of
 // the visits after it (src/reminders/queue.mts), moved on as each passes, and topped up from the courses as pages open
 
 import { r } from "bruh/reactive"
-import { subscribe } from "send-push/client"
 import { type Kept, type Queue, type Reminder, firstRide } from "../../reminders/reminder.mts"
 import { type Subscription, SHIFT } from "../../reminders/watch.mts"
 import { type Locate, type Resolver, toppedUp } from "../../reminders/queue.mts"
 import * as api from "../../reminders/browser/api.mts"
+import { type Ready, prepare as preparePush, subscribe, subscribed } from "../../reminders/browser/push.mts"
 import { cancelled, deviceKept, dismissed, reconciled, reminders, set, sync } from "../../reminders/browser/store.mts"
 import { moveOn } from "../../reminders/browser/sync.mts"
 
-/** Whether this browser can be reminded: by push, once notunh is on the Home Screen, as iOS pushes only to web apps there (https://webkit.org/blog/13878/), or not at all */
-export const support = (): "push" | "install" | "none" => {
-  if (!("serviceWorker" in navigator))
-    return "none"
-  if ("PushManager" in window && "Notification" in window)
-    return "push"
-  // Safari outside a Home Screen app has no PushManager, and only it says whether it's standalone
-  return "standalone" in navigator ? "install" : "none"
-}
-
-/** What a tap needs at hand to subscribe at once: the service worker, and the Worker's public key */
-export type Ready = { registration: ServiceWorkerRegistration, key: Uint8Array<ArrayBuffer> }
+export { support } from "../../reminders/browser/push.mts"
+export type { Ready }
 
 /** Ready for a tap, once it is, or never where reminders aren't set up */
 export const ready = r<Ready | undefined>()
-let preparing: Promise<unknown> | undefined
 
 /** Readies a tap, once, trying again on the next call if the Worker couldn't be asked */
 export const prepare = () =>
-  preparing ??= Promise.all([navigator.serviceWorker.ready, api.key()]).then(
-    ([registration, key]) => ready.value = { registration, key },
-    error => {
-      console.info("Reminders aren't offered", error)
-      preparing = undefined
-    }
-  )
+  preparePush().then(prepared => void (ready.value = prepared))
 
 /** The reminders kept on this phone, by id, as every tab and the service worker have them */
 export const kept = r((): ReadonlyMap<string, Kept> => new Map(Object.entries(reminders.value.value?.reminders ?? {})))
@@ -52,13 +33,6 @@ export const kept = r((): ReadonlyMap<string, Kept> => new Map(Object.entries(re
 export const setting = r((): ReadonlySet<string> => new Set(Object.keys(reminders.value.value?.held ?? {})))
 /** s after its leave time a reminder is kept */
 const KEPT = 2 * 3600
-
-const subscription = async () =>
-  (await (await navigator.serviceWorker.ready).pushManager.getSubscription().catch(() => null))?.toJSON() as Subscription | undefined
-
-/** The subscription pushes still reach this phone by, or none where notifications aren't allowed or it's gone */
-const subscribed = async () =>
-  window.Notification?.permission === "denied" ? undefined : await subscription()
 
 /** Sends what the Worker hasn't answered, where it can be reached, and gives the queue as its answer left it */
 const told = (subscription?: Subscription) =>
@@ -107,11 +81,11 @@ window.addEventListener("online", () => {
  * kept here with its watch for the Worker, then sent. A class's comes with its queue (queueOf). Rejects only for one
  * that can't be kept or the Worker refuses, which takes it away again
  */
-export const remind = async ({ registration, key }: Ready, reminder: Reminder, queue?: Queue) => {
-  const subscribed = await subscribe(registration, key) as Subscription
+export const remind = async (ready: Ready, reminder: Reminder, queue?: Queue) => {
+  const subscription = await subscribe(ready)
   const { id } = reminder
   await reminders.edit(doc => set(doc, { ...reminder, ...queue && { queue } }))
-  const refusal = (await told(subscribed))?.refused[id]
+  const refusal = (await told(subscription))?.refused[id]
   if (refusal) {
     await reminders.edit(doc => dismissed(doc, id))
     throw new Error(`The reminder wasn't set: ${refusal.reason}`)
@@ -151,7 +125,7 @@ export const replan = async (again: (kept: Kept) => Reminder | undefined) => {
     return
   // Only what's still kept, as one cancelled since it was planned again stays so
   await reminders.edit(doc => fresh.reduce((doc, reminder) => Object.hasOwn(doc.reminders, reminder.id) ? set(doc, reminder) : doc, doc))
-  await told(await subscription())
+  await told(await subscribed())
 }
 
 /**

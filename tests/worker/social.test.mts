@@ -9,10 +9,12 @@ import { expect, vi, afterEach } from "vitest"
 import { test, fc } from "@fast-check/vitest"
 import { api, app } from "../../worker/api.mts"
 import type { Env } from "../../worker/env.mts"
-import { HIDE, MAX_PINS_A_DAY } from "../../worker/social.mts"
+import { HIDE, MAX_PINS_A_DAY, SENDS_AN_HOUR, pruneSocial } from "../../worker/social.mts"
+import { drizzle } from "drizzle-orm/d1"
+import { CODE_TRIES, CODE_TTL, RESEND_AFTER } from "../../src/social/email.mts"
 import type { Message } from "../../worker/mail.mts"
 import { type Pin, type Time, PINS_AHEAD } from "../../src/social/event.mts"
-import { addDays } from "../../src/shared/time.mts"
+import { DAY, addDays } from "../../src/shared/time.mts"
 import { sortedTimes, spanOf, timesToEdit } from "../../src/social/marks.mts"
 import { type Ask, askOf } from "../../src/social/ask.mts"
 import { parseCode, shown } from "../../src/social/link.mts"
@@ -66,6 +68,14 @@ const said = async (answer: Response | Promise<Response>) => {
   const refusal: unknown = response.status === 200 ? Object(await response.clone().json()).refused : undefined
   return typeof refusal === "string" ? refusal : response.status
 }
+
+/** A code's email as its reader takes it: the six digits, and the link's token */
+const mailed = ({ subject, text }: Message) =>
+  ({ code: subject.slice(0, 6), token: text.match(/:([0-9a-f]{32})$/m)![1] })
+
+/** Every row of a table, as the Worker left it */
+const rowsOf = (env: Env, table: string) =>
+  (env.DB as unknown as ReturnType<typeof d1>).sqlite.prepare(`select * from ${table}`).all()
 
 const soon = () => NOW + 3_600_000
 
@@ -508,21 +518,21 @@ test("a code links the device that shows it to the person of the device that app
   expect((await other.call("approve", "NOPE-CODE")).status).toBe(400)
 })
 
-test("a six-digit code sent to a UNH address verifies the person who typed it back, with five guesses, and lets them list pins", async () => {
-  const { device, sent, nobody } = worker()
+test("a six-digit code sent to a UNH address verifies the person who typed it back, and lets them list pins", async () => {
+  const { device, sent, nobody, env } = worker()
   const ana = device("ana")
   expect((await ana.call("sendCode", "ana@gmail.com")).status).toBe(400)
-  expect((await ana.call("sendCode", " Ana.B@Wildcats.UNH.edu ")).status).toBe(200)
+  const answer = await (await ana.call("sendCode", " Ana.B@Wildcats.UNH.edu ")).json()
+  expect(answer).toEqual({ sent: true, at: NOW, expires: NOW + CODE_TTL, again: NOW + RESEND_AFTER })
   expect(sent).toHaveLength(1)
   expect(sent[0].to).toBe("ana.b@wildcats.unh.edu")
-  const code = sent[0].subject.match(/^(\d{6}) /)![1]
-  expect(sent[0].text).toContain(`#verify=${encodeURIComponent("ana.b@wildcats.unh.edu")}:${code}`)
-  const wrong = String((Number(code) + 1) % 1_000_000).padStart(6, "0")
-  for (let i = 0; i < 4; i++)
-    expect(await said(ana.call("verify", "ana.b@wildcats.unh.edu", wrong))).toBe("Not the code")
-  // Another device can't use ana's attempt
-  expect(await said(device("bo").call("verify", "ana.b@wildcats.unh.edu", code))).toBe("No code to check; ask for another")
-  expect(await (await ana.call("verify", "ana.b@wildcats.unh.edu", code)).json()).toEqual({ verified: "ana.b@wildcats.unh.edu", joined: false })
+  const { code, token } = mailed(sent[0])
+  expect(sent[0].text).toContain(`#verify=${encodeURIComponent("ana.b@wildcats.unh.edu")}:${token}`)
+  // Only hashes are kept
+  const kept = JSON.stringify(rowsOf(env, "codes"))
+  expect(kept).not.toContain(code)
+  expect(kept).not.toContain(token)
+  expect(await (await ana.call("verify", "ana.b@wildcats.unh.edu", code)).json()).toEqual({ verified: "ana.b@wildcats.unh.edu", joined: false, already: false })
   expect(await (await ana.call("me")).json()).toMatchObject({ verified: "ana.b@wildcats.unh.edu" })
   const pin = await made(ana, { visibility: "public" })
   const day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(pin.start)
@@ -535,13 +545,6 @@ test("a six-digit code sent to a UNH address verifies the person who typed it ba
   expect((await (await nobody("pinsFrom", before, 2)).json() as Pin[]).map(({ id }) => id)).toEqual([pin.id])
   expect((await nobody("pinsFrom", day, 0)).status).toBe(400)
   expect((await nobody("pinsFrom", day, PINS_AHEAD + 1)).status).toBe(400)
-  // A sixth guess is one too many, so a fresh code is needed
-  await ana.call("sendCode", "ana.b@wildcats.unh.edu")
-  for (let i = 0; i < 4; i++)
-    await ana.call("verify", "ana.b@wildcats.unh.edu", wrong)
-  expect(await said(ana.call("verify", "ana.b@wildcats.unh.edu", wrong))).toBe("Too many tries; ask for another code")
-  const [, last] = sent
-  expect(await said(ana.call("verify", "ana.b@wildcats.unh.edu", last.subject.slice(0, 6)))).toBe("No code to check; ask for another")
 })
 
 test("each kill switch answers 503 for its feature and nothing else", async () => {
@@ -551,6 +554,252 @@ test("each kill switch answers 503 for its feature and nothing else", async () =
   expect((await ana.call("linkCode")).status).toBe(503)
   expect((await ana.call("sendCode", "ana@unh.edu")).status).toBe(200)
 })
+
+//#region Codes emailed
+
+/** The Worker's clock moved to some ms after NOW, for the rest of a test, which `afterEach` puts back */
+const at = (ms: number) =>
+  vi.setSystemTime(NOW + ms)
+
+afterEach(() => {
+  vi.setSystemTime(NOW)
+})
+
+/** What a verify answered: the address verified, and whether it already was, or the refusal, with any tries left */
+const verified = async (answer: Response | Promise<Response>) => {
+  const response = await answer
+  const body = Object(await response.clone().json().catch(() => ({}))) as { verified?: string, already?: boolean, refused?: string, left?: number }
+  return response.status !== 200 ? response.status : body.refused ? (body.left === undefined ? body.refused : `${body.refused}, ${body.left} left`) : `${body.already ? "already " : ""}${body.verified}`
+}
+
+test("a code asked for again still works once its email arrives late, within its own 15 minutes, and the others are spent once one verifies", async () => {
+  const { device, sent } = worker()
+  const ana = device("ana")
+  await ana.call("sendCode", "ana@unh.edu")
+  at(RESEND_AFTER)
+  await ana.call("sendCode", "ana@unh.edu")
+  at(2 * RESEND_AFTER)
+  await ana.call("sendCode", "ana@unh.edu")
+  const [late, , last] = sent.map(mailed)
+  // The first, delayed, verifies; the rest of hers for that address are spent, and answer that she's verified
+  expect(await verified(ana.call("verify", "ana@unh.edu", late.code))).toBe("ana@unh.edu")
+  expect(await verified(ana.call("verify", "ana@unh.edu", last.code))).toBe("already ana@unh.edu")
+  expect(await verified(ana.call("verifyLink", "ana@unh.edu", last.token))).toBe("already ana@unh.edu")
+})
+
+test("a code lasts 15 minutes from when it was sent, typed or by its link", async () => {
+  const { device, sent } = worker()
+  const [ana, bo] = [device("ana"), device("bo")]
+  await ana.call("sendCode", "ana@unh.edu")
+  await bo.call("sendCode", "bo@unh.edu")
+  const [first, second] = sent.map(mailed)
+  at(CODE_TTL - 1)
+  expect(await verified(ana.call("verify", "ana@unh.edu", first.code))).toBe("ana@unh.edu")
+  at(CODE_TTL)
+  expect(await verified(bo.call("verify", "bo@unh.edu", second.code))).toBe("That code expired; send a new one")
+  expect(await verified(bo.call("verifyLink", "bo@unh.edu", second.token))).toBe("That code expired; send a new one")
+  // A new one works
+  at(CODE_TTL + 1)
+  await bo.call("sendCode", "bo@unh.edu")
+  expect(await verified(bo.call("verify", "bo@unh.edu", mailed(sent.at(-1)!).code))).toBe("bo@unh.edu")
+})
+
+test("a code verifies only the address it was sent to, so a code for the address before a change says so", async () => {
+  const { device, sent } = worker()
+  const ana = device("ana")
+  await ana.call("sendCode", "anna@unh.edu")
+  await ana.call("sendCode", "ana@unh.edu")
+  const [typo, right] = sent.map(mailed)
+  expect(await verified(ana.call("verify", "ana@unh.edu", typo.code))).toBe("That code is for another address")
+  expect(await verified(ana.call("verify", "anna@unh.edu", right.code))).toBe("That code is for another address")
+  expect(await verified(ana.call("verifyLink", "anna@unh.edu", right.token))).toBe("No such link")
+  // None of which counted as a guess
+  expect(await verified(ana.call("verify", "ana@unh.edu", right.code))).toBe("ana@unh.edu")
+  expect(await (await ana.call("me")).json()).toMatchObject({ verified: "ana@unh.edu" })
+})
+
+test("a code typed back works on any device of the person who asked, and its link on any device, and two devices asking for one address never get in each other's way", async () => {
+  const { device, sent } = worker()
+  const [phone, laptop, library] = [device("phone"), device("laptop"), device("library")]
+  // The phone and laptop are one person; the library computer another
+  const { code: shown } = await (await laptop.call("linkCode")).json() as { code: string }
+  await phone.call("approve", shown)
+  await phone.call("sendCode", "pat@unh.edu")
+  await library.call("sendCode", "pat@unh.edu")
+  const [fromPhone, fromLibrary] = sent.map(mailed)
+  // The phone's code typed on the library computer isn't the library's, and costs only the library's own a guess
+  expect(await verified(library.call("verify", "pat@unh.edu", fromPhone.code))).toBe(`Not the code, ${CODE_TRIES - 1} left`)
+  // A device that asked for none is told so
+  expect(await verified(device("stranger").call("verify", "pat@unh.edu", fromPhone.code))).toBe("No code sent from this device; send one")
+  // Typed on the laptop, linked to the phone, it verifies them both
+  expect(await verified(laptop.call("verify", "pat@unh.edu", fromPhone.code))).toBe("pat@unh.edu")
+  expect(await (await phone.call("me")).json()).toMatchObject({ verified: "pat@unh.edu" })
+  // The library's own code still works, and joins it to the person who holds the address
+  expect(await (await library.call("verify", "pat@unh.edu", fromLibrary.code)).json()).toEqual({ verified: "pat@unh.edu", joined: true, already: false })
+  const people = await Promise.all([phone, laptop, library].map(async who => (await (await who.call("me")).json() as { person: string }).person))
+  expect(new Set(people).size).toBe(1)
+})
+
+test("a code's link verifies whichever device opens it, once: on the device that asked, on another, and used, as already verified where it is", async () => {
+  const { device, sent } = worker()
+  const [laptop, phone, other] = [device("laptop"), device("phone"), device("other")]
+  await laptop.call("sendCode", "pat@unh.edu")
+  at(RESEND_AFTER)
+  await laptop.call("sendCode", "pat@unh.edu")
+  const [first, second] = sent.map(mailed)
+  // Opened on the phone, which never asked, it verifies the phone
+  expect(await verified(phone.call("verifyLink", "pat@unh.edu", first.token))).toBe("pat@unh.edu")
+  // Used, it's already verified where it was used, and used anywhere else
+  expect(await verified(phone.call("verifyLink", "pat@unh.edu", first.token))).toBe("already pat@unh.edu")
+  expect(await verified(other.call("verifyLink", "pat@unh.edu", first.token))).toBe("That code was already used")
+  // The laptop's other code is its own still, and joins it to the phone
+  expect(await (await laptop.call("verifyLink", "pat@unh.edu", second.token)).json()).toEqual({ verified: "pat@unh.edu", joined: true, already: false })
+  expect(await verified(phone.call("verifyLink", "pat@unh.edu", "0".repeat(32)))).toBe("No such link")
+  expect((await phone.call("verifyLink", "pat@unh.edu", "not-a-token")).status).toBe(400)
+})
+
+test("five wrong guesses spend a code, each told how many are left, a mistype costs one, and the link still works", async () => {
+  const { device, sent } = worker()
+  const ana = device("ana")
+  await ana.call("sendCode", "ana@unh.edu")
+  const { code, token } = mailed(sent[0])
+  const wrong = String((Number(code) + 1) % 1_000_000).padStart(6, "0")
+  expect(await verified(ana.call("verify", "ana@unh.edu", wrong))).toBe(`Not the code, ${CODE_TRIES - 1} left`)
+  for (let left = CODE_TRIES - 2; left > 0; left--)
+    expect(await verified(ana.call("verify", "ana@unh.edu", wrong))).toBe(`Not the code, ${left} left`)
+  expect(await verified(ana.call("verify", "ana@unh.edu", wrong))).toBe("Too many tries; send a new code")
+  expect(await verified(ana.call("verify", "ana@unh.edu", code))).toBe("Too many tries; send a new code")
+  // A new code takes five of its own
+  at(RESEND_AFTER)
+  await ana.call("sendCode", "ana@unh.edu")
+  expect(await verified(ana.call("verify", "ana@unh.edu", wrong))).toBe(`Not the code, ${CODE_TRIES - 1} left`)
+  // The first's link can't be guessed, so it works however many guesses its six digits took
+  expect(await verified(ana.call("verifyLink", "ana@unh.edu", token))).toBe("ana@unh.edu")
+})
+
+test("a code is read as typed or pasted, with spaces or dashes, and anything else isn't one", async () => {
+  const { device, sent } = worker()
+  const [ana, bo] = [device("ana"), device("bo")]
+  await ana.call("sendCode", "ana@unh.edu")
+  await bo.call("sendCode", "bo@unh.edu")
+  const [a, b] = sent.map(mailed)
+  expect(await verified(ana.call("verify", "ana@unh.edu", ` ${a.code.slice(0, 3)} ${a.code.slice(3)} `))).toBe("ana@unh.edu")
+  expect(await verified(bo.call("verify", "bo@unh.edu", "12345"))).toBe(400)
+  expect(await verified(bo.call("verify", "bo@unh.edu", "12345a"))).toBe(400)
+  expect(await verified(bo.call("verify", "bo@unh.edu", `${b.code.slice(0, 3)}-${b.code.slice(3)}`))).toBe("bo@unh.edu")
+})
+
+test("codes to an address are sent once every 30 seconds a device, and eight an hour, whoever asks, and one that couldn't be sent counts for neither", async () => {
+  const { device, sent } = worker()
+  const [ana, bo] = [device("ana"), device("bo")]
+  expect((await ana.call("sendCode", "ana@unh.edu")).status).toBe(200)
+  const again = await ana.call("sendCode", "ana@unh.edu")
+  expect([again.status, await again.text()]).toEqual([429, "Just sent; try again in a few seconds"])
+  // Another device isn't held up by it
+  expect((await bo.call("sendCode", "ana@unh.edu")).status).toBe(200)
+  for (let i = 1; i < SENDS_AN_HOUR / 2; i++) {
+    at(i * RESEND_AFTER)
+    expect((await ana.call("sendCode", "ana@unh.edu")).status).toBe(200)
+    expect((await bo.call("sendCode", "ana@unh.edu")).status).toBe(200)
+  }
+  expect(sent).toHaveLength(SENDS_AN_HOUR)
+  at(10 * 60_000)
+  const full = await device("cy").call("sendCode", "ana@unh.edu")
+  expect([full.status, await full.text()]).toEqual([429, "Too many codes sent to that address; try again in 50 min"])
+  expect(sent).toHaveLength(SENDS_AN_HOUR)
+  at(60 * 60_000 + 1)
+  expect((await device("cy").call("sendCode", "ana@unh.edu")).status).toBe(200)
+})
+
+test("a code the email service couldn't send is no code, so asking again at once is fine", async () => {
+  let refusing = true
+  const { device, env } = worker({ EMAIL: { send: async () => { if (refusing) throw Object.assign(new Error("limit"), { code: "E_DAILY_LIMIT_EXCEEDED" }); return { messageId: "x" } } } as unknown as SendEmail })
+  vi.spyOn(console, "error").mockImplementation(() => {})
+  expect((await device("ana").call("sendCode", "ana@unh.edu")).status).toBe(502)
+  expect(rowsOf(env, "codes")).toEqual([])
+  refusing = false
+  expect((await device("ana").call("sendCode", "ana@unh.edu")).status).toBe(200)
+})
+
+test("codes a day old are pruned nightly, the rest kept", async () => {
+  const { device, env } = worker()
+  await device("ana").call("sendCode", "ana@unh.edu")
+  at(DAY - 60_000)
+  await device("bo").call("sendCode", "bo@unh.edu")
+  at(DAY + 1)
+  await drizzle(env.DB).batch(pruneSocial(drizzle(env.DB), Date.now()) as never)
+  expect(rowsOf(env, "codes").map(({ address }) => address)).toEqual(["bo@unh.edu"])
+})
+
+/** A step a person, or two, might take: asking for a code, waiting, typing one back right or wrong, or opening its link */
+const step = fc.oneof(
+  fc.record({ kind: fc.constant("send" as const), by: fc.nat(2), to: fc.nat(1) }),
+  fc.record({ kind: fc.constant("wait" as const), ms: fc.constantFrom(1_000, RESEND_AFTER, 5 * 60_000, CODE_TTL) }),
+  fc.record({ kind: fc.constant("type" as const), by: fc.nat(2), to: fc.nat(1), of: fc.nat(12), mistyped: fc.boolean() }),
+  fc.record({ kind: fc.constant("open" as const), by: fc.nat(2), to: fc.nat(1), of: fc.nat(12) })
+)
+
+test.prop([fc.array(step, { maxLength: 40 })], { numRuns: 60 })("whatever's asked, resent, changed, guessed, or opened, in any order, no code verifies an address it wasn't sent to, nothing verifies after its 15 minutes, a send verifies at most once, a typed code only on its asker's person, and the limits hold", async steps => {
+  const { device, sent } = worker()
+  // The phone and laptop are one person, and the library computer another, until one joins the other by an address
+  const devices = [device("phone"), device("laptop"), device("library")]
+  const { code: shown } = await (await devices[1].call("linkCode")).json() as { code: string }
+  await devices[0].call("approve", shown)
+  const addresses = ["pat@unh.edu", "pat@wildcats.unh.edu"]
+  const sends: { address: string, by: number, at: number, code: string, token: string, wrong: number, verified: number }[] = []
+  const personOf = async (by: number) => (await (await devices[by].call("me")).json() as { person: string }).person
+  let now = 0
+  for (const taken of steps) {
+    at(now)
+    if (taken.kind === "wait")
+      now += taken.ms
+    else if (taken.kind === "send") {
+      const answer = await devices[taken.by].call("sendCode", addresses[taken.to])
+      const mine = sends.filter(({ by, address }) => by === taken.by && address === addresses[taken.to])
+      const lastHour = sends.filter(({ address, at }) => address === addresses[taken.to] && at > now - 3_600_000)
+      const allowed = !mine.some(({ at }) => at > now - RESEND_AFTER) && lastHour.length < SENDS_AN_HOUR
+      expect(answer.status).toBe(allowed ? 200 : 429)
+      if (answer.status === 200)
+        sends.push({ address: addresses[taken.to], by: taken.by, at: now, ...mailed(sent.at(-1)!), wrong: 0, verified: 0 })
+    }
+    else {
+      const of = sends[taken.of % Math.max(sends.length, 1)] as typeof sends[number] | undefined
+      const address = addresses[taken.to]
+      const typed = taken.kind === "type"
+      const given = !of ? (typed ? "000000" : "0".repeat(32)) : typed ? (taken.mistyped ? String((Number(of.code) + 1) % 1_000_000).padStart(6, "0") : of.code) : of.token
+      const answer = await (await devices[taken.by].call(typed ? "verify" : "verifyLink", address, given)).json() as { verified?: string, already?: boolean, refused?: string }
+      if (answer.verified && !answer.already) {
+        expect(of).toBeDefined()
+        // Never a mistyped code, nor one sent to another address, nor one past its time, nor one spent
+        expect(typed && taken.mistyped).toBe(false)
+        expect(of!.address).toBe(address)
+        expect(now).toBeLessThan(of!.at + CODE_TTL)
+        expect(of!.verified).toBe(0)
+        if (typed)
+          expect(of!.wrong).toBeLessThan(CODE_TRIES)
+        of!.verified++
+        if (typed)
+          expect(await personOf(taken.by)).toBe(await personOf(of!.by))
+      }
+      if (answer.verified && answer.already)
+        expect(await (await devices[taken.by].call("me")).json()).toMatchObject({ verified: address })
+      // A guess that's none of the guesser's person's codes counts against each of theirs still good
+      if (typed) {
+        const person = await personOf(taken.by)
+        const theirs = []
+        for (const each of sends)
+          if (await personOf(each.by) === person)
+            theirs.push(each)
+        if (!theirs.some(({ code }) => code === given))
+          for (const each of theirs)
+            if (each.verified === 0 && each.at + CODE_TTL > now && each.wrong < CODE_TRIES)
+              each.wrong++
+      }
+    }
+  }
+})
+
+//#endregion
 
 //#region Your things, kept for you
 
@@ -777,7 +1026,7 @@ test("linking keeps each key's newer write of the two people's, and a UNH addres
   expect(await thingsOf(fresh)).toEqual({})
   await fresh.call("sendCode", "pat@unh.edu")
   const recovered = await fresh.call("verify", "pat@unh.edu", sent.at(-1)!.subject.slice(0, 6))
-  expect(await recovered.json()).toEqual({ verified: "pat@unh.edu", joined: true })
+  expect(await recovered.json()).toEqual({ verified: "pat@unh.edu", joined: true, already: false })
   expect(await thingsOf(fresh)).toEqual(linked)
   const people = await Promise.all([phone, laptop, fresh].map(async who => (await (await who.call("me")).json() as { person: string }).person))
   expect(new Set(people).size).toBe(1)
@@ -837,16 +1086,16 @@ test("a device's writes still to send when it's linked are written to the person
   expect(await thingsOf(phone)).toEqual(things.entries)
 })
 
-test("the code's message is plain and short: the code, how long it lasts, the link to confirm, and what to do if it wasn't you", async () => {
+test("the code's message is plain and short: the code, how long it lasts, the link to verify, and what to do if it wasn't you", async () => {
   const { device, sent } = worker()
   await device("ana").call("sendCode", "ana@unh.edu")
   const [{ to, subject, text }] = sent
-  const code = subject.slice(0, 6)
+  const { code, token } = mailed(sent[0])
   expect(to).toBe("ana@unh.edu")
   expect(subject).toBe(`${code} is your notunh code`)
   expect(text.split("\n")[0]).toBe(code)
-  expect(text).toContain("10 minutes")
-  expect(text).toContain(`https://notunh.app/map/#verify=ana%40unh.edu:${code}`)
+  expect(text).toContain("15 minutes")
+  expect(text).toContain(`https://notunh.app/map/#verify=ana%40unh.edu:${token}`)
   expect(text.length).toBeLessThan(300)
 })
 

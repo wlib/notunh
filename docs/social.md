@@ -94,7 +94,16 @@ Every command answers with the `notunh-device` cookie holding the id and secret 
 
 **Linking devices** (`src/map/ui/You.tsx`): the new device asks for a code (`linkCode`), eight letters and digits without 0, O, 1, I or L (`src/social/link.mts`), shown as a QR of `/map/#link=<code>` and in letters, good for two minutes, and polls `linked(code)` every two seconds. Any device of the person scans or types it and approves (`approve(code)`), which moves the new device, and every pin, address and thing of its person, to the approver's person (`join` in `worker/social.mts`): the things first, taken in by the approver's person, each key's newer write kept, then the old person's frozen as moved, only if nothing was written since they were read, else read and taken in again, so no write taken meanwhile is lost; then the devices, pins and addresses in one batch. A request that found the old person before the link, or a device not yet moved, has its follow asked of the person its things moved to, and a page's writes still to send then, made against the old person's things, are written again against the new (`prefsReplica` in `src/shared/sync.mts`).
 
-**Verifying a UNH address** (`@unh.edu` or `@wildcats.unh.edu`): `sendCode` stores it lower-cased and sends a six-digit code, good for ten minutes and five guesses. It's typed back (`verify`), or the email's link opens `/map/#verify=<address>:<code>` with a **Confirm** button, which is what sends the code, so a mail filter opening the link can't consume it. Verification lasts a year.
+**Verifying a UNH address** (`@unh.edu` or `@wildcats.unh.edu`, `src/social/email.mts`, `worker/social.mts`, `src/map/ui/You.tsx`): `sendCode` emails a six-digit code and a link, and keeps a row of its own for each send in `codes`, with only the SHA-256 of each. Verification lasts a year. The rules:
+
+- **A code lasts 15 minutes from its own send** (`CODE_TTL`), or until it's used. Asking again sends another without touching the first, so an email that arrives late still works, until an address is verified by another code of the same person, which spends every code that person was sent for it.
+- **A typed code works on any device of the person whose device asked for it**: that device and the ones linked to it, which already share everything, verification included. Typed on a device of someone else, it isn't that device's code; a device that was sent none is told "No code sent from this device; send one". Codes are per address: a code sent to one address never verifies another, and typed for the wrong one says "That code is for another address", costing no guess.
+- **Guesses.** A guess that's none of the person's codes counts against each of their codes still good, as it was checked against each, and each takes five (`CODE_TRIES`); the answer says how many the best of those for the address has left ("Not the code; 4 tries left"), then "Too many tries; send a new code". A new code takes five of its own. Another person's guesses never touch your codes.
+- **The link** opens `/map/#verify=<address>:<token>`, the token 32 hex digits of its own that can't be guessed, so it isn't bound by guesses. It verifies whichever device opens it (`verifyLink`), as whoever opens it reads the inbox, within the same 15 minutes and once. The page applies it at once where this device asked for that address within a code's life (`email-sent` in `localStorage`), or where it's already verified as it ("Already verified."); anywhere else, as a mail filter's browser, a link forwarded, or another of your devices, it asks first, saying it verifies this device ("Verify this device").
+- **Sending** is once every 30 seconds a device and address (`RESEND_AFTER`), and eight an hour to an address, whoever asks (`SENDS_AN_HOUR`), so nobody's inbox is flooded; both are thrown as 429, as too much at once is, beside the 30 a minute an IP address may ask. A code the email service refuses is no code, and counts for neither. The page shows when each was sent ("Code sent to you@unh.edu at 2:41 PM", "Sent again to …"), and offers Send again once the 30 seconds are up.
+- **Refusals** are values the page shows as they are: "That code expired; send a new one", "That code was already used" (or, where the device's person holds the address, `already: true`), "Not the code" with `left`, "Too many tries; send a new code", "That code is for another address", "No code sent from this device; send one", and "No such link".
+
+**The page** shows one step at a time: the address and Send code, then the address the code went to, with **Change** to go back, the code field (`inputmode="numeric"`, `autocomplete="one-time-code"`, keeping only the digits typed or pasted, so spaces and dashes go), and Confirm, Enter or the keyboard's Done sending it. Any edit clears what was said before. A reload within a code's life comes back to the code. Codes from the Worker before `codes` (a link ending in six digits) are no longer checked: ask again.
 
 **Recovery.** Verifying an address another person verified within the year joins this device to that person, as linking does (`joined: true`, "Your things are back."), so a wiped device, a new phone, or the Home Screen app beside Safari gets everything back. Whoever reads the inbox can do this, the same trust the code already places in it.
 
@@ -107,15 +116,15 @@ Subject: 123456 is your notunh code
 
 123456
 
-Your notunh code, good for 10 minutes. Or open this and tap Confirm:
-https://notunh.app/map/#verify=you%40unh.edu:123456
+Your notunh code, good for 15 minutes. Or open this to verify:
+https://notunh.app/map/#verify=you%40unh.edu:0f1e2d3c4b5a69788796a5b4c3d2e1f0
 
 Not you? Ignore this.
 ```
 
-A refusal (`E_RECIPIENT_SUPPRESSED`, `E_DAILY_LIMIT_EXCEEDED`, …) is logged and answered 502, "Couldn't send the code; try again later". 3,000 messages a month are included, then $0.35 a thousand; a new account starts on a small daily quota that grows with its sending.
+A refusal (`E_RECIPIENT_SUPPRESSED`, `E_DAILY_LIMIT_EXCEEDED`, …) is logged, its code's row dropped, and answered 502, "Couldn't send the code; try again later". 3,000 messages a month are included, then $0.35 a thousand; a new account starts on a small daily quota that grows with its sending.
 
-Unbound, as in Previews, the message is logged and nothing sent. `wrangler dev` simulates the binding, logging From, To and Subject and writing the text under `.wrangler/tmp/`. Unit tests and the browser tests' Worker (`tests/worker/serve.mts`, `GET /__mail`) bind a fake that keeps what it's given.
+Unbound, as in Previews, the message is logged and nothing sent. `wrangler dev` simulates the binding, logging From, To and Subject and writing the text under `.wrangler/tmp/`. Unit tests and the browser tests' Worker (`tests/worker/serve.mts`, `GET /__mail`, or every message with `?all`) bind a fake that keeps what it's given.
 
 **Setting it up for notunh.app** (once, by the account's owner):
 

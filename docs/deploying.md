@@ -68,6 +68,10 @@ Worker versions don't roll D1 back. Rolling back past the shared-state release l
 
 `worker/migrations/after-deploy/0003_drop_visits.sql` waits until no rollback to a Worker from before October 2026 is wanted; then `git mv` it into `worker/migrations/`, and the next deploy drops the table. Before that, those Workers' nightly prune deletes from `visits` and would fail without it.
 
+## Dropping the old email attempt
+
+`worker/migrations/0009_email_codes.sql` adds `codes`, a row a code sent, beside `emails`' one attempt at a time, which the Worker before it still writes and reads. `worker/migrations/after-deploy/0010_drop_email_attempts.sql` drops those columns; `git mv` it into `worker/migrations/` once no rollback to that Worker is wanted ([rollout.md](rollout.md)).
+
 ## Search and sharing
 
 [search.md](search.md) has the sitemap, bodies, structured data and the owner's checklist.

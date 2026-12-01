@@ -460,6 +460,8 @@ export const makeSheet = (panel: HTMLElement, grabber: HTMLElement, header: HTML
       const isNew = covered !== keyboard
       keyboard = covered
       set("--keyboard", keyboard)
+      // On the root too, for what's over the sheet rather than in it, as Remind me's dialog (src/reminders/ui/Sheet.tsx)
+      document.documentElement.style.setProperty("--keyboard-inset", px(keyboard))
       settle()
       // The field typed in, in sight above the keyboard once the sheet's at rest there, now or after its slide
       if (isNew && covered && panel.contains(document.activeElement) && document.activeElement!.matches("input, textarea"))

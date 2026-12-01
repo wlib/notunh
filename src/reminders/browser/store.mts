@@ -139,18 +139,23 @@ export const reconciled = (doc: Reminders): Reminders =>
 
 /**
  * The document once the Worker has forgotten the device, as pushes no longer reach the phone: every reminder kept as
- * it is, to show as won't arrive, and nothing of the Worker's left, held, pending or refused, as it holds nothing now
+ * it is, to show as won't arrive, and nothing of the Worker's left, held, pending or refused, as it holds nothing now,
+ * its version 0 as no answer of the Worker's ever is, which says so until it next answers (isForgotten)
  */
 export const forgotten = (doc: Reminders): Reminders =>
-  ({ ...doc, held: {}, queue: { ...doc.queue, state: {}, pending: {}, refused: {} } })
+  ({ ...doc, held: {}, queue: { ...doc.queue, state: {}, v: 0, pending: {}, refused: {} } })
+
+/** Whether the Worker forgot the device and hasn't answered since, so it holds none of what's kept */
+export const isForgotten = (doc: Reminders) =>
+  doc.queue.v === 0 && Object.keys(doc.reminders).length > 0
 
 /**
- * Each reminder still ahead at epoch seconds `now`, and not yet told of, that the Worker holds no watch of and that
- * has nothing pending, proposed again, as once pushes reach the phone again after the Worker forgot the device. One
- * told of may be one whose watch the Worker was done with. The Worker held nothing of it, so a refusal drops it
+ * Where the Worker forgot the device (isForgotten), each reminder still ahead at epoch seconds `now`, and not yet
+ * told of, that has nothing pending, proposed again, as once pushes reach the phone again. One told of may be one
+ * whose watch the Worker was done with. The Worker held nothing of it, so a refusal drops it
  */
 export const proposedAgain = (doc: Reminders, now: number): Reminders =>
-  Object.values(doc.reminders)
+  !isForgotten(doc) ? doc : Object.values(doc.reminders)
     .filter(reminder => !Object.hasOwn(doc.queue.state, reminder.id) && !Object.hasOwn(doc.queue.pending, reminder.id) && reminder.last === undefined && reminder.start > now)
     .reduce((doc, reminder) => ({
       ...doc,

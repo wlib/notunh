@@ -11,7 +11,7 @@ import { type Reminder, reminderOf, unplanned } from "../../reminders/reminder.m
 import { type Resolver, queueOf } from "../../reminders/queue.mts"
 import { type Visit, thereBy } from "../../shared/visit.mts"
 import { hhmm, localDay, nextAt } from "../../shared/time.mts"
-import { topUp } from "../state/reminders.mts"
+import { kept, topUp } from "../state/reminders.mts"
 import { RemindButton } from "../../reminders/ui/Sheet.tsx"
 import { targetOf } from "../../reminders/status.mts"
 import { DayName } from "./Pages.tsx"
@@ -37,10 +37,17 @@ const reminderFor = (visit: Visit, headsUp: number): Reminder | undefined => {
   return to && unplanned("", { ...to, name: "Your location", isYou: true }, { visit, to }, 0, headsUp)
 }
 
-/** Remind me for an itinerary chosen, whatever its shape, or for walking the whole way: when to leave for it, by any time asked */
+/**
+ * Remind me for an itinerary chosen, whatever its shape, or for walking the whole way: when to leave for it, by any
+ * time asked. One set for a visit by this way, as a notification's tap opens, is this trip's
+ */
 export const RemindTrip = ({ itinerary }: { itinerary: Itinerary }) =>
   <RemindButton
-    target={() => targetOf({ way: wayKey(itinerary) })}
+    target={() => {
+      const way = wayKey(itinerary)
+      const visiting = [...kept.value.values()].find(reminder => reminder.visit && reminder.way === way)
+      return targetOf(visiting ?? { way })
+    }}
     plan={headsUp => r(() => reminderOf(state.feed.value, itinerary, "", state.now.peek(), { headsUp: headsUp.value, by: state.by.value }))}
   />
 

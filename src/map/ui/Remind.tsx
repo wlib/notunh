@@ -13,6 +13,7 @@ import { HEADS_UP, HEADS_UPS, type Reminder, isTooSoon, reminderOf, unplanned } 
 import { type Resolver, queueOf } from "../../reminders/queue.mts"
 import { OFFSETS, type Visit, isSameOccasion, thereBy } from "../../shared/visit.mts"
 import { randomBase64Url } from "../../shared/base64url.mts"
+import { localDay } from "../../shared/time.mts"
 import { cancel, kept, loadKept, prepare, ready, remind, setting, support, topUp } from "../state/reminders.mts"
 import { ClockTime, Minutes, minutesText } from "../../shell/intl.tsx"
 import { capture } from "../../shell/usage.tsx"
@@ -20,7 +21,7 @@ import { Icon } from "../../shell/ui.tsx"
 import { Time } from "./common.tsx"
 import { RemindButton } from "../../reminders/ui/Sheet.tsx"
 import { targetOf } from "../../reminders/status.mts"
-import { Row } from "./Pages.tsx"
+import { DayName, Row } from "./Pages.tsx"
 import { currentReminders, open } from "./Reminders.tsx"
 import { state } from "../state/map.mts"
 
@@ -95,6 +96,35 @@ export const RemindVisit = ({ visit }: { visit: Visit }) =>
     target={() => targetOf({ way: "", visit })}
     plan={headsUp => r(() => reminderFor(visit, headsUp.value))}
   />
+
+/** For a class's reminder: every meeting of its section, as by default, or the one shown alone */
+const ForMeetings = ({ every, code, day }: { every: Write<boolean>, code: string, day: string }) =>
+  <div class="field">
+    <span id="for-meetings">For</span>
+    <div class="segmented" role="group" aria-labelledby="for-meetings">
+      <button type="button" aria-pressed={r(() => every.value ? "true" : "false")} onclick={() => every.value = true}>Every {code} meeting</button>
+      <button type="button" aria-pressed={r(() => every.value ? "false" : "true")} onclick={() => every.value = false}><DayName day={day} /> only</button>
+    </div>
+  </div>
+
+/**
+ * Remind me for a class's meeting, by its section's id: every meeting from it on by default, going on to each next as
+ * it passes (src/reminders/queue.mts), or that one alone
+ */
+export const RemindClass = ({ visit, section, code }: { visit: Visit, section: string, code: string }) => {
+  const every = r(true)
+  return (
+    <RemindButton
+      target={() => targetOf({ way: "", visit })}
+      plan={headsUp => r(() => reminderFor(visit, headsUp.value))}
+      queue={reminder => every.value ? queueOf(reminder, section, state.resolveClass(section) ?? [], locate, state.now.peek()) : undefined}
+      choices={set => {
+        every.value = set ? set.queue !== undefined : true
+        return <ForMeetings every={every} code={code} day={localDay(visit.arriveBy)} />
+      }}
+    />
+  )
+}
 
 export const Remind = (props: { itinerary: Itinerary } | VisitProps) => {
   if (isSupported === "none")

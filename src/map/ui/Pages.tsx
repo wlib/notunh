@@ -49,7 +49,7 @@ import { ClockRange, ClockTime, Count, Counted, Day, DayRange, List, Minutes, We
 import { capture } from "../../shell/usage.tsx"
 import { Icon } from "../../shell/ui.tsx"
 import { minutes, nowMs, walkTo } from "./common.tsx"
-import { Remind, RemindVisit } from "./Remind.tsx"
+import { Remind, RemindClass, RemindVisit } from "./Remind.tsx"
 import { AreaPageView, ParkingView, parkingFor } from "./Parking.tsx"
 import { Group } from "./Courses.tsx"
 import { ProgramView, ProgramsLine } from "./Program.tsx"
@@ -422,8 +422,16 @@ const SectionView = ({ courses, term, section }: { courses: Courses, term: Term,
           </div>
         )
       })}
+      {r(() => next.value?.place && <div class="view-actions">
+        <button type="button" class="button primary" onclick={() => directions(next.peek() && visitOf(next.peek()!), codeOf(section))}>Directions</button>
+      </div>)}
       <div class="view-actions">
-        {r(() => next.value?.place && <button type="button" class="button primary" onclick={() => directions(next.peek() && visitOf(next.peek()!), codeOf(section))}>Directions</button>)}
+        {r(() => {
+          void nextId.value
+          const visit = !isFinal.peek() && next.peek() && visitOf(next.peek()!)
+          // For this class, every meeting from the next on, or that one (src/reminders/queue.mts), saved or not
+          return visit && <RemindClass visit={visit} section={key} code={courseOf(section)} />
+        })}
         <button type="button" class="button" aria-pressed={r(() => saved.value ? "true" : "false")} onclick={() => saved.peek() ? state.unsave(found) : state.save(found)}>
           {r(() => saved.value ? "Saved" : "Save")}
         </button>
@@ -441,17 +449,6 @@ const SectionView = ({ courses, term, section }: { courses: Courses, term: Term,
             <a class="go" href={rmpUrl(instructor.name)} target="_blank" rel="noopener">RateMyProfessors ›</a>
           </Line>
         )}
-        {r(() => {
-          void nextId.value
-          const visit = !isFinal.peek() && next.peek() && visitOf(next.peek()!)
-          // For this class, meeting after meeting (src/reminders/queue.mts), saved or not
-          return visit && (
-            <div class="line remind-line">
-              <span>Reminder</span>
-              <Remind visit={visit} offset={r(0)} section={{ id: key, resolve: state.resolveClass }} />
-            </div>
-          )
-        })}
         {meets(section) && <CalendarLine path={calendarPath("section", term.code, section.crn)} subscribe={calendarPath("section", term.code, section.crn)} />}
         <Needs code={courseOf(section)} />
         <Line label="Seats, restrictions"><a class="go" href={registrarUrl(term.code, section.crn)} target="_blank" rel="noopener">Course Search ›</a></Line>
@@ -468,7 +465,6 @@ const SectionView = ({ courses, term, section }: { courses: Courses, term: Term,
 }
 
 const PersonView = ({ courses, person }: { courses: Courses, person: Person }) => {
-  const offset = r(0)
   const teaching = r(() => nextTeaching(person, courses.calendar, nowMs()))
   const nextId = r(() => teaching.value.next?.id)
   const codes = [...new Set(person.teaching.map(({ section }) => courseOf(section)))]
@@ -484,7 +480,7 @@ const PersonView = ({ courses, person }: { courses: Courses, person: Person }) =
             {current && <p class="muted">Now: {courseOf(current.section)} in {current.where}, till <ClockTime at={new Date(current.end)} /></p>}
             <p class="view-label">Next</p>
             {next
-              ? <NextClass next={next} offset={offset} />
+              ? <NextClass next={next} />
               : <p class="muted">No more classes scheduled this term.</p>}
           </div>
         )
@@ -520,8 +516,8 @@ const VisitActions = ({ visit, what, remind, children }: { visit: Visit, what: s
     </div>
   </>
 
-/** A person's next class: when, where, and what to do about getting there */
-const NextClass = ({ next, offset }: { next: CourseEvent & { section: Section }, offset: Write<number> }) => {
+/** A person's next class: when, where, and what to do about getting there, a reminder for every meeting of it among it */
+const NextClass = ({ next }: { next: CourseEvent & { section: Section } }) => {
   const visit = visitOf(next)
   const minutesAway = Math.round((next.start - nowMs()) / 60_000)
   return (
@@ -529,7 +525,7 @@ const NextClass = ({ next, offset }: { next: CourseEvent & { section: Section },
       {/* bruh has no relative time element: "in" is said here, and the minutes are its number's */}
       <p class="view-when"><When {...next} />{minutesAway < 60 && <span class="muted"> · in <Minutes value={Math.max(1, minutesAway)} /></span>}</p>
       <Facts where={next.where} place={next.place} extra={codeOf(next.section)} />
-      {visit && <VisitActions visit={visit} what={codeOf(next.section)} remind={<Remind visit={visit} offset={offset} />} />}
+      {visit && <VisitActions visit={visit} what={codeOf(next.section)} remind={<RemindClass visit={visit} section={keyOf(next.term, next.crn)} code={courseOf(next.section)} />} />}
     </>
   )
 }

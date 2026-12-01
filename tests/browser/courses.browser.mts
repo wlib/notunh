@@ -1,17 +1,15 @@
 // The courses on the map, on a phone, from the courses' fixtures (tests/courses/fixtures.mts) moved by whole weeks so
 // their term is under way this week, and the clock set to this week's Tuesday: searching an instructor's name answers
 // with their next class and its room; a section's page leads with its next meeting; saving a section puts it in
-// Yours and You's week; and Remind on an instructor's class is set with nothing saved. Screenshots go to
-// NOTUNH_SHOTS when it's set
+// Yours and You's week; and Remind me on an instructor's class is set for every meeting with nothing saved, which
+// the section's page finds and changes to that meeting's alone. Screenshots go to NOTUNH_SHOTS when it's set
 
 import { test as base, expect, devices, type BrowserContext, type Page } from "@playwright/test"
-import { type Fixture, open, shoot, startFixture, synced } from "./fixture.mts"
+import { type Fixture, open, shoot, startFixture, stubReminders, synced } from "./fixture.mts"
 import { type CoursesIndex, type Section, type TermFile, courseOf } from "../../src/courses/course.mts"
 import { emptyCalendar } from "../../src/courses/calendar.mts"
 import { addDays, atClock, daysBetween, localDay, weekday } from "../../src/shared/time.mts"
 import { fall } from "../courses/fixtures.mts"
-import { type Command, type Watches, commanded } from "../../src/reminders/watch.mts"
-import { type Decided, type Sent, decide } from "bruh/propose"
 
 const test = base.extend<{ fixture: Fixture }>({
   fixture: async ({}, use) => {
@@ -206,27 +204,11 @@ test("today has every class still to come, not just the next: the sooner as the 
 test.describe(() => {
   test.use({ serviceWorkers: "allow" })
 
-  test("Remind on an instructor's next class is set with nothing saved", async ({ page, context, fixture, browserName }) => {
+  test("Remind me on an instructor's next class is for every meeting of it by default, with nothing saved, and the section's page finds that one reminder, which it changes to that meeting's alone", async ({ page, context, fixture, browserName }) => {
     test.skip(browserName !== "chromium", "Only Chromium's push can be stubbed this way")
     await page.clock.setFixedTime(tuesday("08:00"))
-    // As tests/browser/push.browser.mts stubs them: no push service in headless Chromium, and a Worker that takes it
-    await context.addInitScript(() => {
-      Object.defineProperty(Notification, "permission", { get: () => "granted" })
-      const subscription = { toJSON: () => ({ endpoint: "https://fcm.googleapis.com/fcm/send/stub", keys: { p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6", auth: "BTBZMqHH6r4Tts7J_aSIgg" } }) } as unknown as PushSubscription
-      PushManager.prototype.subscribe = async () => subscription
-      PushManager.prototype.getSubscription = async () => subscription
-    })
-    const watched: unknown[] = []
-    await context.route("**/api/pushKey", route => route.fulfill({ json: { key: "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8" } }))
-    // The device's Reminders object, taking every watch it's told
-    let object: Decided<Watches> = { state: {}, v: Date.now(), proposers: {} }
-    await context.route("**/api/reminders", async route => {
-      const [sent] = route.request().postDataJSON() as [Sent<Command>]
-      watched.push(...sent.proposals)
-      const { decided, answer } = decide(object, route.request().headers().authorization?.match(/^Bearer ([\w-]+)\./)?.[1] ?? "", sent, (watches: Watches, command: Command) => ({ state: commanded(watches, command) }), { pending: 32, bytes: 4096 })
-      object = decided
-      await route.fulfill({ json: answer })
-    })
+    const { sent } = await stubReminders(context)
+    const watched = () => sent.map(({ body }) => body?.watch)
     await serveCourses(context)
     await open(page, fixture.origin)
     await page.getByPlaceholder("Search campus").click()
@@ -234,10 +216,31 @@ test.describe(() => {
     await page.getByRole("button", { name: /David Benedetto/ }).click()
     await expect(page.locator(".view-label", { hasText: "Next" })).toBeVisible()
     await page.getByRole("button", { name: "Remind me", exact: true }).click()
-    await expect(page.getByText("Reminder set")).toBeVisible()
-    expect(watched.length).toBeGreaterThan(0)
+    const sheet = page.getByRole("dialog", { name: "Remind me" })
+    const meetings = sheet.getByRole("group", { name: "For" })
+    await expect(meetings.getByRole("button", { pressed: true })).toHaveText(/^Every CS \d{3} meeting$/)
+    await expect(meetings.getByRole("button", { pressed: false })).toHaveText(/^\w+ only$/)
+    await shoot(page, "built-sheet-class")
+    await sheet.getByRole("button", { name: /^Remind me at / }).click()
+    await expect(sheet).toBeHidden()
+    await expect(page.getByRole("button", { name: / reminder$/ })).toHaveAttribute("aria-pressed", "true")
+    await expect.poll(() => sent.length).toBeGreaterThan(0)
+    const kept = async () => Object.values((await page.evaluate(async () => (await (await caches.open("reminders-v1")).match("/state.json"))!.json()) as { document: { reminders: Record<string, { queue?: { section: string, next: unknown[] } }> } }).document.reminders)
+    const [every] = await kept()
+    expect(every.queue?.section).toMatch(/^202610:\d{5}$/)
+    expect(every.queue?.next.length).toBeGreaterThan(0)
+
+    // The section's own page finds the same reminder, pressed, and changed to today's meeting alone it's still one
+    await open(page, fixture.origin, `/map/section/${every.queue!.section.replace(":", "/")}`)
+    await page.getByRole("button", { name: / reminder$/ }).click()
+    await expect(meetings.getByRole("button", { pressed: true })).toHaveText(/^Every /)
+    await meetings.getByRole("button", { name: / only$/ }).click()
+    await sheet.getByRole("button", { name: /^Remind me at / }).click()
+    await expect(sheet).toBeHidden()
+    await expect.poll(async () => (await kept()).map(({ queue }) => queue)).toEqual([undefined])
+    expect(watched().length).toBeGreaterThan(0)
     // The Worker hears a time and a place, never the class
-    expect(JSON.stringify(watched)).not.toMatch(/CS \d{3}|Benedetto/)
+    expect(JSON.stringify(sent)).not.toMatch(/CS \d{3}|Benedetto/)
     expect(await synced(page, "courses-saved") ?? []).toEqual([])
   })
 })

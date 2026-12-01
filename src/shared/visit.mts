@@ -6,9 +6,6 @@
 
 import * as v from "valibot"
 
-/** ms before its time a visit asks to be there by, to choose from: at the start, 5 or 10 minutes before */
-export const OFFSETS = [0, 300_000, 600_000]
-
 export const Visit = v.object({
   destination: v.object({ place: v.string(), where: v.string() }),
   /** Epoch ms it starts, which is what it's to be there by, less the offset */

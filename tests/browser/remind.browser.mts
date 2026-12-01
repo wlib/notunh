@@ -86,3 +86,29 @@ test("an event's Remind me opens the one sheet, which sets a reminder to be ther
   await page.getByRole("button", { name: "Remind me", exact: true }).click()
   await expect(sheet.getByRole("group", { name: "Heads-up" }).getByRole("button", { pressed: true })).toHaveText("10 min")
 })
+
+test("a place's Remind me asks in its sheet when to be there by, the next whole hour to begin with, and sets a reminder to be there then", async ({ page, context, fixture }) => {
+  const { sent } = await stubReminders(context)
+  await open(page, fixture.origin, "/map/place/Kingsbury+Hall")
+  await expect(page.locator(".view").getByRole("heading", { name: "Kingsbury Hall" })).toBeVisible()
+  // No time field on the page itself, which would be left dead without the Worker
+  await expect(page.getByLabel("Be there by")).toHaveCount(0)
+  await page.getByRole("button", { name: "Remind me", exact: true }).click()
+  const sheet = sheetOf(page)
+  const by = sheet.getByLabel("Be at Kingsbury Hall by")
+  await expect(by).toHaveValue(/^\d{2}:00$/)
+  // Two hours on, at a whole hour, as a time typed is the next one on the clock
+  const hour = (new Date(Date.now() + 2 * 3_600_000).getHours() + 24) % 24
+  const asked = `${String(hour).padStart(2, "0")}:00`
+  await by.fill(asked)
+  await by.dispatchEvent("change")
+  await shootBoth(page, "built-sheet-place")
+  await sheet.getByRole("button", { name: /^Remind me at / }).click()
+  await expect(sheet).toBeHidden()
+  await expect(page.getByRole("button", { name: / reminder$/ })).toHaveAttribute("aria-pressed", "true")
+  await expect.poll(() => sent.length).toBe(1)
+  const [reminder] = await kept(page)
+  expect(reminder.visit).toMatchObject({ destination: { place: "Kingsbury Hall", where: "" }, offset: 0 })
+  expect(new Date(reminder.visit!.arriveBy).getHours()).toBe(hour)
+  expect(reminder.end).toBeLessThanOrEqual(reminder.visit!.arriveBy / 1000)
+})

@@ -1059,43 +1059,14 @@ a.more {
   font-size: 0.85rem;
 }
 
-/* A reminder of when to leave, under the chosen itinerary's steps, or under the walk option once it's chosen */
-
+/* Remind me, under the chosen itinerary's steps, or under the walk option once it's chosen */
 .remind {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
   margin: 0 0.75rem 0.75rem;
-  font-size: 0.9rem;
-}
-
-/* As large as the heads-up beside it, which iOS needs at 16px */
-.remind .button {
-  font-size: max(1rem, 16px);
-}
-
-.remind .link {
-  padding: 0;
-  border: none;
-  background: none;
-  font: inherit;
-  color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
 }
 
 .remind:empty {
   display: none;
-}
-
-.remind p {
-  margin: 0;
-}
-
-.remind select {
-  min-inline-size: 0;
-  max-inline-size: 100%;
 }
 
 
@@ -1585,18 +1556,6 @@ a.more {
   font-size: max(1rem, 16px);
 }
 
-/* Set apart from the facts above and the actions below, within a lead that isn't a grid of its own */
-.view .offsets {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.375rem;
-  margin-block: 0.25rem 0.5rem;
-}
-
-.view .remind {
-  margin: 0;
-}
-
 .view h3,
 .found h3 {
   margin: 0.5rem 0 0;
@@ -1953,24 +1912,6 @@ a.more {
   background: oklch(0% 0 0 / 0.45);
   font-size: 1.25rem;
   color: inherit;
-}
-
-/* Remind's own button and heads-up wrap under its label, and with nothing to offer, as without push, the label goes too */
-.remind-line:not(.place-by):not(:has(.remind:not(:empty))) {
-  display: none;
-}
-
-.remind-line .remind {
-  flex: 1 1 100%;
-}
-
-.remind-line input {
-  min-block-size: var(--tap);
-  padding: 0.25rem 0.6rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-s);
-  background: var(--surface);
-  font-size: max(1rem, 16px);
 }
 
 .rows {

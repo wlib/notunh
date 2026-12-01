@@ -142,7 +142,7 @@ test("an old page is refused as before, with the status and words the old routes
     [guests[1].command("POST", `/api/pins/${body.id}/going`, { going: true }), 409, "Full"],
     [guests[1].command("PUT", `/api/pins/${body.id}`, body), 403, "Not your event"],
     [host.command("POST", "/api/pins", { ...body, id: "pin-cccccccccccccccc", times: [{ start: NOW + 200 * 86_400_000, end: NOW + 201 * 86_400_000 }] }), 400, "An event is for the coming weeks"],
-    [host.command("POST", `/api/link/${code}`), 409, "That device is already yours"],
+    [host.command("POST", `/api/link/${code}`), 409, "That's this device's own code; approve it on your other device"],
     [host.command("POST", "/api/link/ABCD-EFGH"), 404, "No such code, or it's expired"],
     [host.command("POST", "/api/email/verify", { address: "host@unh.edu", code: "123456" }), 404, "No code sent from this device; send one"]
   ] as const

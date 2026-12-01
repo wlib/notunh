@@ -86,8 +86,8 @@ test("a club's meeting saved from today's list is that meeting alone, in Yours, 
   await expect(laptop.locator(".code")).toHaveText(CODE)
   const code = (await laptop.locator(".code").textContent())!
   await page.goto(`${fixture.origin}/map/#link=${code.replace("-", "").toLowerCase()}`)
-  await page.getByRole("button", { name: "Approve" }).click()
-  await expect(page.getByText("Approved.")).toBeVisible()
+  await page.getByRole("button", { name: "Link that device" }).click()
+  await expect(page.getByText("Linked. That device shares")).toBeVisible()
   await laptop.bringToFront()
   await laptop.evaluate(() => dispatchEvent(new FocusEvent("focus")))
   await expect(laptop.getByText("Linked.")).toBeVisible()

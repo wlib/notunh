@@ -39,6 +39,9 @@ test.use({ ...phone, proxy: { server: "http://127.0.0.1:9", bypass: "127.0.0.1" 
 const openMap = (page: Page, origin: string) =>
   open(page, origin, "/map/")
 
+/** How long a linking code lasts */
+const LINK_MS = 2 * 60_000
+
 /** A linking code as shown, once the Worker has given one */
 const CODE = /^[2-9A-Z]{4}-[2-9A-Z]{4}$/
 
@@ -408,18 +411,64 @@ test("a code shown on one device, typed on another, links them as one person", a
   await expect(laptop.getByRole("img", { name: `QR code for ${code}` })).toBeVisible()
   await shoot(laptop, "link-code")
 
-  // The phone opens the code's link, as scanning the QR does, and approves it
+  await expect(laptop.getByText("On your other device:")).toBeVisible()
+
+  // The phone opens the code's link, as scanning the QR does, which asks at the top of You before linking
   await page.goto(`${fixture.origin}/map/#link=${code.replace("-", "").toLowerCase()}`)
-  await expect(page.getByLabel("Code from another device")).toHaveValue(code.replace("-", "").toUpperCase())
-  await page.getByRole("button", { name: "Approve" }).click()
-  await expect(page.getByText("Approved.")).toBeVisible()
+  const asking = page.getByRole("region", { name: "Link a device" })
+  await expect(asking).toContainText(`Link the device showing ${code}?`)
+  await expect(asking.getByRole("button", { name: "Link that device" })).toBeInViewport()
+  await shoot(page, "link-asked")
+  await asking.getByRole("button", { name: "Link that device" }).click()
+  await expect(asking.getByRole("status")).toHaveText("Linked. That device shares your courses, saves, and settings with this one now.")
+  await shoot(page, "link-approved")
   // Back on the laptop, which asks at once rather than at its next poll, however loaded the machine
   await laptop.bringToFront()
   await laptop.evaluate(() => dispatchEvent(new FocusEvent("focus")))
-  await expect(laptop.getByText("Linked.")).toBeVisible()
+  await expect(laptop.getByText("Linked. Your courses, saves, and settings from your other device are here now.")).toBeVisible()
+  await expect(laptop.locator(".code")).toHaveCount(0)
+  await shoot(laptop, "link-linked")
+  // Opened again, the code is said to be linked already
+  await page.goto(`${fixture.origin}/map/#link=${code.replace("-", "")}`)
+  await page.getByRole("button", { name: "Link that device" }).click()
+  await expect(page.getByRole("region", { name: "Link a device" }).getByRole("status")).toHaveText("Already linked; that device has your things")
   // The laptop is the pin's maker now
   await laptop.goto(fixture.origin + path)
   await expect(laptop.getByRole("button", { name: "Delete", exact: true })).toBeVisible()
+  await other.close()
+})
+
+test("a device's own code opened on it says to approve it on the other, a code used or expired says so, and Not now links nothing", async ({ page, browser, fixture }) => {
+  test.slow()
+  await page.clock.install()
+  await openMap(page, fixture.origin)
+  await page.getByRole("button", { name: "You", exact: true }).click()
+  await page.getByRole("button", { name: "Show a code on this device" }).click()
+  await expect(page.locator(".code")).toHaveText(CODE)
+  const own = (await page.locator(".code").textContent())!
+  // Its own QR, scanned with its own camera
+  await page.goto(`${fixture.origin}/map/#link=${own.replace("-", "")}`)
+  await page.getByRole("button", { name: "Link that device" }).click()
+  await expect(page.getByRole("region", { name: "Link a device" }).getByRole("status")).toHaveText("That's this device's own code; approve it on your other device")
+  await shoot(page, "link-own-code")
+
+  // Not now leaves the other device as it was
+  const other = await stranger(browser)
+  const laptop = await other.newPage()
+  await openMap(laptop, fixture.origin)
+  await laptop.getByRole("button", { name: "You", exact: true }).click()
+  await laptop.getByRole("button", { name: "Show a code on this device" }).click()
+  await expect(laptop.locator(".code")).toHaveText(CODE)
+  const code = (await laptop.locator(".code").textContent())!
+  await page.goto(`${fixture.origin}/map/#link=${code.replace("-", "")}`)
+  await page.getByRole("button", { name: "Not now" }).click()
+  await expect(page.getByRole("region", { name: "Link a device" })).toHaveCount(0)
+  // Two minutes on, the laptop says its code expired, and so does approving it
+  await laptop.clock.install()
+  await laptop.clock.runFor(LINK_MS + 3_000)
+  await laptop.evaluate(() => dispatchEvent(new FocusEvent("focus")))
+  await expect(laptop.getByText("The code expired before it was approved. Show a new one.")).toBeVisible()
+  await shoot(laptop, "link-expired")
   await other.close()
 })
 
@@ -447,7 +496,7 @@ test("approving a code shown by a verified device shows its address on the appro
   await page.getByRole("button", { name: "You", exact: true }).click()
   await page.getByLabel("Code from another device").fill(code)
   await page.getByRole("button", { name: "Approve" }).click()
-  await expect(page.getByText("Approved.")).toBeVisible()
+  await expect(page.getByText("Linked. That device shares")).toBeVisible()
   await expect(page.getByText("Verified as")).toContainText("bo@unh.edu")
   await other.close()
 })
@@ -614,7 +663,7 @@ test("a code's link opened on the device that asked for it verifies at once, ope
   await expect(asker.getByText("Code sent to fay@unh.edu")).toBeVisible()
   const second = codeOf((await inbox()).at(-1)!)
   await open(laptop, fixture.origin, second.link)
-  await expect(laptop.getByText("Verify fay@unh.edu on this device?")).toBeVisible()
+  await expect(laptop.getByText("Verify fay@unh.edu on this device?")).toBeInViewport()
   await shoot(laptop, "email-link-other-device")
   await laptop.getByRole("button", { name: "Verify this device" }).click()
   await expect(laptop.getByText("Verified as")).toContainText("fay@unh.edu")
@@ -724,8 +773,8 @@ test("a permit set or removed on one of two linked devices reaches the other, an
   const code = (await laptop.locator(".code").textContent())!
   // A link of its own, as the phone's camera opens it, rather than a fragment on the page it's on
   await page.goto(`${fixture.origin}/map/you#link=${code.replace("-", "")}`)
-  await page.getByRole("button", { name: "Approve" }).click()
-  await expect(page.getByText("Approved.")).toBeVisible()
+  await page.getByRole("button", { name: "Link that device" }).click()
+  await expect(page.getByText("Linked. That device shares")).toBeVisible()
 
   // The phone sets a permit, and the laptop has it
   await page.goto(parking)

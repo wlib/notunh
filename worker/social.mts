@@ -50,24 +50,26 @@ export type Feature = "pins" | "link" | "email" | "sync"
  * (legacy.mts). A malformed request, a wrong secret, a feature switched off, and too much at once are still thrown
  */
 export const REFUSALS = {
-  "An event is for the coming weeks":              400,
-  "Listing an event takes a verified UNH address": 403,
-  "No such event":                                 404,
-  "Not your event":                                403,
-  "The time's still to pick":                      409,
-  "Full":                                          409,
-  "The time's set":                                409,
-  "No such time":                                  400,
-  "More are going than that":                      409,
-  "No such code, or it's expired":                 404,
-  "That device is already yours":                  409,
-  "No code sent from this device; send one":       404,
-  "That code expired; send a new one":             404,
-  "That code was already used":                    409,
-  "That code is for another address":              403,
-  "Too many tries; send a new code":               403,
-  "Not the code":                                  403,
-  "No such link":                                  404
+  "An event is for the coming weeks":                               400,
+  "Listing an event takes a verified UNH address":                  403,
+  "No such event":                                                  404,
+  "Not your event":                                                 403,
+  "The time's still to pick":                                       409,
+  "Full":                                                           409,
+  "The time's set":                                                 409,
+  "No such time":                                                   400,
+  "More are going than that":                                       409,
+  "No such code, or it's expired":                                  404,
+  "That code expired; show a new one":                              404,
+  "That's this device's own code; approve it on your other device": 409,
+  "Already linked; that device has your things":                    409,
+  "No code sent from this device; send one":                        404,
+  "That code expired; send a new one":                              404,
+  "That code was already used":                                     409,
+  "That code is for another address":                               403,
+  "Too many tries; send a new code":                                403,
+  "Not the code":                                                   403,
+  "No such link":                                                   404
 } as const
 
 export type Refusal = { refused: keyof typeof REFUSALS }
@@ -546,6 +548,10 @@ const linkCode = async () => {
 
 const Code = v.pipe(v.string(), v.transform(parseCode), v.string("Not a code"))
 
+/**
+ * A code another device shows, approved: refused, saying which, where it's this device's own, its device is already
+ * this person's, or it's been used or has expired
+ */
 const approve = async (shown: string): Promise<{ linked: true } | Refusal> => {
   const c = call()
   on(c, "link")
@@ -553,12 +559,18 @@ const approve = async (shown: string): Promise<{ linked: true } | Refusal> => {
   const code = parsed(Code, shown)
   const who = await asDevice(c)
   const db = drizzle(c.env.DB)
-  const [link] = await db.select().from(links).where(and(eq(links.code, code), gt(links.expires, Date.now()), eq(links.linked, false)))
+  const [link] = await db.select().from(links).where(eq(links.code, code))
   if (!link)
     return no("No such code, or it's expired")
+  if (link.device === who.device)
+    return no("That's this device's own code; approve it on your other device")
   const [other] = await db.select({ person: devices.person }).from(devices).where(eq(devices.id, link.device))
-  if (!other || other.person === who.person)
-    return no("That device is already yours")
+  if (other?.person === who.person)
+    return no("Already linked; that device has your things")
+  if (link.linked)
+    return no("That code was already used")
+  if (!other || link.expires <= Date.now())
+    return no("That code expired; show a new one")
   await db.batch([...join(db, other.person, who.person), db.update(links).set({ linked: true }).where(eq(links.code, link.code))])
   return { linked: true }
 }

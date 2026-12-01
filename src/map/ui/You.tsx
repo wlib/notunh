@@ -85,11 +85,62 @@ const Code = ({ code }: { code: string }) => {
   )
 }
 
-/** Linking this device: show a code for another to approve, or approve a code another shows */
+/** What linking shares, as both devices say it */
+const SHARED = "your courses, saves, and settings"
+
+/** A code another device shows, approved here: what's said once it's linked, or why not */
+const approving = async (code: string) => {
+  const approved = await api.approve(code)
+  if ("refused" in approved)
+    return approved.refused
+  capture("device_approved")
+  takeMerged()
+  return `Linked. That device shares ${SHARED} with this one now.`
+}
+
+/**
+ * A code's QR, scanned with a camera, opens the map here: You, with this at its top, asking first, as linking gives
+ * the device showing the code everything of yours, so only a deliberate tap does it
+ */
+const LinkAsked = () => {
+  const code = asked?.kind === "link" ? asked.code : undefined
+  const isOpen = r(code !== undefined)
+  const isBusy = r(false)
+  const standing = r<string>()
+  const link = () => {
+    isBusy.value = true
+    void approving(code!).then(said => standing.value = said, (error: Error) => standing.value = error.message).finally(() => isBusy.value = false)
+  }
+  return r(() => isOpen.value && code && (
+    <section class="you-section you-ask" aria-label="Link a device">
+      <h3 class="eyebrow">Link a device</h3>
+      {() => standing.value
+        ? <>
+            <p class="notice" role="status">{standing.value}</p>
+            <div class="field-row"><button type="button" class="button" onclick={() => isOpen.value = false}>Done</button></div>
+          </>
+        : <>
+            <p>Link the device showing <strong>{shown(code)}</strong>? It'll share {SHARED}, and your UNH email, with this one.</p>
+            <div class="field-row">
+              <button type="button" class="button primary" disabled={isBusy} onclick={link}>Link that device</button>
+              <button type="button" class="button" onclick={() => isOpen.value = false}>Not now</button>
+            </div>
+            <p class="muted">Only for your own device, in front of you. If you use notunh from your Home Screen, open it there and type the code under Devices instead.</p>
+          </>
+      }
+    </section>
+  ))
+}
+
+/**
+ * Linking this device: a new one shows a code, saying what to do on the other, and says so once it's approved, which
+ * it asks every couple of seconds and at once on coming back to the page; a device you already use types a code
+ * another shows, or scans its QR (LinkAsked)
+ */
 const Devices = () => {
   const code = r<string>()
   const standing = r<string>()
-  const typed = r(asked?.kind === "link" ? asked.code ?? "" : "")
+  const typed = r("")
   let timer: ReturnType<typeof setInterval> | undefined
   /** Asks whether the code shown has been approved: every so often, and at once on coming back to this page, as from approving it on the other device */
   let check: (() => void) | undefined
@@ -111,14 +162,14 @@ const Devices = () => {
         if (answer?.linked) {
           stop()
           code.value = undefined
-          standing.value = "Linked."
+          standing.value = "Linked. Your courses, saves, and settings from your other device are here now."
           capture("device_linked")
           takeMerged()
         }
         else if (!answer || Date.now() > expires) {
           stop()
           code.value = undefined
-          standing.value = "The code expired."
+          standing.value = "The code expired before it was approved. Show a new one."
         }
       }, () => {})
       timer = setInterval(check, POLL_MS)
@@ -126,40 +177,48 @@ const Devices = () => {
     }, (error: Error) => standing.value = error.message)
   }
 
-  const approve = () => {
+  const cancel = () => {
+    stop()
+    code.value = undefined
+  }
+
+  const approve = (event: Event) => {
+    event.preventDefault()
     const parsed = parseLinkCode(typed.peek())
     if (!parsed)
       return standing.value = "A code is eight letters and digits."
-    api.approve(parsed).then(
-      approved => {
-        if ("refused" in approved)
-          return standing.value = approved.refused
-        standing.value = "Approved."
-        typed.value = ""
-        capture("device_approved")
-        takeMerged()
-      },
-      (error: Error) => standing.value = error.message
-    )
+    void approving(parsed).then(said => {
+      standing.value = said
+      if (said.startsWith("Linked."))
+        typed.value = input.value = ""
+    }, (error: Error) => standing.value = error.message)
   }
 
-  const input: HTMLInputElement = <input type="text" inputmode="text" autocapitalize="characters" autocomplete="off" spellcheck={false} placeholder="ABCD-EFGH" aria-label="Code from another device" value={typed.peek()} oninput={() => typed.value = input.value} />
+  const input: HTMLInputElement = <input type="text" inputmode="text" autocapitalize="characters" autocomplete="off" spellcheck={false} enterkeyhint="go" placeholder="ABCD-EFGH" aria-label="Code from another device" oninput={() => {
+    typed.value = input.value
+    standing.value = undefined
+  }} />
 
   return (
     <section class="you-section">
       <h3 class="eyebrow">Devices</h3>
-      <p class="muted">On a new device, show a code and approve it from one you already use, within {LINK_TTL / 60_000} minutes.</p>
       {() => code.value
         ? <>
+            <p><strong>On your other device:</strong> open notunh, go to You, and type this code under Devices, or scan it with the camera. It works for {LINK_TTL / 60_000} minutes.</p>
             <Code code={code.value} />
-            <p class="muted">Scan it with your other device, or type the code there.</p>
+            <p class="muted">Waiting for it… This updates by itself once it's approved. <button type="button" class="go" onclick={cancel}>Cancel</button></p>
           </>
-        : <button type="button" class="button" onclick={show}>Show a code on this device</button>
+        : <>
+            <p class="muted">Use notunh on another device too? Link them to share {SHARED}.</p>
+            <p><strong>On the new device:</strong> show a code here.</p>
+            <button type="button" class="button" onclick={show}>Show a code on this device</button>
+            <p><strong>On the device you already use:</strong> scan the new one's code with the camera, or type it here.</p>
+            <form class="field-row" onsubmit={approve}>
+              {input}
+              <button type="submit" class="button">Approve</button>
+            </form>
+          </>
       }
-      <div class="field-row">
-        {input}
-        <button type="button" class="button" onclick={approve}>Approve</button>
-      </div>
       {() => standing.value && <p class="notice" role="status">{standing.value}</p>}
     </section>
   )
@@ -339,7 +398,7 @@ const Email = () => {
         ? <p>Verified as <strong>{verified.value}</strong>.</p>
         : toConfirm.value
         ? <div class="you-ask" role="group" aria-label="Verify from a link">
-            <p>Verify <strong>{toConfirm.value.address}</strong> on this device? This device didn't ask for the code, so go on only if that's your email: it'll get the things kept for it.</p>
+            <p>Verify <strong>{toConfirm.value.address}</strong> on this device? It didn't ask for this code, so go on only if that's your email.</p>
             <div class="field-row">
               <button type="button" class="button primary" disabled={isBusy} onclick={() => byLink(toConfirm.peek()!)}>Verify this device</button>
               <button type="button" class="button" onclick={() => toConfirm.value = undefined}>Not now</button>
@@ -390,16 +449,21 @@ const Saved = () =>
     </>
   })
 
-/** You: this device, your reminders and asks, what you've saved, your courses, your calendars, your UNH email, and your devices */
+/**
+ * You: this device, your reminders and asks, what you've saved, your courses, your calendars, your UNH email, and your
+ * devices; a device's code or an email's link it was opened by first
+ */
 export const YouView = () => <>
   <Head title="You" />
   <p class="view-facts">{() => verified.value ? <>This device · <strong>{verified.value}</strong></> : "This device · no account"}</p>
+  <LinkAsked />
+  {asked?.kind === "verify" && <Email />}
   <YourReminders />
   <Asks />
   <Saved />
   <MyCourses />
   <MyCalendar />
-  <Email />
+  {asked?.kind !== "verify" && <Email />}
   <Devices />
 </>
 

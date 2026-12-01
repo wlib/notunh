@@ -19,7 +19,9 @@ import { spawn, type ChildProcess } from "node:child_process"
 import { readFileSync, existsSync, globSync, mkdirSync } from "node:fs"
 import { join, extname } from "node:path"
 import type { AddressInfo } from "node:net"
-import { test, type Page } from "@playwright/test"
+import { test, type BrowserContext, type Page } from "@playwright/test"
+import { type Decided, type Sent as Proposed, decide } from "bruh/propose"
+import { type Command, type Watches, commanded } from "../../src/reminders/watch.mts"
 import { republished } from "../../scripts/republish.mts"
 
 export const RELEASES = ["A", "B", "C", "D", "R", "H", "F"] as const
@@ -243,3 +245,58 @@ export const synced = (page: Page, key: string) =>
     const kept = await (await (await caches.open("reminders-v1")).match("/prefs.json"))?.json() as Kept | undefined
     return kept?.document.entries[key]?.value ?? null
   }, key)
+
+/** A VAPID public key for the stubbed Worker to give, which no push service will ever be asked with */
+const PUSH_KEY = "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8"
+
+/** A watch set or cancelled with the stubbed Worker: which, the reminder it's of, what it was set with, and the device's credential */
+export type Commanded = { name: "set" | "cancel", id: string, body?: { subscription: unknown, watch: Record<string, unknown> }, secret?: string }
+
+/**
+ * Pushes as a phone has them, which headless browsers haven't: notifications allowed, off (localStorage
+ * `test-permission` set to "denied"), or, as iPhone's Safari outside the Home Screen app, no PushManager at all
+ * (`test-push` set to "install"); a subscription while they're allowed; and the Worker's key and the device's
+ * Reminders object, taking every watch it's told, each once, as bruh/propose's `decide` does, and forgetting the
+ * device when asked. What it decided is recorded
+ */
+export const stubReminders = async (context: BrowserContext) => {
+  await context.addInitScript(() => {
+    const permission = () => localStorage.getItem("test-permission") ?? "granted"
+    if (localStorage.getItem("test-push") === "install") {
+      const scope = window as { PushManager?: unknown, Notification?: unknown }
+      delete scope.PushManager
+      delete scope.Notification
+      Object.defineProperty(navigator, "standalone", { value: false })
+      return
+    }
+    Object.defineProperty(Notification, "permission", { get: permission })
+    const subscription = {
+      toJSON: () => ({ endpoint: "https://fcm.googleapis.com/fcm/send/stub", keys: { p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6", auth: "BTBZMqHH6r4Tts7J_aSIgg" } })
+    } as unknown as PushSubscription
+    PushManager.prototype.subscribe = async () => {
+      if (permission() !== "granted")
+        throw new DOMException("Permission denied", "NotAllowedError")
+      return subscription
+    }
+    PushManager.prototype.getSubscription = async () => permission() === "granted" ? subscription : null
+  })
+  const sent: Commanded[] = []
+  await context.route("**/api/pushKey", route => route.fulfill({ json: { key: PUSH_KEY } }))
+  let object: Decided<Watches> = { state: {}, v: Date.now(), proposers: {} }
+  await context.route("**/api/reminders", async route => {
+    const [proposed, subscription] = route.request().postDataJSON() as [Proposed<Command>, unknown]
+    const secret = route.request().headers().authorization
+    const { decided, answer, accepted } = decide(object, secret?.match(/^Bearer ([\w-]+)\./)?.[1] ?? "", proposed, (watches: Watches, command: Command) => ({ state: commanded(watches, command) }), { pending: 32, bytes: 4096 })
+    object = decided
+    for (const command of accepted)
+      sent.push(command.kind === "set"
+        ? { name: "set", id: command.id, body: { subscription, watch: command.watch }, secret }
+        : { name: "cancel", id: command.id, secret })
+    await route.fulfill({ json: answer })
+  })
+  await context.route("**/api/forgetDevice", async route => {
+    object = { state: {}, v: Date.now(), proposers: {} }
+    await route.fulfill({ status: 204 })
+  })
+  return { sent, watches: () => object.state }
+}

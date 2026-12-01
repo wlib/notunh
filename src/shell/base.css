@@ -549,6 +549,116 @@ a {
   padding-inline-start: 1.1rem;
 }
 
+/* Remind me's one sheet (src/reminders/ui/Sheet.tsx): a modal at the screen's foot, as wide as a phone at most,
+   over a dimmed page, lifted above the keyboard by the map's sheet's --keyboard where it's in it */
+.remind-sheet {
+  inset: auto 0 var(--keyboard, 0px);
+  inline-size: min(100%, 30rem);
+  max-inline-size: none;
+  max-block-size: calc(100dvh - var(--keyboard, 0px) - 2rem);
+  margin: 0 auto;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: none;
+  border-radius: var(--radius-l) var(--radius-l) 0 0;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+.remind-sheet::backdrop {
+  background: oklch(0% 0 0 / 0.35);
+}
+
+.remind-sheet-body {
+  display: grid;
+  gap: 0.9rem;
+  padding: 0 1rem max(1rem, env(safe-area-inset-bottom));
+}
+
+.remind-sheet-body > .grabber {
+  display: grid;
+  place-items: center;
+  block-size: 1.5rem;
+  margin-block-end: -0.9rem;
+}
+
+.remind-sheet-body > .grabber::before {
+  content: "";
+  inline-size: 2.25rem;
+  block-size: 0.3rem;
+  border-radius: 1rem;
+  background: var(--border);
+}
+
+.remind-sheet h2 {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+
+.remind-sheet h2 .link {
+  min-block-size: var(--tap);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.remind-sheet p {
+  margin: 0;
+}
+
+/* The ping time, said large, as the one thing the sheet is about */
+.remind-when {
+  font-size: 2rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+}
+
+.remind-when + .muted {
+  margin-block-start: 0.2rem;
+  font-size: 0.9rem;
+}
+
+.remind-sheet .field {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.remind-sheet .field > span,
+.remind-sheet .field > label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+/* At least 16px, so iOS doesn't zoom in on the field it focuses */
+.remind-sheet input {
+  min-block-size: var(--tap);
+  padding: 0.25rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  background: var(--surface-raised);
+  font-size: max(1rem, 16px);
+}
+
+.remind-actions {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.remind-actions .button {
+  font-size: max(1rem, 16px);
+}
+
+.remind-button {
+  white-space: nowrap;
+}
+
 /* A question asked before something's done for good, like deleting an event: a small box over everything, dimmed */
 .confirm {
   inline-size: min(20rem, 100% - 2rem);

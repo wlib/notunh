@@ -383,11 +383,12 @@ test("a trip is kept for the rest of the visit, on its day, so a reload within i
   expect(tomorrow.selected.peek()).toBeUndefined()
 })
 
-test("a kept trip from your location is dropped when your location can't be followed, though it still starts from you, unasked", async () => {
+test("a kept trip from your location is dropped when your location can't be followed, its start left to choose, unasked", async () => {
   const saved = { "map-trip": { day: localDay(NOON), from: { ...CENTER, name: "Your location", isYou: true }, to: { ...CENTER, name: "Stop" } } }
   const state = await load({ saved, permission: "prompt" })
+  await vi.advanceTimersByTimeAsync(0)
   expect(state.from.peek()).toBeUndefined()
-  expect(state.startsFromYou.peek()).toBe(true)
+  expect(state.startsFromYou.peek()).toBe(false)
   expect(state.to.peek()).toEqual({ ...CENTER, name: "Stop" })
   expect(state.asks()).toBe(0)
 })
@@ -483,6 +484,35 @@ test("the browser's prompt for where you are answered no leaves the start empty 
   expect(state.from.peek()).toBeUndefined()
   expect(state.locationProblem.peek()).toBeUndefined()
   expect(state.isLocating.peek()).toBe(false)
+})
+
+test("a start chosen, then you again, asks for where you are once there's somewhere to go", async () => {
+  const state = await load({ session: {}, permission: "prompt" })
+  state.from.value = { ...CENTER, name: "Dimond Library" }
+  state.to.value = KINGSBURY
+  await vi.advanceTimersByTimeAsync(0)
+  expect(state.asks()).toBe(0)
+  state.fromYou()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(state.asks()).toBe(1)
+  expect(state.isLocating.peek()).toBe(true)
+  await state.moveTo(CENTER)
+  expect(state.from.peek()).toEqual({ ...CENTER, name: "Your location", isYou: true })
+})
+
+test("swapped before you're found, the trip goes from its destination to where you are, once found", async () => {
+  const state = await load({ session: {}, permission: "prompt" })
+  state.to.value = KINGSBURY
+  await vi.advanceTimersByTimeAsync(0)
+  void state.swap()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(state.from.peek()).toEqual(KINGSBURY)
+  expect(state.startsFromYou.peek()).toBe(false)
+  await state.moveTo(CENTER)
+  expect(state.from.peek()).toEqual(KINGSBURY)
+  expect(state.to.peek()).toEqual({ ...CENTER, name: "Your location", isYou: true })
+  expect(state.asks()).toBe(1)
+  expect(state.locationProblem.peek()).toBeUndefined()
 })
 
 const starts = fc.array(

@@ -34,6 +34,7 @@ const aPage: fc.Arbitrary<Page> = fc.oneof(
   fc.record({ kind: fc.constant("parking" as const), place: fc.option(aText, { nil: undefined }), ...parking }).map(withoutNone),
   fc.record({ kind: fc.constant("area" as const), id: aText, ...parking }).map(withoutNone),
   fc.record({ kind: fc.constant("sports" as const) }),
+  fc.record({ kind: fc.constant("week" as const), day: fc.option(fc.integer({ min: -365, max: 365 }).map(days => addDays(TODAY, days)), { nil: undefined }) }).map(withoutNone),
   fc.record({ kind: fc.constantFrom("stop" as const, "bus" as const, "edit" as const), id: aText }),
   fc.record({ kind: fc.constant("new" as const), place: fc.option(aText, { nil: undefined }) }).map(withoutNone),
   fc.record({ kind: fc.constant("program" as const), slug: fc.option(aText, { nil: undefined }), course: fc.option(aText, { nil: undefined }) }).map(withoutNone),
@@ -80,8 +81,16 @@ test("parking's links carry the stay on Durham's clock and what it's for, never 
   expect(urlOf({ kind: "program", slug: "computer-science-minor", course: "CS 518" })).toBe("/map/program/computer-science-minor?course=CS+518")
 })
 
-/** The kinds of page with something that changes in place: parking's stay and purpose, and a program's course in focus */
-const IN_PLACE = ["parking", "area", "program"]
+test("the week's link carries the day it opens at, and drops one that isn't a day", () => {
+  expect(urlOf({ kind: "week", day: "2026-12-02" })).toBe("/map/week?day=2026-12-02")
+  expect(urlOf({ kind: "week" })).toBe("/map/week")
+  for (const url of ["/map/week?day=tomorrow", "/map/week?day=2026-13-40", "/map/week?day="])
+    expect(opened(url), url).toEqual({ kind: "week" })
+  expect(opened("/map/week/2026-12-02")).toBeUndefined()
+})
+
+/** The kinds of page with something that changes in place: parking's stay and purpose, a program's course in focus, and the week's day */
+const IN_PLACE = ["parking", "area", "program", "week"]
 
 test("a page is the same view whatever parking's fields ask it for or a program's course in focus, and another place, area or program is another", () =>
   fc.assert(fc.property(aPage, aPage, (a, b) => {
@@ -90,6 +99,8 @@ test("a page is the same view whatever parking's fields ask it for or a program'
       expect(isSameView(a, { ...a, stay: undefined, purpose: "errand" })).toBe(true)
     if (a.kind === "program")
       expect(isSameView(a, { ...a, course: "CS 518" })).toBe(true)
+    if (a.kind === "week")
+      expect(isSameView(a, { kind: "week", day: addDays(TODAY, 3) })).toBe(true)
     // Two pages of a kind that changes in place may be one view in different states, but any other pair whose links
     // differ are two views
     if (urlOf(a) !== urlOf(b) && !(a.kind === b.kind && IN_PLACE.includes(a.kind)))

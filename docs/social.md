@@ -78,7 +78,7 @@ Setting asks only whoever marked that time **"Going?"**: a push, "Set for Thu 4:
 
 **Going** is a count, of the spots where there are some ("Going · 3 of 4"), and **Full**, disabled, once they're taken. Taking a spot is one conditional insert, so two taps can't both take the last.
 
-A mark asks for push permission the first time, from the tap, where the browser can push (an installed app on iOS). The subscription is kept on the device's row, replaced by its next mark's, and dropped once its push service says it's gone. Remind is the visit's, independent of Going (`RemindSlot` in `pin.tsx`).
+A mark asks for push permission the first time, from the tap, where the browser can push (an installed app on iOS), subscribing as reminders do (`src/reminders/browser/push.mts`, readied by `Times` so the tap subscribes at once). The line under the times says so first, "Marking asks to notify you when the host sets a time.", or where pushes can't be had here, that you won't be asked; Mark still marks. The subscription is kept on the device's row, replaced by its next mark's, and dropped once its push service says it's gone. You lists your **Asks**, the pins whose times this device marked, still to have one set, soonest first (the `asks` procedure), each opening its page. Remind me is the visit's, independent of Going.
 
 ### Sharing
 

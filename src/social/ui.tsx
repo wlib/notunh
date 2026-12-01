@@ -8,6 +8,7 @@
 import { type Pin } from "./event.mts"
 import { goingWords, isFull } from "./marks.mts"
 import * as api from "./browser/api.mts"
+import { prepare, support } from "../reminders/browser/push.mts"
 import { Count, DayTimeRange } from "../shell/intl.tsx"
 import { urlOf } from "../map/link.mts"
 
@@ -40,15 +41,21 @@ const TimeRow = ({ pin, i, act }: { pin: Pin, i: number, act: Act }) => {
   )
 }
 
-/** The times to pick from, while the event's time is unset: one mark each, or Set for the host */
-export const Times = ({ pin, act }: { pin: Pin, act: Act }) =>
-  <section class="times">
+/**
+ * The times to pick from, while the event's time is unset: one mark each, readied to subscribe straight from its tap
+ * (src/reminders/browser/push.mts), or Set for the host
+ */
+export const Times = ({ pin, act }: { pin: Pin, act: Act }) => {
+  if (!pin.yours && support() === "push")
+    void prepare()
+  return <section class="times">
     <h3 class="eyebrow">{pin.yours ? "Set the time" : "Mark the times that work"}</h3>
     <ul>
       {pin.times.map((_, i) => <TimeRow pin={pin} i={i} act={act} />)}
     </ul>
     <p class="muted">{pin.yours ? "Whoever marked the time you set is asked if they're going." : "The host sets one. If you marked it, you'll be asked if you're going."}</p>
   </section>
+}
 
 /**
  * Quiet links in the page's foot: for the host, Edit, which is the map's page for it, opened in place where the page

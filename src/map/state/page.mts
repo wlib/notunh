@@ -19,9 +19,16 @@ type Entry = { depth: number, back: string, search?: string }
 const entry = (): Partial<Entry> =>
   Object(history.state)
 
-/** The page shown, from the address the map opened at, following Back and Forward until its scope is disposed */
-export const createPage = () => {
-  const page = r(pageOf(globalThis.location.pathname, globalThis.location.search))
+/**
+ * The page shown, from the address the map opened at, following Back and Forward until its scope is disposed. One an
+ * earlier visit was left on, reloaded for a fresh start (isLeftOver in src/shell/lifecycle.mts), is the map's home
+ * instead, as a place or directions from hours ago wasn't asked for now
+ */
+export const createPage = ({ isLeftOver = false } = {}) => {
+  const opened = pageOf(globalThis.location.pathname, globalThis.location.search)
+  if (isLeftOver && opened)
+    history.replaceState(null, "", urlOf())
+  const page = r(isLeftOver ? undefined : opened)
   /** What the page shown is called, as its Back says it, and where it is, which the map marks, as the page says them */
   const name = r<string>()
   const focus = r<Focus>()

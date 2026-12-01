@@ -31,11 +31,12 @@ const state = await startMap()
 refreshVerified()
 const { from, to, itineraries, itinerary, buildings, feed, suggested, locationProblem, plansFor, walkingTo, located, heard, page, backTo } = state
 
-// A trip kept from earlier today, or one a link plans, opens on its directions; a link asking you to approve or
-// confirm something opens You (ui/You.tsx)
+// A trip a link plans opens on its directions; a link asking you to approve or confirm something opens You
+// (ui/You.tsx). A trip kept from earlier in the visit shows only where the page shown is its directions, as nothing
+// opens on a destination not asked for
 if (!page.peek() && isAsked)
   state.amend({ kind: "you" })
-else if (!page.peek() && to.peek())
+else if (!page.peek() && state.linked)
   state.amend({ kind: "directions" })
 
 /** The page shown, the same one while parking's fields change what it's asked for, so they keep their focus */

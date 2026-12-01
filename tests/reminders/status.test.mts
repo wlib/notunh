@@ -22,8 +22,9 @@ const standing: fc.Arbitrary<Standing> = fc.record({ state: ids, pending: ids, r
     pending: fc.tuple(...pending.map(command)).map(commands => Object.fromEntries(commands.map((command, n) => [command.id, { n, command }]))),
     refused: fc.tuple(...refused.map(command)).map(commands => Object.fromEntries(commands.map(command => [command.id, { command, reason: "Too far ahead" }])))
   }).map(({ pending, refused }) => ({
-    queue: { state: Object.fromEntries(state.map(id => [id, WATCH])), pending, refused },
-    held:  Object.fromEntries(held.map(id => [id, []]))
+    queue:     { state: Object.fromEntries(state.map(id => [id, WATCH])), pending, refused },
+    held:      Object.fromEntries(held.map(id => [id, []])),
+    reminders: {}
   }))
 )
 
@@ -54,6 +55,14 @@ test.prop([standing, fc.constantFrom(...IDS)])("reaching the phone, it's set onl
 test.prop([standing, fc.constantFrom(...IDS), fc.constantFrom(...REACHES)])("a reminder the Worker forgot, holding and owing nothing of it, is never set", (doc, id, reach) => {
   const { [id]: _, ...state } = doc.queue.state
   expect(statusOf({ ...doc, queue: { ...doc.queue, state } }, id, reach).kind).not.toBe("set")
+})
+
+test.prop([standing, fc.constantFrom(...IDS)])("one whose push has come is set though the Worker dropped its watch, done with it, while nothing of it is owed", (doc, id) => {
+  const { [id]: _, ...state } = doc.queue.state
+  const told = { ...doc, queue: { ...doc.queue, state }, reminders: { [id]: { last: {} } } }
+  const status = statusOf(told, id, "push")
+  if (status.kind !== "refused")
+    expect(status.kind).toBe(Object.hasOwn(doc.held, id) || Object.hasOwn(doc.queue.pending, id) ? "pending" : "set")
 })
 
 const visit = (place: string, where: string, arriveBy: number, occurrence?: string): Visit =>

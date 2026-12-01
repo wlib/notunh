@@ -303,6 +303,19 @@ test("reminders pushes no longer reach are kept to show as won't arrive, the Wor
   expect((await store.reminders.read()).queue.pending).toEqual({})
 })
 
+test("a reminder whose watch the Worker was done with, once its push came, isn't set again as the map loads, nor said to be unsent", async () => {
+  const page = await tab()
+  await page.remind(page.ready.peek()!, REMINDER)
+  const sw = await serviceWorker()
+  await sw.push(pushOf({ v: WAKE_VERSION, reminder: "r1", kind: "due", seen: { time: NOW + 900, band: 60, isLive: true, status: "coming" }, at: NOW }))
+  // The Worker drops a watch it's done with, which the next answer says
+  watches.delete("r1")
+  const later = await tab()
+  await idle()
+  expect(sets().map(({ id }) => id)).toEqual(["r1"])
+  expect(later.statusIn("r1")).toEqual({ kind: "set" })
+})
+
 test("a reminder's trip is planned again when the map loads, and kept as planned afresh only when its leave time moved by SHIFT or its first bus changed, the Worker told under the same id only of a watch that's changed", async () => {
   const page = await tab()
   await page.remind(page.ready.peek()!, REMINDER)

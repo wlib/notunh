@@ -14,7 +14,7 @@ export const settingsOf = () =>
 
 /** A status line: lit for what's fine, or warned of, with what to do under its first words */
 export const StatusLine = ({ isWarned, children }: { isWarned?: boolean, children: BruhChild }) =>
-  <div class={isWarned ? "status warn" : "status"} role="status">
+  <div class={isWarned ? "remind-status warn" : "remind-status"} role="status">
     <Icon name={isWarned ? "warn" : "check"} />
     <div>{children}</div>
   </div>
@@ -40,7 +40,7 @@ export const Unreachable = ({ reach, what = "these" }: { reach: Reach, what?: st
 /** A kept reminder's status as its row says it: nothing while it's set, else why not, warned of */
 export const StatusText = ({ status }: { status: Status }) =>
   status.kind === "set" ? null :
-  <span class="status-text warn">
+  <span class="remind-status-text warn">
     <Icon name="warn" />
     {status.kind === "pending" ? " Not sent yet · sends when online" : status.kind === "off" ? " Won't arrive" : ` ${status.reason}`}
   </span>

@@ -13,6 +13,7 @@ import { state } from "../state/map.mts"
 import { capture } from "../../shell/usage.tsx"
 import { RemindTrip } from "./Remind.tsx"
 import { lastHeadsUp } from "../../reminders/ui/Sheet.tsx"
+import { isTooSoon } from "../../reminders/reminder.mts"
 import { parkingFor } from "./Parking.tsx"
 import { LinkLine } from "./Pages.tsx"
 import { Escort } from "./Phones.tsx"
@@ -94,15 +95,15 @@ const Steps = ({ itinerary }: { itinerary: Itinerary }) =>
   </ol>
 
 /**
- * When to leave: how soon, now once it's within the heads-up, when there's no more to remind of, or with a time to
- * get there by, when, and when it gets there
+ * When to leave: how soon, now once it's too soon to remind of (isTooSoon), as the card is then the reminder, or with
+ * a time to get there by, when, and when it gets there
  */
 const Leave = ({ itinerary: { start, end } }: { itinerary: Itinerary }) =>
   () => {
     const wait = start - state.now.value
     return (
       state.by.value !== undefined ? <>Leave at <Time seconds={start} /> · arrives <Time seconds={end} /></> :
-      wait <= lastHeadsUp.value    ? "Leave now" :
+      isTooSoon({ start, headsUp: lastHeadsUp.value }, state.now.value) ? "Leave now" :
       wait < 3600                  ? <>Leave in <Minutes value={minutes(wait)} /></> :
                                      <>Leave at <Time seconds={start} /></>
     )

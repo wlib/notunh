@@ -68,8 +68,12 @@ const catchUp = async () => {
     return
   const subscription = await subscribed()
   if (!subscription) {
-    if (Object.keys(queue.state).length && await api.forget())
+    if (Object.keys(queue.state).length && await api.forget()) {
       await reminders.edit(forgotten)
+      // A tap that subscribed meanwhile set what's now forgotten, so it's all set again
+      if (await subscribed())
+        await catchUp()
+    }
     return
   }
   for (const { id, queue } of Object.values(before))
@@ -107,7 +111,8 @@ export const remind = async (ready: Ready, reminder: Reminder, queue?: Queue) =>
   const subscription = await subscribe(ready)
   void lookAgain()
   const { id } = reminder
-  await reminders.edit(doc => set(doc, { ...reminder, ...queue && { queue } }))
+  // What the Worker forgot is set again with it, as pushes reach the phone again
+  await reminders.edit(doc => set(proposedAgain(doc, Date.now() / 1000), { ...reminder, ...queue && { queue } }))
   const refusal = (await told(subscription))?.refused[id]
   if (refusal) {
     await reminders.edit(doc => dismissed(doc, id))

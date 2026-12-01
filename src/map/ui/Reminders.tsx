@@ -139,7 +139,7 @@ export const Asks = () => {
 /** Today's reminders still to come, each a row of Today at the time it pings */
 export const todayReminders = () =>
   currentReminders.value
-    .filter(reminder => localDay(pingOf(reminder) * 1000) === localDay(nowMs()))
+    .filter(reminder => pingOf(reminder) * 1000 > nowMs() && localDay(pingOf(reminder) * 1000) === localDay(nowMs()))
     .map(reminder => ({ start: pingOf(reminder) * 1000, row: <ReminderRow reminder={reminder} isToday /> as BruhChild }))
 
 /** s ahead a reminder still to ping makes the home's strip */

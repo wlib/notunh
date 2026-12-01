@@ -50,9 +50,12 @@ export const readied = () =>
 export const subscribe = async ({ registration, key }: Ready) =>
   await subscribeTo(registration, key) as Subscription
 
-/** The subscription pushes still reach this phone by, or none where notifications are off or it's gone */
+/**
+ * The subscription pushes still reach this phone by, or none where notifications aren't allowed or it's gone. Asked
+ * only once they're allowed, as there can be none before, and WebKit can stall the page asking before it's been told
+ */
 export const subscribed = async () => {
-  if (window.Notification?.permission === "denied")
+  if (window.Notification?.permission !== "granted")
     return undefined
   const registration = await navigator.serviceWorker.ready
   return (await registration.pushManager.getSubscription().catch(() => null))?.toJSON() as Subscription | undefined

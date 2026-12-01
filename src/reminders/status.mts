@@ -17,20 +17,25 @@ export type Status =
   | { kind: "off", reach: Exclude<Reach, "push"> }
   | { kind: "refused", reason: string }
 
-/** What a status is read from: the reminders' document as kept, the watches and their commands, and what the Worker may hold of each set unanswered */
-export type Standing = { queue: Pick<Queue<Watches, Command>, "state" | "pending" | "refused">, held: Record<string, unknown> }
+/**
+ * What a status is read from: the reminders' document as kept, the watches and their commands, what the Worker may
+ * hold of each set unanswered, and each reminder, whose last push shown says the Worker was done with its watch
+ */
+export type Standing = { queue: Pick<Queue<Watches, Command>, "state" | "pending" | "refused">, held: Record<string, unknown>, reminders: Record<string, { last?: unknown }> }
 
 /**
  * How a kept reminder stands: refused, in the Worker's words, before anything else, as it's what to fix; won't arrive
  * where pushes can't reach the phone, however the Worker holds it; not sent yet while its set is unanswered, or where
- * the Worker holds no watch of it, as after it forgot the device; else set
+ * the Worker holds no watch of it, as after it forgot the device, unless its push has come, after which the Worker
+ * drops a watch done with; else set
  */
-export const statusOf = ({ queue, held }: Standing, id: string, reach: Reach): Status => {
+export const statusOf = ({ queue, held, reminders }: Standing, id: string, reach: Reach): Status => {
   if (Object.hasOwn(queue.refused, id) && queue.refused[id].command.kind === "set")
     return { kind: "refused", reason: queue.refused[id].reason }
   if (reach !== "push")
     return { kind: "off", reach }
-  if (Object.hasOwn(held, id) || Object.hasOwn(queue.pending, id) || !Object.hasOwn(queue.state, id))
+  const isTold = Object.hasOwn(reminders, id) && reminders[id].last !== undefined
+  if (Object.hasOwn(held, id) || Object.hasOwn(queue.pending, id) || (!Object.hasOwn(queue.state, id) && !isTold))
     return { kind: "pending" }
   return { kind: "set" }
 }

@@ -8,15 +8,15 @@
 // Where pushes won't arrive it says why: on iPhone in Safari, the steps to the Home Screen app, the button disabled;
 // with notifications off, where to turn them on, and Try again. It's one modal dialog at the screen's foot, mounted
 // once by the page (src/map/index.tsx), so a page that renders again under it, as one listing live buses does, leaves
-// it open. In the map it's in the sheet, whose --keyboard it inherits, which lifts it above the keyboard as the
-// sheet is (src/map/ui/sheet.mts)
+// it open. The map's sheet says on the root how much of the screen the keyboard covers (--keyboard-inset,
+// src/map/ui/sheet.mts), which lifts it above the keyboard as it does the sheet
 
 import { type Read, type Write, r } from "bruh/reactive"
 import type { BruhChild } from "bruh/browser"
 import { HEADS_UP, HEADS_UPS, type Kept, type Queue, type Reminder, firstRide, isTooSoon, pingOf, walkOf, watchOf } from "../reminder.mts"
 import { reminderFor, targetOf } from "../status.mts"
 import { randomBase64Url } from "../../shared/base64url.mts"
-import { cancel, kept, loadKept, lookAgain, prepare, reachable, ready, remind, statusIn, support } from "../../map/state/reminders.mts"
+import { cancel, kept, loadKept, lookAgain, prepare, reachable, ready, remind, statusIn, subscribeAgain, support } from "../../map/state/reminders.mts"
 import { remembered } from "../../shell/state.mts"
 import { now } from "../../shell/lifecycle.mts"
 import { capture } from "../../shell/usage.tsx"
@@ -159,6 +159,11 @@ const Contents = ({ remindable, set: kept }: { remindable: Remindable, set: Kept
         return <StatusLine isWarned><strong>Notifications are off for notunh.</strong> Turn them on in {settingsOf()}, then come back.</StatusLine>
       if (reach !== "push" && reach !== "ask")
         return <Unreachable reach={reach} what="it" />
+      if (status?.kind === "off")
+        return <StatusLine isWarned>
+          <strong>Won't arrive:</strong> notifications aren't on for notunh here.{" "}
+          <button type="button" class="link" onclick={() => void subscribeAgain(ready.peek()!).catch(() => reachable.value = "denied")}>Turn them on</button>
+        </StatusLine>
       if (status?.kind === "pending")
         return <StatusLine isWarned><strong>Not sent yet</strong> · sends when online</StatusLine>
       return <StatusLine>Arrives on this phone, even with notunh closed.</StatusLine>
@@ -207,7 +212,7 @@ export const RemindSheet = () => {
   const sheet: HTMLDialogElement =
     <dialog class="remind-sheet" aria-labelledby="remind-title" onclick={(event: MouseEvent) => event.target === sheet && sheet.close()} onclose={() => shown.value = undefined}>
       <div class="remind-sheet-body">
-        <span class="grabber" aria-hidden="true" />
+        <span class="remind-grabber" aria-hidden="true" />
         {() => {
           const remindable = shown.value
           return remindable && <Contents remindable={remindable} set={setFor(remindable).peek()} />

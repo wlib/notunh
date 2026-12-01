@@ -296,43 +296,42 @@ test("a trip to be there by a time leaves as late as makes it, its reminder keep
   expect(JSON.stringify(await synced(page, "map-goals"))).toContain(`"by":"${by}"`)
 })
 
-test("a reminder set is a row of Yours on the home, where a tap opens its trip again and × cancels it, while saving a trip sets no reminder", async ({ page, context, fixture }) => {
+test("a reminder set is a row of You's, where a tap opens its sheet and × cancels it, while saving a trip sets no reminder and is a row of Yours", async ({ page, context, fixture }) => {
   const ride = rideOf(process.env.NOTUNH_DIST!)
   const { sent, puts, kept, plan } = await setUp(page, context, fixture, ride.at)
-  const yours = page.getByRole("list", { name: "Yours" })
-  const listed = yours.getByRole("button", { name: ride.to }).filter({ hasText: "Reminder" })
+  const reminders = page.getByRole("list", { name: "Reminders" })
+  const listed = reminders.getByRole("button", { name: `Leave for ${ride.to}` })
   const back = () => page.getByRole("button", { name: "Back to Map" }).click()
   await plan(ride.from, ride.to)
-  await expect(listed).toHaveCount(0)
   await page.locator(".itinerary-summary").first().click()
   await remindFrom(page)
   await expect(setButton(page)).toBeVisible()
   expect(puts()).toHaveLength(1)
 
-  // Listed on the home, where opening it brings the trip back, its reminder shown set
+  // Listed in You, where it opens its sheet, to cancel
   await back()
-  await expect(page.getByPlaceholder("Where to?")).toBeHidden()
+  await expect(page.getByRole("list", { name: "Yours" }).getByRole("button", { name: ride.to })).toHaveCount(0)
+  await page.getByRole("button", { name: "You", exact: true }).click()
   await expect(listed).toBeVisible()
   await listed.click()
-  await expect(page.getByPlaceholder("Where to?")).toHaveValue(ride.to)
-  await expect(setButton(page)).toBeVisible()
+  await expect(sheetOf(page).getByRole("button", { name: "Cancel reminder" })).toBeVisible()
+  await sheetOf(page).getByRole("button", { name: "Close" }).click()
 
   // Cancelled from the list, it's gone from it and from the trip, and the Worker is told
-  await back()
-  await yours.getByRole("button", { name: `Cancel reminder for ${ride.to}` }).click()
+  await reminders.getByRole("button", { name: `Cancel reminder for ${ride.to}` }).click()
   await expect(listed).toHaveCount(0)
   await expect.poll(() => sent.filter(({ name }) => name === "cancel").length).toBe(1)
   await expect.poll(kept).toEqual([])
 
   // Saving a trip sets no reminder: a row of Yours, no reminder kept, and no watch for the Worker
+  await back()
   await plan(ride.from, ride.to)
   await page.getByRole("button", { name: "Arrive by" }).click()
   await page.getByLabel("Arrive by").fill(hhmm(ride.arrives + 15 * 60_000))
   await page.getByLabel("Arrive by").dispatchEvent("change")
   await page.getByRole("button", { name: "Save trip", exact: true }).click()
   await back()
-  await expect(yours.getByRole("button", { name: ride.to }).filter({ hasText: "Saved trip" })).toBeVisible()
-  await expect(listed).toHaveCount(0)
+  await expect(page.getByRole("list", { name: "Yours" }).getByRole("button", { name: ride.to }).filter({ hasText: "Saved trip" })).toBeVisible()
   expect(await kept()).toEqual([])
   expect(puts()).toHaveLength(1)
 })

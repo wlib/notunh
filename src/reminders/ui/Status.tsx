@@ -9,7 +9,7 @@ import type { Reach, Status } from "../status.mts"
 import { Icon } from "../../shell/ui.tsx"
 
 /** Where notifications are turned on again: an iPhone's Settings, or else the browser's own for the site */
-const settingsOf = () =>
+export const settingsOf = () =>
   "standalone" in navigator ? "Settings › Notifications › notunh" : "your browser's settings for this site"
 
 /** A status line: lit for what's fine, or warned of, with what to do under its first words */

@@ -9,6 +9,7 @@ import { isFromList, isUnknownRoom, openRoom } from "./state.mts"
 import { AppTitle, PageHead } from "../shell/ui.tsx"
 import { RoomList } from "./ui/RoomList.tsx"
 import { RoomView } from "./ui/RoomView.tsx"
+import { RemindSheet } from "../reminders/ui/Sheet.tsx"
 
 /**
  * The page's head, with its one way back: to the list, where the room open was opened from it, else to the map, as
@@ -30,6 +31,7 @@ const App = () =>
       openRoom.value      ? <RoomView id={openRoom.value} /> :
                             <RoomList />
     }
+    <RemindSheet />
   </main>
 
 mount(document.getElementById("app")!, () => <App />)

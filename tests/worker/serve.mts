@@ -1,9 +1,9 @@
 /// <reference types="node" />
 // The Worker's app served over HTTP for the browser tests (tests/browser/social.browser.mts), on a fresh in-memory
-// database (d1.mts), with the built site in a folder as its assets and a mailer that keeps the last message, which
-// GET /__mail answers, so a test can read a code the way a person reads their inbox, and BUILD_TOKEN, which a test
-// stores what the nightly run would with (finals.browser.mts). The edge's cache never has an answer. Prints the port it
-// listens on.
+// database (d1.mts), with the built site in a folder as its assets and a mailer that keeps what it sends, the last of
+// which GET /__mail answers, and all of it, oldest first, GET /__mail?all, so a test can read a code the way a person
+// reads their inbox, and BUILD_TOKEN, which a test stores what the nightly run would with (finals.browser.mts). The
+// edge's cache never has an answer. Prints the port it listens on.
 // Run as `node tests/worker/serve.mts <dist>`
 
 import { createServer } from "node:http"
@@ -25,8 +25,13 @@ const { app } = await import("../../worker/api.mts")
 Object.assign(globalThis, { caches: { default: { match: async () => undefined, put: async () => {} } } })
 const context = { waitUntil: (promise: Promise<unknown>) => void promise.catch(() => {}), passThroughOnException: () => {} }
 
+// The Worker's clock, which a test moves on by POST /__clock?by=<ms>, as waiting out a code's resend would
+const started = Date.now
+let ahead = 0
+Date.now = () => started() + ahead
+
 const dist = process.argv[2]
-let last: Message | undefined
+const mailed: Message[] = []
 
 /** What a test stores as the nightly run would with, the Worker's own secret, which finals.browser.mts says too */
 const BUILD_TOKEN = "build-token-for-browser-tests"
@@ -41,13 +46,17 @@ const env = {
         .then(body => new Response(body, { headers: { "content-type": "text/html; charset=utf-8" } }), () => new Response("", { status: 404 }))
     }
   },
-  EMAIL: { send: async ({ to, subject, text }: Message) => (last = { to, subject, text }, { messageId: "test" }) }
+  EMAIL: { send: async ({ to, subject, text }: Message) => (mailed.push({ to, subject, text }), { messageId: "test" }) }
 } as unknown as Env
 
 const server = createServer(async (request, response) => {
   const url = new URL(request.url!, "http://notunh.app")
+  if (url.pathname === "/__clock") {
+    ahead += Number(url.searchParams.get("by"))
+    return response.writeHead(204).end()
+  }
   if (url.pathname === "/__mail")
-    return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(last ?? null))
+    return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(url.searchParams.has("all") ? mailed : mailed.at(-1) ?? null))
   // A building's photo is fetched from where it's published and made by the Images binding, neither of which is here
   if (url.pathname === "/api/photo")
     return response.writeHead(200, { "content-type": "image/svg+xml" }).end(`<svg xmlns="http://www.w3.org/2000/svg"/>`)

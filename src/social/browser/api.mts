@@ -123,3 +123,7 @@ export const sendCode = (address: string) =>
 
 export const verify = (address: string, code: string) =>
   asDevice(() => api.verify(address, code))
+
+/** Verifies this device by a code's link, opened here */
+export const verifyLink = (address: string, token: string) =>
+  asDevice(() => api.verifyLink(address, token))

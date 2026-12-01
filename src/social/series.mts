@@ -200,3 +200,18 @@ export const folded = <E extends Event>(events: readonly E[], isRecurring: (key:
       .sort((a, b) => Number(a.fold === "practice") - Number(b.fold === "practice") || a.next.start - b.next.start)
   }
 }
+
+/** What of a list is for going to, as a day's count says it: everything but practices */
+export const forGoing = <E extends Event>(events: readonly E[]) =>
+  events.filter(event => !isPractice(event))
+
+/**
+ * What a day leads with where there's room for a few, soonest first: what's yours, then one-offs, then the next of each
+ * kind of what recurs, never a practice. Folded as every list is, so a club's meetings never crowd out the rest
+ */
+export const leadsOf = <E extends Event>(events: readonly E[], isRecurring: (key: string) => boolean, isYours: (event: E) => boolean, now: number, most: number) => {
+  const { rows, folds } = folded(events, isRecurring, isYours, now)
+  return [...rows.filter(isYours), ...rows.filter(event => !isYours(event)), ...folds.filter(({ fold }) => fold !== "practice").map(({ next }) => next)]
+    .slice(0, most)
+    .sort((a, b) => a.start - b.start)
+}

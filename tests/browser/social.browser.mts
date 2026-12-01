@@ -489,12 +489,11 @@ test("a code emailed to a UNH address verifies this device once typed back, whic
   await page.getByRole("button", { name: "Post it" }).click()
   await expect(page.getByRole("heading", { name: "AI club" })).toBeVisible()
   // On the week's page, tomorrow
-  await page.goto(fixture.origin + "/map/week")
-  await page.locator(".week-days .chip").nth(1).click()
-  await expect(page.getByRole("list", { name: localDay(tomorrow) }).locator(".row", { hasText: "AI club" })).toBeVisible()
+  await page.goto(fixture.origin + `/map/week?day=${localDay(tomorrow)}`)
+  await expect(page.locator(`#week-${localDay(tomorrow)}`).locator(".row", { hasText: "AI club" })).toBeVisible()
   // Opened from the list, which never says whose it is, it's still its host's to edit and delete, and deleted, it's
   // off the list Back returns to
-  await page.getByRole("list", { name: localDay(tomorrow) }).locator(".row", { hasText: "AI club" }).click()
+  await page.locator(`#week-${localDay(tomorrow)}`).locator(".row", { hasText: "AI club" }).click()
   await expect(page.getByRole("link", { name: "Edit" })).toBeVisible()
   await page.getByRole("button", { name: "Delete", exact: true }).click()
   await page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }).click()
@@ -558,9 +557,8 @@ test("an event's host edits it, its title and time, and sees it changed on its p
   await expect(page.getByRole("heading", { name: "Edit event" })).toHaveCount(0)
 
   // On the week's list, tomorrow, as edited
-  await page.goto(fixture.origin + "/map/week")
-  await page.locator(".week-days .chip").nth(1).click()
-  const row = page.getByRole("list", { name: localDay(tomorrow) }).locator(".row", { hasText: "Ultimate frisbee" })
+  await page.goto(fixture.origin + `/map/week?day=${localDay(tomorrow)}`)
+  const row = page.locator(`#week-${localDay(tomorrow)}`).locator(".row", { hasText: "Ultimate frisbee" })
   await expect(row).toBeVisible()
   await expect(row).toContainText(/6:30/)
 

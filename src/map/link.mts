@@ -8,14 +8,16 @@
 // /map/bus/<id>, /map/new/<place> or /map/new, /map/edit/<id>, /map/directions, /map/you, /map/buses, /map/explore,
 // /map/activity/<key>, /map/week, /map/ahead, /map/dining, /map/laundry, /map/classes and /map/phones. Each value is
 // one segment, its spaces as + and anything else a path can't hold escaped. What changes on a page in place stays a
-// query: a program's course in focus, ?course=CS+518, and parking's stay and what it's for,
-// ?arrive=2026-10-27T06:30&leave=2026-10-27T08:30&for=class on Durham's clock, never ?to=, which plans a trip from the
-// home. Read by the map (state/page.mts) and by the Worker, which previews a link to one (worker/preview.mts). No DOM
+// query: a program's course in focus, ?course=CS+518, the week's day, ?day=2026-12-02, and parking's stay and what
+// it's for, ?arrive=2026-10-27T06:30&leave=2026-10-27T08:30&for=class on Durham's clock, never ?to=, which plans a trip
+// from the home. Read by the map (state/page.mts) and by the Worker, which previews a link to one
+// (worker/preview.mts). No DOM
 
 import { parseKey } from "../courses/saved.mts"
 import type { Purpose, Stay } from "../parking/model.mts"
 import { segmentOf } from "../shared/slug.mts"
-import { atClock, hhmm, localDay } from "../shared/time.mts"
+import * as v from "valibot"
+import { Day, atClock, hhmm, localDay } from "../shared/time.mts"
 
 export type Page =
   | { kind: "section", term: string, crn: string }
@@ -36,7 +38,7 @@ export type Page =
   | { kind: "buses" }
   | { kind: "explore" }
   | { kind: "activity", id: string }
-  | { kind: "week" }
+  | { kind: "week", day?: Day }
   | { kind: "ahead" }
   | { kind: "sports" }
   | { kind: "dining" }
@@ -104,7 +106,12 @@ export const pageOf = (pathname: string, search = ""): Page | undefined => {
   // A new event, at a place where one's named
   if (kind === "new")
     return { kind, ...value && { place: value } }
-  if (kind === "directions" || kind === "you" || kind === "buses" || kind === "explore" || kind === "week" || kind === "ahead" || kind === "dining" || kind === "laundry" || kind === "classes" || kind === "sports" || kind === "phones")
+  // The week, at the day it's opened at
+  if (kind === "week") {
+    const day = query.get("day")
+    return segments.length ? undefined : { kind, ...v.is(Day, day) && { day } }
+  }
+  if (kind === "directions" || kind === "you" || kind === "buses" || kind === "explore" || kind === "ahead" || kind === "dining" || kind === "laundry" || kind === "classes" || kind === "sports" || kind === "phones")
     return segments.length ? undefined : { kind }
   if (!value)
     return
@@ -138,14 +145,23 @@ export const urlOf = (page?: Page) => {
   }
   if ((page.kind === "parking" || page.kind === "area") && page.purpose)
     query.set("for", page.purpose)
+  if (page.kind === "week" && page.day)
+    query.set("day", page.day)
   const search = query.toString().replaceAll("%3A", ":")
   return `/map/${page.kind}${value ? `/${value}` : ""}${search ? `?${search}` : ""}`
 }
-/** A page's link without what changes in place: parking's stay and purpose, which their fields set, and a program's course in focus */
+/**
+ * A page's link without what changes in place: parking's stay and purpose, which their fields set, a program's course
+ * in focus, and the week's day
+ */
 export const viewOf = (page?: Page) =>
-  !page ? urlOf() : urlOf(page.kind === "program" ? { ...page, course: undefined } : { ...page, stay: undefined, purpose: undefined } as Page)
+  !page ? urlOf() : urlOf(
+    page.kind === "program" ? { ...page, course: undefined } :
+    page.kind === "week"    ? { kind: "week" } :
+                              { ...page, stay: undefined, purpose: undefined } as Page
+  )
 
-/** Whether two pages show the same thing, whatever parking's are asked for or a program's focused on, which change in place */
+/** Whether two pages show the same thing, whatever parking's are asked for, a program's focused on, or the week's day, which change in place */
 export const isSameView = (a?: Page, b?: Page) =>
   a === b || (a !== undefined && b !== undefined && viewOf(a) === viewOf(b))
 

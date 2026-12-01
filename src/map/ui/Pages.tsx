@@ -63,7 +63,8 @@ import { BusesView } from "./Buses.tsx"
 import { CalendarLine } from "./Calendars.tsx"
 import { RoomView, SpacesHere } from "./Rooms.tsx"
 import { NewEvent } from "./Home.tsx"
-import { ActivityView, ExploreView, PartOf, SeriesHere, WeekView } from "./Explore.tsx"
+import { ActivityView, ExploreView, PartOf, SeriesHere } from "./Explore.tsx"
+import { WeekView } from "./Week.tsx"
 import { AheadView } from "./Ahead.tsx"
 import { ClassesView, DiningView, LaundryView, PlaceGlance } from "./Campus.tsx"
 import { PhonesView } from "./Phones.tsx"
@@ -726,8 +727,9 @@ const FoldRow = ({ fold: { fold, events, next }, day = localDay(nowMs()) }: { fo
 
 /**
  * A list's events as folded in src/social/series.mts, the same in every list: one-offs and what's yours as rows, at
- * most `rows` of the one-offs, then each kind of what recurs as one line, the sooner next first. What else is yours
- * at a time, as a saved class is on the home, is given as rows of its own and takes its place among them by when
+ * most `rows` of the one-offs, then each kind of what recurs as one line, the sooner next first, or in a list with
+ * no cap, a kind with one event as a row among the rest by its time. What else is yours at a time, as a saved class is
+ * on the home, is given as rows of its own and takes its place among them by when
  */
 export const EventLines = ({ events, day, standing, rows: most, also = [] }: { events: (Event | Pin)[], day?: string, standing?: BruhChild, rows?: number, also?: { start: number, row: BruhChild }[] }) =>
   r(() => {
@@ -735,11 +737,18 @@ export const EventLines = ({ events, day, standing, rows: most, also = [] }: { e
     const { rows, folds } = folded(events, key => keys.has(key), state.yours, nowMs())
     // What's yours is never what the cap leaves out
     const kept = [...rows.filter(state.yours), ...rows.filter(event => !state.yours(event)).slice(0, most)]
+    // A fold of one is a row, which in a list told whole, as a day of the week is, takes its place by its time
+    const lone = most === undefined ? folds.filter(({ events }) => events.length === 1) : []
+    const rest = folds.filter(fold => !lone.includes(fold))
     return <>
-      {[...kept.map(event => ({ start: event.start, row: <EventRow event={event} day={day} standing={isPractice(event) ? undefined : standing} /> as BruhChild })), ...also]
+      {[
+        ...kept.map(event => ({ start: event.start, row: <EventRow event={event} day={day} standing={isPractice(event) ? undefined : standing} /> as BruhChild })),
+        ...lone.map(({ fold, events: [event] }) => ({ start: event.start, row: <EventRow event={event} day={day} muted={fold === "practice"} /> as BruhChild })),
+        ...also
+      ]
         .sort((a, b) => a.start - b.start)
         .map(({ row }) => row)}
-      {folds.map(fold => fold.events.length === 1
+      {rest.map(fold => fold.events.length === 1
         ? <EventRow event={fold.events[0]} day={day} muted={fold.fold === "practice"} />
         : <FoldRow fold={fold} day={day} />)}
     </>

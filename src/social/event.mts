@@ -173,15 +173,16 @@ export const PINS_AHEAD = 4 * WEEK
 export type DayList<E extends Event = Event> = { day: Day, events: E[] }
 
 /**
- * The days after today that have something on, in order, each with its events soonest first, up to a number of days
- * ahead: an event over several days is on each. The week the home lists under today
+ * Every day of a run from a first, with nothing on or not, in order, each with its events soonest first: an event over
+ * several days is on each, and one long over on none. The week's page and the days the home shows ahead of today
  */
-export const upcoming = <E extends Event>(events: readonly E[], now: number, days: number): DayList<E>[] => {
-  const first = addDays(localDay(now), 1)
-  return Array.from({ length: days }, (_, i) => addDays(first, i))
+export const daysFrom = <E extends Event>(events: readonly E[], now: number, first: Day, days: number): DayList<E>[] =>
+  Array.from({ length: days }, (_, i) => addDays(first, i))
     .map(day => ({ day, events: events.filter(event => isOn(event, day, now)).sort((a, b) => a.start - b.start) }))
-    .filter(({ events }) => events.length > 0)
-}
+
+/** The days after today that have something on, up to a number of days ahead: a place's week */
+export const upcoming = <E extends Event>(events: readonly E[], now: number, days: number): DayList<E>[] =>
+  daysFrom(events, now, addDays(localDay(now), 1), days).filter(({ events }) => events.length > 0)
 
 /** The gazetteer place a name means: of those by the name, the nearest the middle of campus, as search picks */
 export const gazetteerPlaceOf = (gazetteer: readonly GazetteerPlace[], name: string | undefined) =>

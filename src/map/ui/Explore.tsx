@@ -3,19 +3,19 @@
 // Clubs and activities, around "Could I go?": the directory (src/social/series.mts), narrowed first by what meets
 // today, what's a drop-in, a day and a time of day, then by interest. Each row says its next time and room and opens
 // the activity's page, which says who runs it, how to join and its next sessions, and offers to follow it and to
-// subscribe to every session. The same rows answer search and say what meets at a place. And the week, a day at a
-// time, folded as the home folds today. A club's description and members are never read, so never shown
+// subscribe to every session. The same rows answer search and say what meets at a place. A club's description and
+// members are never read, so never shown
 
 import { type Read, r } from "bruh/reactive"
 import { type Event, isOn, whereOf } from "../../social/event.mts"
 import { INTERESTS, type Interest, type Join, type Listing } from "../../social/series.mts"
 import { calendarPath } from "../../social/calendar.mts"
-import { addDays, daysBetween, localDay, localMinutes, weekday } from "../../shared/time.mts"
-import { ClockTime, Count, Counted, Day, Weekdays, relativeDay } from "../../shell/intl.tsx"
+import { localDay, localMinutes, weekday } from "../../shared/time.mts"
+import { ClockTime, Count, Counted, Day, Weekdays } from "../../shell/intl.tsx"
 import { state } from "../state/map.mts"
 import { nowMs } from "./common.tsx"
 import { Group } from "./Courses.tsx"
-import { DayName, EventLines, EventRow, Head, LinkLine, Row, focusOn } from "./Pages.tsx"
+import { DayName, EventRow, Head, LinkLine, Row, focusOn } from "./Pages.tsx"
 
 const JOIN: Record<Join, string> = { "drop-in": "Drop in", "sign-up": "Sign up", team: "Team practice", ask: "Ask the organizer" }
 
@@ -208,29 +208,4 @@ export const ExploreView = () => {
       })}
     </>
   )
-}
-
-/** The day the week shows, kept for the visit so Back finds it as left */
-const shownDay = r<string>()
-
-/** The week a day at a time, "What's on Thursday?", each day folded as the home folds today */
-export const WeekView = () => {
-  state.focusAt({ kind: "week" }, undefined)
-  return r(() => {
-    const now = nowMs()
-    const today = localDay(now)
-    const days = Array.from({ length: 7 }, (_, i) => addDays(today, i))
-    const day = shownDay.value && days.includes(shownDay.value) ? shownDay.value : today
-    const away = daysBetween(today, day)
-    const events = [...state.events.value.events, ...state.pins.value].filter(event => event.end > now && isOn(event, day, now)).sort((a, b) => a.start - b.start)
-    return <>
-      <Head kind="This week" title={away < 2 ? `What's on ${relativeDay(away).toLowerCase()}?` : `What's on ${new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`))}?`} name="This week" />
-      <div class="chips days week-days" role="group" aria-label="Day">
-        {days.map(shown => <button type="button" class="chip" aria-pressed={shown === day ? "true" : "false"} onclick={() => shownDay.value = shown}><DayName day={shown} /></button>)}
-      </div>
-      {events.length
-        ? <ul class="rows" aria-label={day}><EventLines events={events} day={day} /></ul>
-        : <p class="muted">Nothing listed <Day of={day} weekday="long" />.</p>}
-    </>
-  })
 }

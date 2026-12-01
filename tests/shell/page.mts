@@ -1,6 +1,6 @@
 // One fake page for every test of what runs in one. It has a document whose visibility changes, with a head naming
-// its data, a window that says when it's back from the back-forward cache, a reload to watch for, localStorage in a
-// Map, and Cache Storage and BroadcastChannel in memory, with Web Locks for a navigator of the test's own
+// its data, a window that says when it's back from the back-forward cache, a reload to watch for, localStorage and
+// sessionStorage in Maps, and Cache Storage and BroadcastChannel in memory, with Web Locks for a navigator of the test's own
 // (tests/reminders/browser.mts). Timers and the clock are faked, so a page's modules can be imported afresh at any moment
 
 import { vi } from "vitest"
@@ -14,11 +14,15 @@ export const headOf = (data: Record<string, string>, code = ["/assets/index-AAAA
   `${Object.entries(data).map(([name, href]) => `<link rel="data" href="${href}" data-name="${name}">`).join("")}</head>`
 
 /** Stubs a page's globals as loaded at a time, before its modules are imported, which this makes import afresh */
-export const fakePage = ({ at, visibilityState = "visible", saved = {}, data = {}, code }: {
+export const fakePage = ({ at, visibilityState = "visible", navigation = "navigate", saved = {}, session = {}, data = {}, code }: {
   at:               number,
   visibilityState?: DocumentVisibilityState,
+  /** How the page came to load: opened at an address, or reloaded */
+  navigation?:      NavigationTimingType,
   /** What localStorage holds, by key, as it's stored */
   saved?:           Record<string, string>,
+  /** What sessionStorage holds, by key, as it's stored: nothing for a page opened anew, what the tab's last page left for a reload */
+  session?:         Record<string, string>,
   /** The data files the page's head names, by name, and its code */
   data?:            Record<string, string>,
   code?:            string[]
@@ -30,6 +34,7 @@ export const fakePage = ({ at, visibilityState = "visible", saved = {}, data = {
   const window = new EventTarget()
   const reload = vi.fn()
   const storage = new Map(Object.entries(saved))
+  const sessionStorage = new Map(Object.entries(session))
   const { caches, locks, BroadcastChannel, entriesOf } = browserStorage()
   vi.stubGlobal("caches", caches)
   vi.stubGlobal("BroadcastChannel", BroadcastChannel)
@@ -41,10 +46,16 @@ export const fakePage = ({ at, visibilityState = "visible", saved = {}, data = {
     getItem: (key: string) => storage.get(key) ?? null,
     setItem: (key: string, value: string) => void storage.set(key, value)
   })
+  vi.spyOn(performance, "getEntriesByType").mockImplementation(type => type === "navigation" ? [{ type: navigation } as PerformanceNavigationTiming] : [])
+  vi.stubGlobal("sessionStorage", {
+    getItem: (key: string) => sessionStorage.get(key) ?? null,
+    setItem: (key: string, value: string) => void sessionStorage.set(key, value)
+  })
   vi.resetModules()
   return {
     reload,
     storage,
+    sessionStorage,
     locks,
     /** What Cache Storage holds, parsed, by cache and key */
     cached: (cache: string, key: string) => entriesOf(cache).get(key),
@@ -64,4 +75,5 @@ export const fakePage = ({ at, visibilityState = "visible", saved = {}, data = {
 export const leavePage = () => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 }

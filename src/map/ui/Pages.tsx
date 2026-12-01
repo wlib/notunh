@@ -186,7 +186,7 @@ export const focusOn = (page: Page, name: string | undefined, at?: number) => {
 
 /** Directions to a place from where you are, leaving now, in place of any trip planned */
 const directNow = (place: Place) => {
-  state.from.value = undefined
+  state.fromYou()
   state.by.value = undefined
   void state.directTo(place)
   return true

@@ -24,6 +24,11 @@ export const createLocation = () => {
 
   // Browsers only share location with secure pages, so not over plain http on a local network
   const isSupported = isSecureContext && "geolocation" in navigator
+  /**
+   * Whether this page may have your location, as the Permissions API says and follows, or as asking for it found: a
+   * browser that can't share it never may, and one that can't say is undefined until it's asked
+   */
+  const permission = r<PermissionState | undefined>(isSupported ? undefined : "denied")
   let [isWanted, isStopped] = [false, false]
   let watchId: number | undefined
   /** Those waiting on the next fix */
@@ -41,6 +46,7 @@ export const createLocation = () => {
     const speed = coords.speed !== null && coords.speed >= 0 ? coords.speed : undefined
     const heading = coords.heading !== null && Number.isFinite(coords.heading) && coords.heading >= 0 ? coords.heading : undefined
     const fix: Fix = { lat: coords.latitude, lon: coords.longitude, accuracy: coords.accuracy, speed, heading, at: timestamp }
+    permission.value = "granted"
     if (isWorthTaking(location.peek(), fix))
       location.value = fix
     settle({ fix: location.peek()! })
@@ -51,6 +57,7 @@ export const createLocation = () => {
   const fail = (error: GeolocationPositionError) => {
     if (error.code !== error.PERMISSION_DENIED)
       return
+    permission.value = "denied"
     settle({ problem: DENIED })
     isWanted = false
     pause()
@@ -98,13 +105,22 @@ export const createLocation = () => {
       watchLocation()
     })
 
-  // Watch from the start if it's already allowed, as asking again would only be noise
-  navigator.permissions?.query({ name: "geolocation" })
-    .then(status => {
-      if (status.state === "granted")
-        watchLocation()
-    })
-    .catch(() => {})
+  // Watch from the start if it's already allowed, as asking again would only be noise, and follow it as it's changed
+  // in the browser's settings. Never asked for here: only once something needs where you are
+  const following = new AbortController()
+  own(() => following.abort())
+  if (isSupported)
+    navigator.permissions?.query({ name: "geolocation" })
+      .then(status => {
+        const follow = () => {
+          permission.value = status.state
+          if (status.state === "granted")
+            watchLocation()
+        }
+        follow()
+        status.addEventListener?.("change", follow, { signal: following.signal })
+      })
+      .catch(() => {})
 
-  return { location, locationProblem, watchLocation, currentLocation }
+  return { location, locationProblem, permission, watchLocation, currentLocation }
 }

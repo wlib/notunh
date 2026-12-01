@@ -74,9 +74,10 @@ const otherEnd = () => {
   return field && field !== "search" ? state[field === "from" ? "to" : "from"].value : undefined
 }
 
-/** Whether "Your location" is an option: in the planner's fields, unless the other end is you */
+/** Whether "Your location" is an option: in the planner's fields, unless the other end is you, or will be once you're found */
 const offersYou = () =>
-  editing.value !== "search" && otherEnd()?.isYou !== true
+  editing.value === "from" ? state.to.value?.isYou !== true :
+  editing.value === "to"   && !state.startsFromYou.value && state.from.value?.isYou !== true
 
 /** Suggestions, without the trip's other end, as a trip from somewhere to itself is no trip */
 const options = r((): (Place | undefined)[] => {
@@ -146,7 +147,7 @@ const openFound = (place: Place) => {
   else if (stop)
     state.go({ kind: "stop", id: stop.id })
   else {
-    state.from.value = undefined
+    state.fromYou()
     state.by.value = undefined
     void state.directTo(place)
     state.go({ kind: "directions" })
@@ -182,6 +183,8 @@ const optionId = (i: number) => `place-option-${i}`
 
 const PlaceInput = ({ field, label, placeholder }: { field: Field, label?: string, placeholder: string }) => {
   const place = field === "search" ? undefined : state[field]
+  /** The name of the field's place, or for the start, "Your location" from the first, while you're still to be found */
+  const named = r(() => place?.value?.name ?? (field === "from" && state.startsFromYou.value ? "Your location" : ""))
   const isEditing = r(() => editing.value === field)
   /** What the field shows, typed or the place's name, which Clear is offered for */
   const shown = r("")
@@ -215,7 +218,7 @@ const PlaceInput = ({ field, label, placeholder }: { field: Field, label?: strin
           return
         if (editing.peek() === field)
           editing.value = undefined
-        show(place?.peek()?.name ?? "")
+        show(named.peek())
       }}
       oninput={() => query.value = shown.value = input.value}
       onkeydown={event => {
@@ -236,9 +239,9 @@ const PlaceInput = ({ field, label, placeholder }: { field: Field, label?: strin
 
   // Not while typing, as a trip from or to you changes as you walk
   if (place)
-    watch([place], () => {
+    watch([named], () => {
       if (editing.peek() !== field)
-        show(place.value?.name ?? "")
+        show(named.value)
     })
 
   // Back from a page opened from search's results is back in the search, as it was typed, once the page has gone
@@ -270,8 +273,10 @@ const PlaceInput = ({ field, label, placeholder }: { field: Field, label?: strin
           onclick={() => {
             if (place) {
               place.value = undefined
-              // A time to be there by goes with where, so it's cleared along
-              if (field === "to")
+              // A start cleared is no longer you, and a time to be there by goes with where, so it's cleared along
+              if (field === "from")
+                state.isFromYou.value = false
+              else
                 state.by.value = undefined
             }
             show(query.value = "")
@@ -425,7 +430,7 @@ export const Planner = () =>
         type="button"
         class="round"
         aria-label="Swap start and destination"
-        onclick={() => [state.from.value, state.to.value] = [state.to.value, state.from.value]}
+        onclick={() => void state.swap()}
       >
         <Icon name="swap" />
       </button>

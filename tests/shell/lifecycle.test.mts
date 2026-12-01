@@ -5,9 +5,9 @@ import { fakePage, headOf, leavePage } from "./page.mts"
 
 afterEach(leavePage)
 
-/** A fresh page loaded at a time, with the lifecycle module watching it */
-const load = async (at: number, visibilityState: DocumentVisibilityState = "visible") => {
-  const page = fakePage({ at, visibilityState })
+/** A fresh page loaded at a time, with the lifecycle module watching it, and sessionStorage as the tab's last page left it */
+const load = async (at: number, visibilityState: DocumentVisibilityState = "visible", session: Record<string, string> = {}, navigation: NavigationTimingType = "navigate") => {
+  const page = fakePage({ at, visibilityState, session, navigation })
   return { ...page, ...await import("../../src/shell/lifecycle.mts") }
 }
 
@@ -45,7 +45,7 @@ test("coming back reloads after an hour away or on a new day, and otherwise mark
         else
           page.restore()
         if (hiddenAt !== undefined) {
-          const isLongAway = Date.now() - hiddenAt >= HOUR || localDay(Date.now()) !== localDay(loadedAt)
+          const isLongAway = Date.now() - hiddenAt >= HOUR || localDay(Date.now()) !== localDay(hiddenAt)
           hiddenAt = undefined
           if (isLongAway) {
             expect(page.reload).toHaveBeenCalledTimes(1)
@@ -163,4 +163,41 @@ test("newer code reloads the page once it's out of view, whether it came in view
     }
     expect(page.reload.mock.calls.length).toBe(isHidden ? 1 : 0)
   }))
+})
+
+test("a load begins a visit opened anew or after long enough away, continues one sooner, and is left over only reloaded, as putting the page away marks", async () => {
+  await fc.assert(fc.asyncProperty(
+    times,
+    fc.option(fc.option(fc.oneof(fc.integer({ min: 0, max: HOUR - 1 }), fc.integer({ min: 0, max: 3 * HOUR })), { nil: undefined }), { nil: null }),
+    fc.constantFrom<NavigationTimingType>("navigate", "reload", "back_forward"),
+    async (at, away, navigation) => {
+      // null for a tab with no page before, undefined for a page that left while in view, else how long it was away
+      const session: Record<string, string> = away === null ? {} : { visit: JSON.stringify(away === undefined ? {} : { left: at - away }) }
+      const page = await load(at, "visible", session, navigation)
+      const isLongAway = away !== null && away !== undefined && (away >= HOUR || localDay(at - away) !== localDay(at))
+      expect(page.isNewVisit).toBe(away === null || isLongAway)
+      // A link, or an address typed, after long away is asked for, unlike the page a reload keeps
+      expect(page.isLeftOver).toBe(isLongAway && navigation === "reload")
+      expect(page.sessionStorage.get("visit")).toBe("{}")
+
+      page.setVisibility("hidden")
+      expect(JSON.parse(page.sessionStorage.get("visit")!)).toEqual({ left: at })
+      page.setVisibility("visible")
+      expect(page.sessionStorage.get("visit")).toBe("{}")
+    }
+  ), { numRuns: 50 })
+})
+
+test("a page reloaded out of view within a visit, as for newer code, has been away since the page before it was put away", async () => {
+  await fc.assert(fc.asyncProperty(times, fc.integer({ min: 0, max: HOUR - 1 }), fc.integer({ min: 0, max: 2 * HOUR }), async (at, before, after) => {
+    const left = at - before
+    const page = await load(at, "hidden", { visit: JSON.stringify({ left }) }, "reload")
+    expect(page.isNewVisit).toBe(localDay(left) !== localDay(at))
+    expect(JSON.parse(page.sessionStorage.get("visit")!)).toEqual({ left: page.isNewVisit ? at : left })
+    await vi.advanceTimersByTimeAsync(after)
+    page.setVisibility("visible")
+    const since = page.isNewVisit ? at : left
+    const isLongAway = Date.now() - since >= HOUR || localDay(Date.now()) !== localDay(since)
+    expect(page.reload.mock.calls.length).toBe(isLongAway ? 1 : 0)
+  }), { numRuns: 50 })
 })

@@ -45,7 +45,7 @@ test("coming back reloads after an hour away or on a new day, and otherwise mark
         else
           page.restore()
         if (hiddenAt !== undefined) {
-          const isLongAway = Date.now() - hiddenAt >= HOUR || localDay(Date.now()) !== localDay(loadedAt)
+          const isLongAway = Date.now() - hiddenAt >= HOUR || localDay(Date.now()) !== localDay(hiddenAt)
           hiddenAt = undefined
           if (isLongAway) {
             expect(page.reload).toHaveBeenCalledTimes(1)
@@ -186,4 +186,18 @@ test("a load begins a visit opened anew or after long enough away, continues one
       expect(page.sessionStorage.get("visit")).toBe("{}")
     }
   ), { numRuns: 50 })
+})
+
+test("a page reloaded out of view within a visit, as for newer code, has been away since the page before it was put away", async () => {
+  await fc.assert(fc.asyncProperty(times, fc.integer({ min: 0, max: HOUR - 1 }), fc.integer({ min: 0, max: 2 * HOUR }), async (at, before, after) => {
+    const left = at - before
+    const page = await load(at, "hidden", { visit: JSON.stringify({ left }) }, "reload")
+    expect(page.isNewVisit).toBe(localDay(left) !== localDay(at))
+    expect(JSON.parse(page.sessionStorage.get("visit")!)).toEqual({ left: page.isNewVisit ? at : left })
+    await vi.advanceTimersByTimeAsync(after)
+    page.setVisibility("visible")
+    const since = page.isNewVisit ? at : left
+    const isLongAway = Date.now() - since >= HOUR || localDay(Date.now()) !== localDay(since)
+    expect(page.reload.mock.calls.length).toBe(isLongAway ? 1 : 0)
+  }), { numRuns: 50 })
 })

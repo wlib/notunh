@@ -40,7 +40,7 @@ import { boardableStops } from "../../transit/feed.mts"
 import { distance } from "../../geo/projection.mts"
 import { walkSeconds } from "../../routing/walks.mts"
 import { type Occurrence, type Visit, thereBy, visitOf } from "../../shared/visit.mts"
-import { type Day as CalendarDay, addDays, clockOf, daysBetween, localDay, localMinutes, nextAt } from "../../shared/time.mts"
+import { type Day as CalendarDay, addDays, clockOf, daysBetween, localDay, localMinutes } from "../../shared/time.mts"
 import type { Place } from "../../places/search.mts"
 import { type Chapter, chapterNamed } from "../../places/chapters.mts"
 import { servicesAt } from "../../places/services.mts"
@@ -49,7 +49,7 @@ import { ClockRange, ClockTime, Count, Counted, Day, DayRange, List, Minutes, We
 import { capture } from "../../shell/usage.tsx"
 import { Icon } from "../../shell/ui.tsx"
 import { minutes, nowMs, walkTo } from "./common.tsx"
-import { Remind, RemindClass, RemindVisit } from "./Remind.tsx"
+import { RemindClass, RemindPlace, RemindVisit } from "./Remind.tsx"
 import { AreaPageView, ParkingView, parkingFor } from "./Parking.tsx"
 import { Group } from "./Courses.tsx"
 import { ProgramView, ProgramsLine } from "./Program.tsx"
@@ -844,8 +844,8 @@ const ChapterFacts = ({ chapter }: { chapter: Chapter }) =>
 /**
  * A place's page: its facts, a building's when it was built among them, Directions, a dining hall's meal or a
  * residence hall's laundry (Campus.tsx), a building's photos, verdict and rating, what's on there today and this week,
- * with a new event as the last row, the stop beside it, the classes under way, a building's facts, a reminder to leave
- * to be there by a time, parking, and who took the photos
+ * with a new event as the last row, the stop beside it, the classes under way, a building's facts, parking, and who
+ * took the photos. Remind me, beside Directions, asks in its sheet when to be there by
  */
 const PlaceView = ({ name }: { name: string }) => {
   const place = placeNamed(name)
@@ -855,8 +855,6 @@ const PlaceView = ({ name }: { name: string }) => {
   const chapter = chapterNamed(name)
   const profile = profileNamed(state.profiles.peek(), name)
   const standing = profile && statusText(profile)
-  const by = r<number>()
-  const time: HTMLInputElement = <input type="time" aria-label="Be there by" onchange={() => by.value = time.value ? nextAt(time.value, nowMs()) : undefined} />
   return (
     <>
       <Head kind={chapter ? <ChapterKind chapter={chapter} /> : profile && CATEGORIES[profile.category]} title={name} />
@@ -871,6 +869,7 @@ const PlaceView = ({ name }: { name: string }) => {
       {standing && <p class="view-facts">{standing}</p>}
       <div class="view-actions">
         <button type="button" class="button primary" onclick={() => directions(place, name)}>Directions</button>
+        <RemindPlace name={name} />
         <button type="button" class="button" onclick={() => share(name)}>Share</button>
       </div>
       <PlaceGlance name={name} />
@@ -900,11 +899,6 @@ const PlaceView = ({ name }: { name: string }) => {
         {profile?.more.map(({ label, url }) => <LinkLine href={url}>{label}</LinkLine>)}
         {servicesAt(name).map(({ label, url }) => <LinkLine href={url}>{label}</LinkLine>)}
         {chapter && <LinkLine href={chapter.url}>UNH chapter page</LinkLine>}
-        <div class="line remind-line place-by">
-          <label>Remind me to leave for here by</label>
-          {time}
-          {r(() => by.value !== undefined && <Remind visit={{ destination: { place: name, where: "" }, arriveBy: by.value, offset: 0 }} offset={r(0)} />)}
-        </div>
         <LinkLine to={{ kind: "parking", place: name }}>Parking</LinkLine>
       </div>
       {profile && profile.photos.length > 0 && <PhotoCredits photos={profile.photos} />}

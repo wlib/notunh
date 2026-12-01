@@ -430,12 +430,7 @@ export const Planner = () =>
         type="button"
         class="round"
         aria-label="Swap start and destination"
-        onclick={() => {
-          // A start from you not yet found swaps as no place, so the trip then starts where it was going
-          const start = state.from.value
-          state.isFromYou.value = state.to.value?.isYou === true
-          ;[state.from.value, state.to.value] = [state.to.value, start]
-        }}
+        onclick={() => void state.swap()}
       >
         <Icon name="swap" />
       </button>

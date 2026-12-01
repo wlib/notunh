@@ -57,6 +57,16 @@ const asked = (() => {
   return opened && { kind: "verify" as const, ...opened }
 })()
 
+/** What the page was opened for, taken once by what answers it, so going back to You doesn't ask or verify again */
+let unanswered = asked
+
+const take = <K extends NonNullable<typeof asked>["kind"],>(kind: K) => {
+  const taken = unanswered?.kind === kind ? unanswered as Extract<NonNullable<typeof asked>, { kind: K }> : undefined
+  if (taken)
+    unanswered = undefined
+  return taken
+}
+
 /**
  * Asks the Worker which address this device's person has verified: once the page's state has started
  * (../index.tsx), as the finals are asked for or forgotten there, and as devices are linked
@@ -103,7 +113,7 @@ const approving = async (code: string) => {
  * the device showing the code everything of yours, so only a deliberate tap does it
  */
 const LinkAsked = () => {
-  const code = asked?.kind === "link" ? asked.code : undefined
+  const code = take("link")?.code
   const isOpen = r(code !== undefined)
   const isBusy = r(false)
   const standing = r<string>()
@@ -253,7 +263,7 @@ const wrongly = (refused: string, left?: number) =>
  * device it's opened on
  */
 const Email = () => {
-  const opened = asked?.kind === "verify" ? asked : undefined
+  const opened = take("verify")
   const link = opened?.token === undefined ? undefined : { address: opened.address, token: opened.token }
   const resumed = opened ? undefined : lastSent()
   const address = r(opened?.address ?? resumed ?? "")
@@ -453,19 +463,22 @@ const Saved = () =>
  * You: this device, your reminders and asks, what you've saved, your courses, your calendars, your UNH email, and your
  * devices; a device's code or an email's link it was opened by first
  */
-export const YouView = () => <>
-  <Head title="You" />
-  <p class="view-facts">{() => verified.value ? <>This device · <strong>{verified.value}</strong></> : "This device · no account"}</p>
-  <LinkAsked />
-  {asked?.kind === "verify" && <Email />}
-  <YourReminders />
-  <Asks />
-  <Saved />
-  <MyCourses />
-  <MyCalendar />
-  {asked?.kind !== "verify" && <Email />}
-  <Devices />
-</>
+export const YouView = () => {
+  const isVerifying = unanswered?.kind === "verify"
+  return <>
+    <Head title="You" />
+    <p class="view-facts">{() => verified.value ? <>This device · <strong>{verified.value}</strong></> : "This device · no account"}</p>
+    <LinkAsked />
+    {isVerifying && <Email />}
+    <YourReminders />
+    <Asks />
+    <Saved />
+    <MyCourses />
+    <MyCalendar />
+    {!isVerifying && <Email />}
+    <Devices />
+  </>
+}
 
 /** Whether the page opened to approve or confirm something, which You should show at once */
 export const isAsked = asked !== undefined

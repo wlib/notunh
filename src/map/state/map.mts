@@ -19,6 +19,7 @@ import { createParkingState } from "./parking.mts"
 import { createRooms } from "./rooms.mts"
 import { createFinals } from "./finals.mts"
 import { createCampus } from "./campus.mts"
+import { isLeftOver } from "../../shell/lifecycle.mts"
 
 export const createMapState = (data: MapData) => {
   const scope = new Scope()
@@ -35,7 +36,7 @@ export const createMapState = (data: MapData) => {
     const rooms = createRooms({ ...data, ...courses })
     const finals = createFinals({ ...data, ...live, ...courses })
     const campus = createCampus({ ...data, ...live })
-    const state = { ...data, ...location, ...live, ...riding, ...trip, ...today, ...saves, ...courses, ...calendars, ...parking, ...rooms, ...finals, ...campus, ...createPage() }
+    const state = { ...data, ...location, ...live, ...riding, ...trip, ...today, ...saves, ...courses, ...calendars, ...parking, ...rooms, ...finals, ...campus, ...createPage({ isLeftOver }) }
     return { ...state, ...createView(state), stop: () => scope.dispose() }
   })
 }

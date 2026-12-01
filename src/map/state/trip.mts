@@ -15,7 +15,7 @@ import type { MapData } from "./data.mts"
 import type { createLocation } from "./location.mts"
 import type { createLive } from "./live.mts"
 import type { createRiding } from "./riding.mts"
-import { today } from "../../shell/lifecycle.mts"
+import { isNewVisit, today } from "../../shell/lifecycle.mts"
 import { store, stored } from "../../shell/state.mts"
 import { synced } from "../../shell/sync.mts"
 import { byPattern } from "./ways.mts"
@@ -33,9 +33,9 @@ const isGoal = (value: unknown): value is Goal =>
   isPlace(value) && /^\d\d:\d\d$/.test(String((value as { by?: unknown }).by))
 
 
-// The trip being planned is kept for the rest of the day, so the page reloading, as it does after a while away,
-// picks it back up. That it's kept at all, planned or not, is how the home page knows this device has had the map
-// (index.html.tsx)
+// The trip being planned is kept for the rest of the visit (src/shell/lifecycle.mts), so the page reloading for newer
+// code picks it back up, but the map opened anew, or after long enough away for a fresh start, has none chosen. That
+// it's kept at all, planned or not, is how the home page knows this device has had the map (index.html.tsx)
 const TRIP = "map-trip"
 const REPLAN_M = 50 // m moved before a trip from or to you is planned again
 
@@ -43,14 +43,14 @@ const REPLAN_M = 50 // m moved before a trip from or to you is planned again
 export type LegPath = Pick<Walk, "coordinates" | "via">
 
 /**
- * The trip being planned, from and to where, its itineraries, and you along it, kept for the rest of the day. A link
+ * The trip being planned, from and to where, its itineraries, and you along it, kept for the rest of the visit. A link
  * to a building in the page's address plans a trip there. It's kept and followed until its scope is disposed
  */
 export const createTrip = (
   { feed, walks, buildings, gazetteer, now, runs, riding, location, currentLocation, locationProblem }:
     MapData & ReturnType<typeof createLocation> & ReturnType<typeof createLive> & ReturnType<typeof createRiding>
 ) => {
-  const trip: { day?: unknown, from?: unknown, to?: unknown, by?: unknown, selected?: unknown } = Object(stored(TRIP))
+  const trip: { day?: unknown, from?: unknown, to?: unknown, by?: unknown, selected?: unknown } = isNewVisit ? {} : Object(stored(TRIP))
   const isTripToday = trip.day === today.peek()
 
   const from = r(isTripToday && isPlace(trip.from) ? trip.from : undefined)
@@ -298,13 +298,12 @@ export const createTrip = (
   // to the building, replacing any trip kept from earlier. The link is then dropped from the URL, so a reload keeps the
   // trip as you've changed it since. Links to anywhere unknown are ignored
   const link = new URLSearchParams(globalThis.location.search).get("to")
-  if (link !== null) {
+  const linked = link === null ? undefined : buildingAt(buildings.peek(), link)
+  if (link !== null)
     history.replaceState(history.state, "", globalThis.location.pathname)
-    const building = buildingAt(buildings.peek(), link)
-    if (building) {
-      from.value = undefined
-      directTo({ lat: building.lat, lon: building.lon, name: building.name })
-    }
+  if (linked) {
+    from.value = undefined
+    void directTo({ lat: linked.lat, lon: linked.lon, name: linked.name })
   }
 
   // A trip to elsewhere is no longer for the visit
@@ -333,5 +332,5 @@ export const createTrip = (
     })
     .catch(() => {})
 
-  return { from, to, by, visiting, selected, itineraries, ways, makesIt, walk, itinerary, progress, legPaths, isLocating, located, useCurrentLocation, directTo, planVisit, placeOfVisit, wayToVisit, waysBy, plansFor, walkingTo, goals, isGoalSaved, saveGoal, forgetGoal, openGoal }
+  return { from, to, by, visiting, selected, itineraries, ways, makesIt, walk, itinerary, progress, legPaths, isLocating, located, linked: linked !== undefined, useCurrentLocation, directTo, planVisit, placeOfVisit, wayToVisit, waysBy, plansFor, walkingTo, goals, isGoalSaved, saveGoal, forgetGoal, openGoal }
 }

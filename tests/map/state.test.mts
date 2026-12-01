@@ -5,10 +5,10 @@ import { distance } from "../../src/geo/projection.mts"
 import type { Vehicle } from "../../src/transit/observations/umo.mts"
 import { itineraryKey, wayKey } from "../../src/routing/plan.mts"
 import type { Place } from "../../src/places/search.mts"
-import type { Page } from "../../src/map/link.mts"
+import { type Page, pageOf } from "../../src/map/link.mts"
 import type { Building } from "../../src/places/buildings.mts"
 import places from "../../src/map/places.json"
-import { localDay } from "../../src/shared/time.mts"
+import { HOUR, localDay } from "../../src/shared/time.mts"
 import { fakePage, headOf, leavePage } from "../shell/page.mts"
 
 // Each run loads the app's state afresh, which is slower than the pure properties
@@ -51,22 +51,29 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+/** What sessionStorage holds for a reload within a visit, of a page that was in view (src/shell/lifecycle.mts) */
+const CONTINUED = { visit: "{}" }
+
 /**
- * The map's state loaded afresh at a time, with the page opened at a query. Umo answers with whatever umo.vehicles is
- * set to, or fails while it's undefined. The phone's location is shared as told, and files answer for their URLs
+ * The map's state loaded afresh at a time, with the page opened at a path and query, by default reloaded within a
+ * visit, or opened anew with nothing in sessionStorage, or reloaded with what it holds as told. Umo answers with whatever umo.vehicles is set to, or fails while
+ * it's undefined. The phone's location is shared as told, each ask for it counted, and files answer for their URLs
  */
-const load = async ({ at = NOON, saved = {} as Record<string, unknown>, permission = "granted", isUmoUp = true, search = "", files = {} as Record<string, unknown> } = {}) => {
-  const page = fakePage({ at, saved: Object.fromEntries(Object.entries(saved).map(([key, value]) => [key, JSON.stringify(value)])), data: DATA })
+const load = async ({ at = NOON, saved = {} as Record<string, unknown>, session = CONTINUED as Record<string, string>, permission = "granted", isUmoUp = true, pathname = "/map/", search = "", files = {} as Record<string, unknown> } = {}) => {
+  const navigation = "visit" in session ? "reload" : "navigate"
+  const page = fakePage({ at, navigation, saved: Object.fromEntries(Object.entries(saved).map(([key, value]) => [key, JSON.stringify(value)])), session, data: DATA })
   const replaceState = vi.fn()
-  vi.stubGlobal("location", { reload: page.reload, pathname: "/map/", search })
+  vi.stubGlobal("location", { reload: page.reload, pathname, search })
   vi.stubGlobal("history", { state: null, replaceState })
   vi.spyOn(console, "error").mockImplementation(() => {})
   let take: PositionCallback | undefined
+  let fail: PositionErrorCallback | null | undefined
+  let asks = 0
   const umo: { vehicles?: () => Promise<Vehicle[]> } = { vehicles: isUmoUp ? async () => [] : undefined }
   vi.stubGlobal("isSecureContext", true)
   vi.stubGlobal("navigator", {
     locks:       page.locks,
-    geolocation: { watchPosition: (callback: PositionCallback) => (take = callback, 1), clearWatch: () => {} },
+    geolocation: { watchPosition: (callback: PositionCallback, error?: PositionErrorCallback | null) => (take = callback, fail = error, asks++, 1), clearWatch: () => {} },
     permissions: { query: async () => ({ state: permission }) }
   })
   vi.stubGlobal("fetch", async (url: string) => {
@@ -115,9 +122,23 @@ const load = async ({ at = NOON, saved = {} as Record<string, unknown>, permissi
     umo,
     replaceState,
     storage: page.storage,
+    session: page.sessionStorage,
+    reload:  page.reload,
     cached:  page.cached,
+    /** How many times the browser's been asked for where you are */
+    asks: () => asks,
     setVisibility: async (state: DocumentVisibilityState) => {
       page.setVisibility(state)
+      await vi.advanceTimersByTimeAsync(0)
+    },
+    /** Back from the back-forward cache, as iOS resumes an app from memory */
+    restore: async () => {
+      page.restore()
+      await vi.advanceTimersByTimeAsync(0)
+    },
+    /** The browser's prompt for your location, answered no */
+    deny: async () => {
+      fail!({ code: 1, PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3, message: "" } as GeolocationPositionError)
       await vi.advanceTimersByTimeAsync(0)
     },
     /** A GPS fix from the phone, just taken */
@@ -336,7 +357,7 @@ test("a trip from your location stays put while you're on a bus, and catches up 
   expect(state.from.peek()).toMatchObject(away)
 })
 
-test("a trip is kept for the rest of the day, so a reload picks it back up, its time to be there by only until that's past", async () => {
+test("a trip is kept for the rest of the visit, on its day, so a reload within it picks it back up, its time to be there by only until that's past", async () => {
   const dimond = { lat: 43.1351, lon: -70.9334, name: "Dimond Library" }
   const state = await load()
   state.from.value = { ...CENTER, name: "Stop" }
@@ -367,6 +388,62 @@ test("a kept trip from your location is dropped when your location can't be foll
   const state = await load({ saved, permission: "prompt" })
   expect(state.from.peek()).toBeUndefined()
   expect(state.to.peek()).toEqual({ ...CENTER, name: "Stop" })
+})
+
+const KINGSBURY = { lat: 43.1361, lon: -70.9339, name: "Kingsbury Hall" }
+
+/** What's in localStorage, as load takes it */
+const savedOf = (storage: Map<string, string>) =>
+  Object.fromEntries([...storage].map(([key, value]) => [key, JSON.parse(value)]))
+
+// How the map comes to load again after a trip was planned: opened anew, as the Home Screen app is once iOS has let it
+// go, or reloaded after the page was put away a while, as it is for newer code or, after an hour, a fresh start
+const reopenings = fc.oneof(
+  fc.constant({ away: undefined }),
+  fc.record({ away: fc.oneof(fc.integer({ min: 0, max: HOUR - 1 }), fc.integer({ min: HOUR, max: 6 * HOUR })) })
+)
+
+test("reopened, the map has no destination it wasn't asked for: a trip planned earlier today is taken up only by a reload within its visit", async () => {
+  await fc.assert(fc.asyncProperty(reopenings, fc.constantFrom("/map/", "/map/directions", "/map/place/Kingsbury+Hall"), async ({ away }, pathname) => {
+    const left = NOON - (away ?? 2 * HOUR)
+    const earlier = await load({ at: left, session: {} })
+    earlier.to.value = KINGSBURY
+    await vi.advanceTimersByTimeAsync(0)
+    const saved = savedOf(earlier.storage)
+    earlier.stop()
+
+    const session: Record<string, string> = away === undefined ? {} : { visit: JSON.stringify({ left }) }
+    const state = await load({ saved, session, pathname })
+    const isSameVisit = away !== undefined && away < HOUR
+    expect(state.to.peek()).toEqual(isSameVisit ? KINGSBURY : undefined)
+    // The page left on, reloaded for a fresh start, is the home; one opened anew is a link asked for
+    const isLeftOver = away !== undefined && !isSameVisit
+    expect(state.page.peek()).toEqual(isLeftOver ? undefined : pageOf(pathname, ""))
+    if (isLeftOver && pathname !== "/map/")
+      expect(state.replaceState).toHaveBeenCalledWith(null, "", "/map/")
+    else
+      expect(state.replaceState).not.toHaveBeenCalled()
+  }), { numRuns: 30 })
+})
+
+test("resumed from memory, as iOS resumes the Home Screen app, the map keeps its destination within the hour, and after it reloads with none", async () => {
+  await fc.assert(fc.asyncProperty(fc.integer({ min: 0, max: 3 * HOUR }), async away => {
+    const state = await load({ session: {} })
+    state.to.value = KINGSBURY
+    await state.setVisibility("hidden")
+    await vi.advanceTimersByTimeAsync(away)
+    await state.restore()
+    if (away < HOUR) {
+      expect(state.reload).not.toHaveBeenCalled()
+      expect(state.to.peek()).toEqual(KINGSBURY)
+      return
+    }
+    expect(state.reload).toHaveBeenCalledTimes(1)
+    state.stop()
+    const reloaded = await load({ at: Date.now(), saved: savedOf(state.storage), session: Object.fromEntries(state.session) })
+    expect(reloaded.to.peek()).toBeUndefined()
+    expect(reloaded.page.peek()).toBeUndefined()
+  }), { numRuns: 15 })
 })
 
 test("anything else kept under the trip's name is ignored", async () => {

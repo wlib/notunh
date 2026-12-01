@@ -212,22 +212,25 @@ test("a reminder set from an itinerary asks the Worker only to watch the first b
   expect(notification.body).toContain(ride.to)
   expect(notification).toMatchObject({ tag: `reminder-${id}` })
 
-  // Opened two hours on, for the way back, the trip is past and the phone was told of it, so it isn't planned again
-  // as a later bus's: the Worker hears nothing, and the reminder is kept as it was
+  // Opened two hours on, for the way back, the map opens on its home, a new visit with no trip chosen, and the trip
+  // is past and the phone was told of it, so it isn't planned again as a later bus's: the Worker hears nothing, and
+  // the reminder is kept as it was
   await page.clock.setFixedTime(ride.at.getTime() + 2 * 3600_000)
   asked = liveAsked(page)
   await page.goto(`${fixture.origin}/map/`)
-  await expect(page.getByPlaceholder("Where to?")).toHaveValue(ride.to)
+  await expect(page.getByPlaceholder("Search campus")).toBeVisible()
+  await expect(page).toHaveURL(`${fixture.origin}/map/`)
   await asked
   expect(puts()).toHaveLength(1)
   const [told] = await kept()
   expect(told).toMatchObject({ id, start: reminder.start, last: { kind: "due" } })
   expect(told.legs).toEqual(reminder.legs)
 
-  // Back at the trip's time, the reminder shows on its way, told, so again not planned anew
+  // Back at the trip's time, its notification tapped again, the reminder shows on its way, told, so again not planned
+  // anew
   await page.clock.setFixedTime(ride.at.getTime() + 2 * 60_000)
   asked = liveAsked(page)
-  await page.reload()
+  await page.goto(`${fixture.origin}/map/?reminder=${encodeURIComponent(id)}`)
   await asked
   await expect(page.getByText("Reminder set")).toBeVisible()
   expect(puts()).toHaveLength(1)

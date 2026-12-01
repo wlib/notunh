@@ -43,11 +43,12 @@ const REPLAN_M = 50 // m moved before a trip from or to you is planned again
 export type LegPath = Pick<Walk, "coordinates" | "via">
 
 /**
- * The trip being planned, from and to where, its itineraries, and you along it, kept for the rest of the visit. A link
- * to a building in the page's address plans a trip there. It's kept and followed until its scope is disposed
+ * The trip being planned, from and to where, its itineraries, and you along it, kept for the rest of the visit. It
+ * starts from you until another start is chosen. A link to a building in the page's address plans a trip there. It's
+ * kept and followed until its scope is disposed
  */
 export const createTrip = (
-  { feed, walks, buildings, gazetteer, now, runs, riding, location, currentLocation, locationProblem }:
+  { feed, walks, buildings, gazetteer, now, runs, riding, location, currentLocation, locationProblem, permission }:
     MapData & ReturnType<typeof createLocation> & ReturnType<typeof createLive> & ReturnType<typeof createRiding>
 ) => {
   const trip: { day?: unknown, from?: unknown, to?: unknown, by?: unknown, selected?: unknown } = isNewVisit ? {} : Object(stored(TRIP))
@@ -55,6 +56,18 @@ export const createTrip = (
 
   const from = r(isTripToday && isPlace(trip.from) ? trip.from : undefined)
   const to = r(isTripToday && isPlace(trip.to) ? trip.to : undefined)
+  /** Whether the trip starts from you, wherever you are, as it does until another start is chosen or the field cleared */
+  const isFromYou = r(!from.peek() || from.peek()!.isYou === true)
+  // A start chosen says whether it's you; clearing the field says so of its own (ui/Search.tsx)
+  watch([from], () => {
+    if (from.value)
+      isFromYou.value = from.value.isYou === true
+  })
+  /**
+   * Whether the trip's start shows as you, found or still to be found: from you, where the page may have your
+   * location. Denied, the start is left for you to choose
+   */
+  const startsFromYou = r(() => isFromYou.value && permission.value !== "denied")
   /** Epoch seconds to get there by, or undefined to leave now and get there soonest. One kept that's already past is no time to plan for */
   const by = r(isTripToday && typeof trip.by === "number" && trip.by > now.peek() ? trip.by : undefined)
   /** The wayKey of the chosen itinerary, which stays chosen as its times change and as you walk, or "walk" */
@@ -168,12 +181,15 @@ export const createTrip = (
   })
 
   // A trip from or to you moves with you, except while you're on a bus, which a plan from where you are would have
-  // you get off
-  for (const place of [from, to])
-    watch([you, riding], () => {
-      if (place.peek()?.isYou && you.value && !riding.peek())
-        place.value = you.value
-    })
+  // you get off. One from you with no start yet starts where you are as soon as that's known
+  watch([you, riding, isFromYou], () => {
+    if (isFromYou.value && you.value && (!from.peek() || !riding.peek()))
+      from.value = you.value
+  })
+  watch([you, riding], () => {
+    if (to.peek()?.isYou && you.value && !riding.peek())
+      to.value = you.value
+  })
 
   /** Each leg of the itinerary as the map draws it, with the walk from you only from where you've got to */
   const legPaths = r((): LegPath[] => {
@@ -236,24 +252,58 @@ export const createTrip = (
   const forgetGoal = (goal: Goal) =>
     void goals.edit(goals => goals.filter(other => !isSameGoal(other, goal)))
 
+  /** Starts the trip from you again, where you were last found until you're found afresh */
+  const fromYou = () => {
+    from.value = you.peek()
+    isFromYou.value = true
+  }
+
+  /** The asking for where you are under way for a trip's start, so there's one at a time */
+  let locating: Promise<void> | undefined
+
+  /**
+   * Where you are, for a trip from you once it has somewhere to go, which is when the browser's asked, never as the
+   * page loads. Denied, it says nothing, as the start then shows empty for you to choose one
+   */
+  const locateStart = () =>
+    locating ??= (async () => {
+      if (!to.peek() || !startsFromYou.peek() || from.peek())
+        return
+      locationProblem.value = undefined
+      isLocating.value = true
+      try {
+        const { lat, lon } = await currentLocation()
+        // Unless you've picked somewhere while waiting
+        if (isFromYou.peek() && !from.peek())
+          from.value = { lat, lon, name: "Your location", isYou: true }
+      }
+      catch (problem) {
+        if (permission.peek() !== "denied")
+          locationProblem.value = problem as string
+      }
+      finally {
+        isLocating.value = false
+        locating = undefined
+      }
+    })()
+
+  // A destination chosen for a trip from you, however it's chosen, is when where you are is needed: never as the page
+  // loads, whatever it took up, but for a link asking for directions (below)
+  watch([to, startsFromYou], () => void locateStart(), { skipFirst: true })
+
   /** Plans a saved trip again: from where you are, there by its time as it next comes */
   const openGoal = (goal: Goal) => {
-    from.value = undefined
+    fromYou()
     by.value = nextAt(goal.by, Date.now()) / 1000
     void directTo({ lat: goal.lat, lon: goal.lon, name: goal.name })
   }
 
-  /** Directions to a place, from where you are unless the trip already starts somewhere */
-  const directTo = async (place: Place) => {
+  /** Directions to a place, from where you are unless the trip starts somewhere else */
+  const directTo = (place: Place) => {
     visiting.value = undefined
     to.value = place
     selected.value = undefined
-    if (from.peek())
-      return
-    const here = await useCurrentLocation()
-    // Unless you've picked somewhere while waiting
-    if (here && !from.peek())
-      from.value = here
+    return locateStart()
   }
 
   /** Where a visit (src/shared/visit.mts) is on the map, or nowhere it knows */
@@ -269,7 +319,7 @@ export const createTrip = (
     const place = placeOfVisit(visit)
     if (!place)
       return false
-    from.value = undefined
+    fromYou()
     by.value = queryOf(visit, now.peek() * 1000).by
     void directTo(place)
     visiting.value = visit
@@ -302,7 +352,7 @@ export const createTrip = (
   if (link !== null)
     history.replaceState(history.state, "", globalThis.location.pathname)
   if (linked) {
-    from.value = undefined
+    fromYou()
     void directTo({ lat: linked.lat, lon: linked.lon, name: linked.name })
   }
 
@@ -313,8 +363,8 @@ export const createTrip = (
   })
 
   // Start from the current location if the user already allowed it. Otherwise don't keep a trip from or to where you
-  // were, as there's no following you from there. Browsers without the permissions API keep it until you next locate
-  // yourself
+  // were, as there's no following you from there, though one from you still starts from you once you're found.
+  // Browsers without the permissions API keep it until you next locate yourself
   /** Settled once where you are has been looked for, or found not to be allowed, so a trip from you can be planned */
   const located = (navigator.permissions?.query({ name: "geolocation" }) ?? Promise.reject())
     .then(async status => {
@@ -323,14 +373,10 @@ export const createTrip = (
           if (place.peek()?.isYou)
             place.value = undefined
       }
-      else if (!from.peek()) {
-        const here = await useCurrentLocation({ quiet: true })
-        // Unless you've picked somewhere while waiting
-        if (!from.peek())
-          from.value = here
-      }
+      else if (isFromYou.peek() && !from.peek())
+        await currentLocation().catch(() => {})
     })
     .catch(() => {})
 
-  return { from, to, by, visiting, selected, itineraries, ways, makesIt, walk, itinerary, progress, legPaths, isLocating, located, linked: linked !== undefined, useCurrentLocation, directTo, planVisit, placeOfVisit, wayToVisit, waysBy, plansFor, walkingTo, goals, isGoalSaved, saveGoal, forgetGoal, openGoal }
+  return { from, to, by, isFromYou, startsFromYou, fromYou, visiting, selected, itineraries, ways, makesIt, walk, itinerary, progress, legPaths, isLocating, located, linked: linked !== undefined, useCurrentLocation, directTo, planVisit, placeOfVisit, wayToVisit, waysBy, plansFor, walkingTo, goals, isGoalSaved, saveGoal, forgetGoal, openGoal }
 }

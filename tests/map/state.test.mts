@@ -383,11 +383,13 @@ test("a trip is kept for the rest of the visit, on its day, so a reload within i
   expect(tomorrow.selected.peek()).toBeUndefined()
 })
 
-test("a kept trip from your location is dropped when your location can't be followed", async () => {
+test("a kept trip from your location is dropped when your location can't be followed, though it still starts from you, unasked", async () => {
   const saved = { "map-trip": { day: localDay(NOON), from: { ...CENTER, name: "Your location", isYou: true }, to: { ...CENTER, name: "Stop" } } }
   const state = await load({ saved, permission: "prompt" })
   expect(state.from.peek()).toBeUndefined()
+  expect(state.startsFromYou.peek()).toBe(true)
   expect(state.to.peek()).toEqual({ ...CENTER, name: "Stop" })
+  expect(state.asks()).toBe(0)
 })
 
 const KINGSBURY = { lat: 43.1361, lon: -70.9339, name: "Kingsbury Hall" }
@@ -444,6 +446,85 @@ test("resumed from memory, as iOS resumes the Home Screen app, the map keeps its
     expect(reloaded.to.peek()).toBeUndefined()
     expect(reloaded.page.peek()).toBeUndefined()
   }), { numRuns: 15 })
+})
+
+test("directions start from you from the first, and where you are is asked for only once a destination needs it, never as the map opens", async () => {
+  for (const permission of ["granted", "prompt", "denied"] as const) {
+    const state = await load({ session: {}, permission })
+    expect(state.from.peek()).toBeUndefined()
+    expect(state.startsFromYou.peek()).toBe(permission !== "denied")
+    // Already allowed, it's watched from the start, as asking again would only be noise
+    expect(state.asks()).toBe(permission === "granted" ? 1 : 0)
+
+    state.to.value = KINGSBURY
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state.asks()).toBe(permission === "denied" ? 0 : 1)
+    expect(state.locationProblem.peek()).toBeUndefined()
+    if (permission === "denied") {
+      expect(state.from.peek()).toBeUndefined()
+      expect(state.isLocating.peek()).toBe(false)
+      state.stop()
+      continue
+    }
+    expect(state.isLocating.peek()).toBe(true)
+    await state.moveTo(CENTER)
+    expect(state.from.peek()).toEqual({ ...CENTER, name: "Your location", isYou: true })
+    expect(state.isLocating.peek()).toBe(false)
+    state.stop()
+  }
+})
+
+test("the browser's prompt for where you are answered no leaves the start empty to choose, saying nothing against it", async () => {
+  const state = await load({ session: {}, permission: "prompt" })
+  state.to.value = KINGSBURY
+  await vi.advanceTimersByTimeAsync(0)
+  await state.deny()
+  expect(state.startsFromYou.peek()).toBe(false)
+  expect(state.from.peek()).toBeUndefined()
+  expect(state.locationProblem.peek()).toBeUndefined()
+  expect(state.isLocating.peek()).toBe(false)
+})
+
+const starts = fc.array(
+  fc.oneof(
+    fc.record({ kind: fc.constant("choose" as const), name: fc.constantFrom("Dimond Library", "Stop") }),
+    fc.constant({ kind: "clear" as const }),
+    fc.constant({ kind: "you" as const }),
+    fc.record({ kind: fc.constant("move" as const), north: fc.integer({ min: -80, max: 80 }), east: fc.integer({ min: -80, max: 80 }) })
+  ),
+  { maxLength: 12 }
+)
+
+test("the start is you, following you, until another's chosen or the field's cleared, and again once you're chosen", async () => {
+  await fc.assert(fc.asyncProperty(starts, async steps => {
+    const state = await load({ session: {} })
+    let start: Place | "you" | undefined = "you"
+    let you: Place | undefined
+    let here = { ...CENTER }
+    for (const step of steps) {
+      if (step.kind === "choose")
+        state.from.value = start = { ...CENTER, name: step.name }
+      else if (step.kind === "clear") {
+        // As the field's Clear does (ui/Search.tsx)
+        state.from.value = start = undefined
+        state.isFromYou.value = false
+      }
+      else if (step.kind === "you") {
+        state.fromYou()
+        start = "you"
+      }
+      else {
+        here = { lat: here.lat + step.north * 1e-5, lon: here.lon + step.east * 1.4e-5 }
+        await state.moveTo(here)
+        if (!you || distance(you, here) >= 50)
+          you = { ...here, name: "Your location", isYou: true }
+      }
+      await vi.advanceTimersByTimeAsync(0)
+      expect(state.startsFromYou.peek()).toBe(start === "you")
+      expect(state.from.peek()).toEqual(start === "you" ? you : start)
+    }
+    state.stop()
+  }))
 })
 
 test("anything else kept under the trip's name is ignored", async () => {

@@ -25,7 +25,10 @@ const isSupported = support()
 
 /** Brings a reminder's trip back, as a notification's tap does: from where you are if it was, by its time, its way chosen */
 export const open = async (reminder: Kept) => {
-  state.from.value = reminder.from.isYou ? undefined : reminder.from
+  if (reminder.from.isYou)
+    state.fromYou()
+  else
+    state.from.value = reminder.from
   state.by.value = reminder.by
   await state.directTo(reminder.to)
   state.selected.value = reminder.way

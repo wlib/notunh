@@ -502,6 +502,130 @@ test("a code emailed to a UNH address verifies this device once typed back, whic
   await expect(page.locator(".row", { hasText: "AI club" })).toHaveCount(0)
 })
 
+type Mail = { to: string, subject: string, text: string }
+
+/** Every code the Worker has emailed, oldest first, as their inbox has them */
+const inbox = async () =>
+  await (await fetch(`${worker!.origin}/__mail?all`)).json() as Mail[]
+
+/** A code's six digits, and the path its link opens */
+const codeOf = (mail: Mail) =>
+  ({ code: mail.subject.slice(0, 6), link: mail.text.match(/https:\/\/notunh\.app(\/map\/#verify=\S+)/)![1] })
+
+/** What You's email says it did, or why not */
+const notice = (page: Page) =>
+  page.locator(".you-section .notice")
+
+/** You, opened from the map */
+const openYou = async (page: Page, origin: string) => {
+  await openMap(page, origin)
+  await page.getByRole("button", { name: "You", exact: true }).click()
+}
+
+test("a code sent to a mistyped address is left behind by Change, the code goes with the address shown, and a code pasted with a space verifies it", async ({ page, fixture }) => {
+  await openYou(page, fixture.origin)
+  const email = page.getByLabel("UNH email")
+  await email.fill("dana@unh.edu")
+  await email.press("Enter")
+  await expect(page.getByText("Code sent to dana@unh.edu")).toBeVisible()
+  // The address is shown, not editable, with the code field ready
+  await expect(email).toBeHidden()
+  await expect(page.getByLabel("Code from the email")).toBeFocused()
+  await shoot(page, "email-sent")
+  const typo = codeOf((await inbox()).at(-1)!)
+  await page.getByRole("button", { name: "Change" }).click()
+  await expect(email).toBeFocused()
+  await expect(page.getByText("Code sent to")).toBeHidden()
+  await email.fill("dan@unh.edu")
+  await page.getByRole("button", { name: "Send code" }).click()
+  await expect(page.getByText("Code sent to dan@unh.edu")).toBeVisible()
+  // The first address's code is said to be another's, and the words go once the code's typed again
+  const code = page.getByLabel("Code from the email")
+  await expect(code).toHaveValue("")
+  await code.fill(typo.code)
+  await code.press("Enter")
+  await expect(notice(page)).toHaveText("That code is for another address")
+  await shoot(page, "email-other-address")
+  const right = codeOf((await inbox()).at(-1)!)
+  await code.fill(`${right.code.slice(0, 3)} ${right.code.slice(3)}`)
+  await expect(code).toHaveValue(right.code)
+  await expect(notice(page)).toHaveCount(0)
+  await page.getByRole("button", { name: "Confirm" }).click()
+  await expect(page.getByText("Verified as")).toContainText("dan@unh.edu")
+  await shoot(page, "email-verified")
+})
+
+test("a code asked for again, whose first email came late, still verifies, and a wrong one says how many tries are left", async ({ page, fixture }) => {
+  await page.clock.install()
+  await openYou(page, fixture.origin)
+  await page.getByLabel("UNH email").fill("eli@unh.edu")
+  await page.getByRole("button", { name: "Send code" }).click()
+  await expect(page.getByText("Code sent to eli@unh.edu at")).toBeVisible()
+  const late = codeOf((await inbox()).at(-1)!)
+  // Sending again waits half a minute, here and at the Worker
+  const again = page.getByRole("button", { name: "Send again" })
+  await expect(again).toBeDisabled()
+  await fetch(`${worker!.origin}/__clock?by=31000`, { method: "POST" })
+  await page.clock.runFor(31_000)
+  await expect(again).toBeEnabled()
+  await again.click()
+  await expect(page.getByText("Sent again to eli@unh.edu at")).toBeVisible()
+  await shoot(page, "email-sent-again")
+  const code = page.getByLabel("Code from the email")
+  const wrong = String((Number(late.code) + 1) % 1_000_000).padStart(6, "0")
+  const newer = codeOf((await inbox()).at(-1)!)
+  await code.fill(wrong === newer.code ? String((Number(late.code) + 2) % 1_000_000).padStart(6, "0") : wrong)
+  await page.getByRole("button", { name: "Confirm" }).click()
+  await expect(notice(page)).toHaveText("Not the code; 4 tries left")
+  await shoot(page, "email-wrong")
+  // The first email's code, arriving after the second was sent
+  await code.fill(late.code)
+  await page.getByRole("button", { name: "Confirm" }).click()
+  await expect(page.getByText("Verified as")).toContainText("eli@unh.edu")
+})
+
+test("a code's link opened on the device that asked for it verifies at once, opened again says it's already verified, and opened on another device asks first", async ({ page, browser, fixture }) => {
+  test.slow()
+  await openYou(page, fixture.origin)
+  await page.getByLabel("UNH email").fill("fay@unh.edu")
+  await page.getByRole("button", { name: "Send code" }).click()
+  await expect(page.getByText("Code sent to fay@unh.edu")).toBeVisible()
+  // The email's link, opened on the phone that asked for it, as from its Mail app
+  const first = codeOf((await inbox()).at(-1)!)
+  await page.goto(fixture.origin + first.link)
+  await expect(page.getByText("Verified as")).toContainText("fay@unh.edu")
+  await expect(page.getByRole("button", { name: "Verify this device" })).toHaveCount(0)
+  await shoot(page, "email-link-same-device")
+  await page.goto(fixture.origin + first.link)
+  await expect(notice(page)).toHaveText("Already verified.")
+  await shoot(page, "email-link-again")
+
+  // A link another device asked for, opened on a laptop, asks before verifying the laptop, which joins the person who
+  // holds the address
+  await fetch(`${worker!.origin}/__clock?by=31000`, { method: "POST" })
+  const other = await stranger(browser)
+  const laptop = await other.newPage()
+  await openYou(laptop, fixture.origin)
+  const asking = await browser.newContext({ ...devices["iPhone 13"], proxy: { server: "http://127.0.0.1:9", bypass: "127.0.0.1" } })
+  const asker = await asking.newPage()
+  await openYou(asker, fixture.origin)
+  await asker.getByLabel("UNH email").fill("fay@unh.edu")
+  await asker.getByRole("button", { name: "Send code" }).click()
+  await expect(asker.getByText("Code sent to fay@unh.edu")).toBeVisible()
+  const second = codeOf((await inbox()).at(-1)!)
+  await open(laptop, fixture.origin, second.link)
+  await expect(laptop.getByText("Verify fay@unh.edu on this device?")).toBeVisible()
+  await shoot(laptop, "email-link-other-device")
+  await laptop.getByRole("button", { name: "Verify this device" }).click()
+  await expect(laptop.getByText("Verified as")).toContainText("fay@unh.edu")
+  await expect(notice(laptop)).toHaveText("Your things are back.")
+  // Used, it's no use on a device that isn't verified
+  await asker.goto(fixture.origin + second.link)
+  await expect(notice(asker)).toHaveText("That code was already used")
+  await other.close()
+  await asking.close()
+})
+
 test("an event's host edits it, its title and time, and sees it changed on its page and in the week's list, and a guest sees no Edit", async ({ page, browser, fixture }) => {
   // Two devices' pages, drawn in software beside the other tests
   test.slow()

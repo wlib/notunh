@@ -1409,6 +1409,26 @@ a.more {
   margin: 0;
 }
 
+/* The email's steps, one shown at a time (ui/You.tsx): the address, then the code sent to it */
+.you-section > [hidden] {
+  display: none;
+}
+
+.you-code,
+.you-ask {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.you-code .go:disabled {
+  color: var(--muted);
+}
+
+.you-code strong,
+.you-ask strong {
+  overflow-wrap: anywhere;
+}
+
 .link-code {
   display: grid;
   justify-items: center;

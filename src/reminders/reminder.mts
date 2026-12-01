@@ -77,10 +77,18 @@ export const Queue = v.object({ section: v.string(), next: v.array(Target), comp
 export type Queue = v.InferOutput<typeof Queue>
 
 /**
- * A reminder as kept on the phone: the last push shown for it, which a push older than it defers to, and for a class,
- * its queue. Where it stands with the Worker is its watch's, as the shared state has it (src/reminders/browser/store.mts)
+ * A laundry machine a reminder is for, to say when it's done: its room by the vendor's id, and the machine as it's
+ * named, "Washer 4". Its reminder is at the done time (`start`, `end`), to the room (`to`), with no legs and no heads-up
  */
-export const Kept = v.object({ ...Reminder.entries, last: v.optional(Wake), queue: v.optional(Queue) })
+export const Laundry = v.object({ room: v.string(), machine: v.string() })
+export type Laundry = v.InferOutput<typeof Laundry>
+
+/**
+ * A reminder as kept on the phone: the last push shown for it, which a push older than it defers to, for a class,
+ * its queue, and for a laundry machine, which. Where it stands with the Worker is its watch's, as the shared state
+ * has it (src/reminders/browser/store.mts)
+ */
+export const Kept = v.object({ ...Reminder.entries, last: v.optional(Wake), queue: v.optional(Queue), laundry: v.optional(Laundry) })
 export type Kept = v.InferOutput<typeof Kept>
 
 /** s, the heads-up before you have to leave, as a reminder is by default, and the ones to choose from; one kept from before may be another */
@@ -210,8 +218,13 @@ export const reminderOf = (feed: Feed, itinerary: Itinerary, id: string, now: nu
   }
 }
 
-/** What the Worker is asked to watch: the first bus, the lead before its scheduled time, or without one, the leave time and the heads-up */
-export const watchOf = (reminder: Reminder): Watch => {
+/**
+ * What the Worker is asked to watch: the first bus, the lead before its scheduled time, or without one, the leave time
+ * and the heads-up; for a laundry machine, its done time, as a time the least lead after it, so it wakes the phone then
+ */
+export const watchOf = (reminder: Reminder & { laundry?: Laundry }): Watch => {
+  if (reminder.laundry)
+    return { at: reminder.start + MIN_LEAD, lead: MIN_LEAD }
   const ride = firstRide(reminder)
   return ride
     ? { at: ride.scheduled, lead: leadTime({ walk: walkOf(reminder), isLive: ride.isLive, headsUp: reminder.headsUp }), run: { stop: ride.stop, route: ride.route, trip: ride.trip } }
@@ -267,6 +280,10 @@ const isLastKnown = ({ queue }: Pick<Kept, "queue">) =>
 /** What a push says that can't be worded, as one of a reminder forgotten here or of a shape not known */
 export const FALLBACK = { title: "Leave soon", body: "Open notunh for your trip." }
 
+/** A laundry machine's reminder, at the epoch seconds it's done, by an id */
+export const laundryOf = (id: string, to: Reminder["to"], laundry: Laundry, done: number): Kept =>
+  ({ id, from: to, to, way: "", legs: [], start: done, end: done, headsUp: 0, laundry })
+
 /** What a reminder is for, as its words name it: a class by its course, an event by its title, else where it goes */
 export const whatOf = ({ visit, to }: Pick<Kept, "visit" | "to">) => {
   const occurrence = visit?.occurrence
@@ -276,6 +293,10 @@ export const whatOf = ({ visit, to }: Pick<Kept, "visit" | "to">) => {
 /** Where a reminder goes, as its words say it: a visit's building and room, else the place */
 export const whereOf = ({ visit, to }: Pick<Kept, "visit" | "to">) =>
   visit ? [visit.destination.place, visit.destination.where].filter(Boolean).join(" ") : to.name
+
+/** What a reminder is, as a row's title says it: leaving for what it's for, or a laundry machine done */
+export const titleOf = (reminder: Pick<Kept, "visit" | "to" | "laundry">) =>
+  reminder.laundry ? `${reminder.laundry.machine} done` : `Leave for ${whatOf(reminder)}`
 
 /** What a push of a reminder cancelled here says, while the Worker's still to hear */
 export const CANCELLED = { title: "Reminder cancelled", body: "You cancelled this reminder. Open notunh if you still want it." }
@@ -294,6 +315,9 @@ export const textOf = (wake: Wake, reminder: Kept | undefined, now: number): { t
 const wordsOf = (wake: Wake, reminder: Kept | undefined, now: number): { title: string, body: string } => {
   if (!reminder)
     return FALLBACK
+  // A laundry machine's is pushed once, at its done time
+  if (reminder.laundry)
+    return { title: `${reminder.laundry.machine} is done`, body: reminder.to.name }
   const { to: { name: to }, by } = reminder
   const where = whereOf(reminder)
   const leave = (at: number) => `${leaveIn(at, now)} for ${whatOf(reminder)}`

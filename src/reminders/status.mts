@@ -40,10 +40,13 @@ const sectionOf = (occurrence?: { id: string }) =>
   occurrence?.id.match(/^course:(\d+):(\d+):/)?.slice(1).join(":")
 
 /**
- * What a reminder is for, as one key: a class's section, whether it's for every meeting (a queue) or one; a visit's
- * occasion, its place, room and time; a place's, without an occurrence, so a place has one reminder; else its way
+ * What a reminder is for, as one key: a laundry machine's; a class's section, whether it's for every meeting (a queue)
+ * or one; a visit's occasion, its place, room and time; a place's, without an occurrence, so a place has one
+ * reminder; else its way
  */
-export const targetOf = ({ queue, visit, way }: Pick<Kept, "queue" | "visit" | "way">) => {
+export const targetOf = ({ queue, visit, way, laundry }: Pick<Kept, "queue" | "visit" | "way" | "laundry">) => {
+  if (laundry)
+    return `laundry:${laundry.room}:${laundry.machine}`
   const section = queue?.section ?? sectionOf(visit?.occurrence)
   if (section)
     return `class:${section}`

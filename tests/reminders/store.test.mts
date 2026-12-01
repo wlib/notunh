@@ -11,9 +11,10 @@ import { expect, vi, beforeEach, afterEach } from "vitest"
 import { test, fc } from "@fast-check/vitest"
 import { flush } from "bruh/reactive"
 import { type Answer, type Decided, type Decision, decide, toSend } from "bruh/propose"
-import { type Kept, watchOf } from "../../src/reminders/reminder.mts"
+import { type Kept, laundryOf, watchOf } from "../../src/reminders/reminder.mts"
 import { type Command, type Watches, commanded } from "../../src/reminders/watch.mts"
-import { type Reminders, ENTRY, MAX_KEPT, OLD, RETIRED, answered, cancelled, dismissed, migrate, reconciled, set } from "../../src/reminders/browser/store.mts"
+import { type Reminders, CACHE, ENTRY, MAX_KEPT, OLD, RETIRED, answered, cancelled, dismissed, migrate, migrate4, reconciled, set } from "../../src/reminders/browser/store.mts"
+import { inCache, kept as kept4 } from "bruh/kept"
 import { browserStorage } from "./browser.mts"
 
 const NOW = 1_790_000_000
@@ -64,7 +65,7 @@ test("two tabs asking for the device at once, as when each sets its first remind
   expect(one.secret).toMatch(/^[\w-]{43}$/)
   expect(await a.device()).toEqual(one)
   expect([...storage.entriesOf(a.CACHE).keys()].sort()).toEqual([OLD, ENTRY].sort())
-  expect(stored(a.CACHE)).toMatchObject({ version: 4, document: { device: one, reminders: {} } })
+  expect(stored(a.CACHE)).toMatchObject({ version: 5, document: { device: one, reminders: {} } })
   // Where nothing was kept before, the old entry is retired empty, so a page of before can't make a device of its own
   expect(storage.entriesOf(a.CACHE).get(OLD)).toBe(`${RETIRED}null`)
 })
@@ -336,14 +337,14 @@ test("a page asks the Worker's cookie for its device once however many ask, agai
   expect(asked).toHaveBeenCalledTimes(3)
 })
 
-test("what version 3 kept is made the document the first time any context reads it, written as 4 before anyone has it, its old entry retired, what it held kept after the mark", async () => {
+test("what version 3 kept is made the document the first time any context reads it, written as 5 before anyone has it, its old entry retired, what it held kept after the mark", async () => {
   const store = await context()
   const three = { version: 3, device, reminders: [{ ...kept("r1"), state: "set" }, { ...kept("r2"), state: "setting" }, { ...kept("r3"), state: "cancelling" }] }
   storage.put(store.CACHE, OLD, three)
   expect(await store.deviceKept()).toEqual(device)
   // Read, it's retired already, so a page of before can't write over it
   expect(storage.entriesOf(store.CACHE).get(OLD)).toBe(RETIRED + JSON.stringify(three))
-  expect(stored(store.CACHE)).toMatchObject({ version: 4, document: { device, reminders: { r1: kept("r1"), r2: kept("r2") }, held: { r2: [] }, queue: { pending: { r2: { command: { kind: "set" } }, r3: { command: { kind: "cancel" } } } } } })
+  expect(stored(store.CACHE)).toMatchObject({ version: 5, document: { device, reminders: { r1: kept("r1"), r2: kept("r2") }, held: { r2: [] }, queue: { pending: { r2: { command: { kind: "set" } }, r3: { command: { kind: "cancel" } } } } } })
   // Another context reads what was made, and makes nothing again
   const other = await context()
   expect((await other.reminders.read()).reminders.r2).toEqual(kept("r2"))
@@ -352,7 +353,7 @@ test("what version 3 kept is made the document the first time any context reads 
 
 test("what a newer version of the app keeps is left as it is: this one reads and writes nothing of it, and says so", async () => {
   const store = await context()
-  const newer = { version: 5, revision: 3, document: { device, reminders: {}, more: "of a shape this version doesn't know" } }
+  const newer = { version: 6, revision: 3, document: { device, reminders: {}, more: "of a shape this version doesn't know" } }
   storage.put(store.CACHE, ENTRY, newer)
   await expect(store.deviceKept()).rejects.toMatchObject({ name: "VersionError" })
   await expect(store.device()).rejects.toMatchObject({ name: "VersionError" })
@@ -439,6 +440,81 @@ test.prop([fc.array(fc.array(mixed, { minLength: 1, maxLength: 3 }), { minLength
   // The old entry is retired, keeping what it held
   if (local)
     expect(String(storage.entriesOf(fresh.CACHE).get(OLD))).toMatch(new RegExp(`^${RETIRED}`))
+})
+
+//#endregion
+
+//#region A page of version 4, still open beside this version
+
+/** A page of version 4's, still open, over the same storage: the same document by bruh/kept, as version 4 */
+const fourOf = () =>
+  kept4<Reminders>(inCache({ cache: CACHE, key: ENTRY, lock: "notunh-reminders" }), { version: 4, initial: () => ({ queue: { state: {}, v: 0, n: 0, pending: {}, refused: {} }, reminders: {}, held: {} }) })
+
+const laundry = (id: string): Kept => laundryOf(id, { lat: 43.14, lon: -70.93, name: "Stoke" }, { room: "stoke-1", machine: "Washer 4" }, NOW + 1800)
+
+test.prop([fc.uniqueArray(fc.constantFrom("r1", "r2", "r3", "r4"), { maxLength: 4 }), fc.subarray(["r1", "r2", "r3", "r4"])], { numRuns: 50 })("whatever version 4 kept is version 5's document as it was, written as 5 the first time it's read, and edited on from there", async (ids, cancels) => {
+  const four = fourOf()
+  for (const id of ids)
+    await four.edit(doc => set(doc, kept(id)))
+  for (const id of cancels)
+    await four.edit(doc => cancelled(doc, id))
+  const before = stored(CACHE)
+  const store = await context()
+  expect(await store.reminders.read()).toEqual(before?.document ?? (await store.reminders.read()))
+  expect(stored(CACHE)).toMatchObject({ version: 5, revision: 1 })
+  expect(migrate4(before)).toEqual(before?.document)
+  await store.reminders.edit(doc => set(doc, laundry("l1")))
+  expect(stored(CACHE)!.document.reminders.l1).toEqual(laundry("l1"))
+})
+
+test("a version 4 page still open writes as it did until version 5 first reads, which takes in what it wrote; from then on it can neither read nor write, so it never drops what 5 keeps of a laundry machine", async () => {
+  const four = fourOf()
+  await four.edit(doc => set(doc, kept("r1")))
+  const store = await context()
+  expect(Object.keys((await store.reminders.read()).reminders)).toEqual(["r1"])
+  await store.reminders.edit(doc => set(doc, laundry("l1")))
+  const after = stored(CACHE)
+  await expect(four.edit(doc => set(doc, kept("r2")))).rejects.toMatchObject({ name: "VersionError" })
+  await expect(four.edit(doc => cancelled(doc, "l1"))).rejects.toMatchObject({ name: "VersionError" })
+  await expect(four.read()).rejects.toMatchObject({ name: "VersionError" })
+  expect(stored(CACHE)).toEqual(after)
+  expect(after!.document.reminders.l1).toEqual(laundry("l1"))
+})
+
+const four = fc.oneof(
+  fc.record({ kind: fc.constant("four keep" as const), id: fc.constantFrom("r1", "r2", "r3") }),
+  fc.record({ kind: fc.constant("four cancel" as const), id: fc.constantFrom("r1", "r2", "r3") }),
+  fc.record({ kind: fc.constant("look" as const) }),
+  fc.record({ kind: fc.constant("laundry" as const), id: fc.constantFrom("l1", "l2") })
+)
+
+test.prop([fc.array(fc.array(four, { minLength: 1, maxLength: 3 }), { minLength: 1, maxLength: 6 })], { numRuns: 40 })("pages of version 4 and 5 acting at once, under the lock they share: every edit 4 made before 5 first looked is kept, none after, and nothing 5 kept is lost", async batches => {
+  const old = fourOf()
+  const store = await context()
+  let hasLooked = false
+  const kept4Ids = new Map<string, boolean>()
+  const laundered = new Set<string>()
+  for (const batch of batches)
+    await Promise.all(batch.map(async op => {
+      if (op.kind === "look")
+        await store.reminders.read().then(() => hasLooked = true)
+      else if (op.kind === "laundry")
+        await store.reminders.edit(doc => set(doc, laundry(op.id))).then(() => (hasLooked = true, laundered.add(op.id)))
+      else
+        await old.edit(doc => op.kind === "four keep" ? set(doc, kept(op.id)) : cancelled(doc, op.id)).then(
+          () => kept4Ids.set(op.id, op.kind === "four keep"),
+          (error: DOMException) => expect(error.name).toBe("VersionError")
+        )
+    }))
+  await store.reminders.read()
+  const { document, version } = stored(CACHE)!
+  expect(version).toBe(5)
+  for (const id of laundered)
+    expect(document.reminders[id]).toEqual(laundry(id))
+  // What version 4 last did of each is what's kept, as nothing it did after 5 wrote was taken
+  for (const [id, isKept] of kept4Ids)
+    expect(Object.hasOwn(document.reminders, id)).toBe(isKept)
+  expect(hasLooked || laundered.size === 0).toBe(true)
 })
 
 //#endregion

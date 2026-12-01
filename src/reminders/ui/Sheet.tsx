@@ -34,20 +34,27 @@ export type Remindable = {
   /** What it's for (targetOf in src/reminders/status.mts), by which the reminder kept for it is found, read where it's tracked */
   target: () => string | undefined
   /** The reminder the sheet's choices make, by the heads-up chosen, as of now, or none while there's none to make */
-  plan: (headsUp: Read<number>) => Read<Reminder | undefined>
+  plan: (headsUp: Read<number>) => Read<Kept | undefined>
   /** For a class every meeting of: its queue after the reminder's (src/reminders/queue.mts) */
   queue?: (reminder: Reminder) => Queue | undefined
   /** What the sheet asks besides the heads-up, for its kind, made as it opens, given the reminder already set, if any */
   choices?: (set: Kept | undefined) => BruhChild
   /** Pinged at a time rather than before leaving, as laundry is: no heads-up to choose, its own words and action */
-  isAt?: { says: (reminder: Reminder) => BruhChild, action: string }
+  isAt?: { says: (reminder: Kept) => BruhChild, action: string }
+}
+
+/** A laundry machine's reminder, as the sheet says it: when it's done, and how long from now */
+export const whenDone: NonNullable<Remindable["isAt"]> = {
+  says:   reminder => <>When {reminder.laundry?.machine} in {reminder.to.name} is done, about <Minutes value={Math.max(1, Math.round((reminder.start - now.value / 1000) / 60))} /> from now.</>,
+  action: "Remind me when done"
 }
 
 /** A reminder kept, as the sheet takes it from a list: the same, its heads-up to change, or it to cancel */
 export const keptAs = (kept: Kept): Remindable => ({
   target: () => targetOf(kept),
-  plan:   headsUp => r(() => ({ ...kept, headsUp: headsUp.value })),
-  queue:  () => kept.queue
+  plan:   headsUp => r(() => kept.laundry ? kept : { ...kept, headsUp: headsUp.value }),
+  queue:  () => kept.queue,
+  ...kept.laundry && { isAt: whenDone }
 })
 
 /** The reminder kept for something offered, if any */

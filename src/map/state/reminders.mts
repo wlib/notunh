@@ -130,10 +130,11 @@ const busOf = (reminder: Reminder) => {
 
 /**
  * Whether a kept trip is still to be planned again: one yet to be left for, by a time yet to come, that the phone
- * hasn't been told of. Told, the trip is under way, or past, and a plan from here would be for another trip
+ * hasn't been told of. Told, the trip is under way, or past, and a plan from here would be for another trip. A
+ * laundry machine's is no trip
  */
-export const isAhead = ({ start, by, last }: Kept, now: number) =>
-  last === undefined && start > now && (by === undefined || by > now)
+export const isAhead = ({ start, by, last, laundry }: Kept, now: number) =>
+  laundry === undefined && last === undefined && start > now && (by === undefined || by > now)
 
 /**
  * Plans each kept trip still ahead again, as given, and where it wasn't planned yet, its leave time has moved by

@@ -619,14 +619,20 @@ const sendCode = async (given: string) => {
   const who = await asDevice(c)
   const db = drizzle(c.env.DB)
   const now = Date.now()
-  const recent = await db.select({ device: codes.device, sent: codes.sent }).from(codes).where(and(eq(codes.address, address), gt(codes.sent, now - HOUR)))
-  if (recent.some(({ device, sent }) => device === who.device && sent > now - RESEND_AFTER))
-    throw refused("Just sent; try again in a few seconds", 429)
-  if (recent.length >= SENDS_AN_HOUR)
-    throw refused(`Too many codes sent to that address; try again in ${Math.ceil((Math.min(...recent.map(({ sent }) => sent)) + HOUR - now) / 60_000)} min`, 429)
   const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, "0")
   const token = hex(crypto.getRandomValues(new Uint8Array(16)))
-  const [{ id }] = await db.insert(codes).values({ address, device: who.device, code: await sha256(code), token: await sha256(token), sent: now }).returning({ id: codes.id })
+  const hashed = await sha256(token)
+  // Written only within both limits, in one statement, so sends at once can't each pass them between a read and a write
+  const { meta } = await db.run(sql`insert into ${codes} ("address", "device", "code", "token", "sent")
+    select ${address}, ${who.device}, ${await sha256(code)}, ${hashed}, ${now}
+    where (select count(*) from ${codes} where "address" = ${address} and "sent" > ${now - HOUR}) < ${SENDS_AN_HOUR}
+      and not exists (select 1 from ${codes} where "address" = ${address} and "device" = ${who.device} and "sent" > ${now - RESEND_AFTER})`)
+  if (meta.changes === 0) {
+    const recent = await db.select({ device: codes.device, sent: codes.sent }).from(codes).where(and(eq(codes.address, address), gt(codes.sent, now - HOUR)))
+    if (recent.length < SENDS_AN_HOUR || recent.some(({ device, sent }) => device === who.device && sent > now - RESEND_AFTER))
+      throw refused("Just sent; try again in a few seconds", 429)
+    throw refused(`Too many codes sent to that address; try again in ${Math.ceil((Math.min(...recent.map(({ sent }) => sent)) + HOUR - now) / 60_000)} min`, 429)
+  }
   try {
     await send(c.env, {
       to:      address,
@@ -636,7 +642,7 @@ const sendCode = async (given: string) => {
   }
   catch (error) {
     // Never sent, so it's no code at all, and counts toward no limit
-    await db.delete(codes).where(eq(codes.id, id))
+    await db.delete(codes).where(eq(codes.token, hashed))
     console.error("[mail]", (error as { code?: string }).code ?? error)
     throw refused("Couldn't send the code; try again later", 502)
   }
@@ -644,15 +650,21 @@ const sendCode = async (given: string) => {
 }
 
 /**
- * The address a code was sent to, verified for the asking device's person, once that code is claimed as spent, so of
- * two uses at once only one verifies. Every other code its person's devices were sent for the address is spent with
- * it; another person's are theirs to use still. An address another person verified within the year is that person's,
- * so this device joins them, as recovering it after its storage and cookie are gone
+ * A code that matched, used by the asking device's person: refused if it's past its time, or out of guesses where it
+ * was typed, as a link's token can't be guessed; else claimed as spent, so of two uses at once only one verifies, and
+ * one spent already is said to be, or that its address is verified already where it is. Every other code its person's
+ * devices were sent for the address is spent with it; another person's are theirs to use still. An address another
+ * person verified within the year is that person's, so this device joins them, as recovering it after its storage and
+ * cookie are gone
  */
-const verifyAs = async (db: Db, who: Who, row: Sent, now: number): Promise<Verified | Refusal> => {
+const use = async (db: Db, who: Who, row: Sent, now: number, guessed: boolean): Promise<Verified | Refusal> => {
   const { address } = row
-  const claimed = await db.update(codes).set({ spent: now }).where(and(eq(codes.id, row.id), isNull(codes.spent))).returning({ id: codes.id })
-  if (claimed.length === 0)
+  if (row.spent === null && row.sent + CODE_TTL <= now)
+    return no("That code expired; send a new one")
+  if (row.spent === null && guessed && row.tries >= CODE_TRIES)
+    return no("Too many tries; send a new code")
+  const claimed = row.spent === null && (await db.update(codes).set({ spent: now }).where(and(eq(codes.id, row.id), isNull(codes.spent))).returning({ id: codes.id })).length > 0
+  if (!claimed)
     return await holds(db, who.person, address, now) ? { verified: address, joined: false, already: true } : no("That code was already used")
   const [held] = await db.select({ person: emails.person, verified: emails.verified }).from(emails).where(eq(emails.address, address))
   const holder = held?.person && held.person !== who.person && held.verified !== null && held.verified > now - VERIFIED_FOR ? held.person : undefined
@@ -672,24 +684,12 @@ const verifyAs = async (db: Db, who: Who, row: Sent, now: number): Promise<Verif
   return { verified: address, joined: holder !== undefined, already: false }
 }
 
-/** A code that matched, as it stands: verified, already, or why not */
-const used = async (db: Db, who: Who, row: Sent, now: number, guessed: boolean): Promise<Verified | Refusal> => {
-  const standing = standingOf(row, now)
-  if (standing === "used")
-    return await holds(db, who.person, row.address, now) ? { verified: row.address, joined: false, already: true } : no("That code was already used")
-  if (standing === "expired")
-    return no("That code expired; send a new one")
-  // Guesses bound only the six digits; a link's token can't be guessed
-  if (standing === "tries" && guessed)
-    return no("Too many tries; send a new code")
-  return verifyAs(db, who, row, now)
-}
-
 /**
  * A code typed back on a device of the person whose device asked for it, checked against every code they were sent
- * in the last day: one for this address verifies it, as it stands; one for another address is said to be. A wrong
- * guess counts against each of their codes still good, as it was checked against each, and is answered with the
- * guesses the best of those for this address still takes, so mistyping once costs one of five, never the code
+ * in the last day: one for this address verifies it, as it stands; one for another address is said to be. Each guess
+ * first takes a try of each of their codes still good, in one write, so guesses at once are checked no more than
+ * CODE_TRIES times between them; a code of theirs gives them back, and a wrong one is answered with the guesses the
+ * best of those for this address still takes, so mistyping once costs one of five, never the code
  */
 const verify = async (given: string, typed: string): Promise<Verified | Refusal | Wrong> => {
   const c = call()
@@ -701,14 +701,20 @@ const verify = async (given: string, typed: string): Promise<Verified | Refusal 
   const db = drizzle(c.env.DB)
   const now = Date.now()
   const sent = (await db.select({ codes }).from(codes).innerJoin(devices, eq(devices.id, codes.device)).where(and(eq(devices.person, who.person), gt(codes.sent, now - DAY)))).map(({ codes }) => codes)
+  const good = sent.filter(row => standingOf(row, now) === "good").map(({ id }) => id)
+  const tried = good.length === 0 ? [] : await db.update(codes).set({ tries: sql`${codes.tries} + 1` })
+    .where(and(inArray(codes.id, good), lt(codes.tries, CODE_TRIES))).returning({ id: codes.id, address: codes.address, tries: codes.tries })
   const hash = await sha256(code)
   const matched = sent.find(row => row.code === hash && row.address === address) ?? sent.find(row => row.code === hash)
-  if (matched)
-    return matched.address === address ? used(db, who, matched, now, true) : no("That code is for another address")
-  const good = sent.filter(row => standingOf(row, now) === "good")
-  if (good.length > 0)
-    await db.update(codes).set({ tries: sql`${codes.tries} + 1` }).where(inArray(codes.id, good.map(({ id }) => id)))
-  const left = Math.max(0, ...good.filter(row => row.address === address).map(({ tries }) => CODE_TRIES - tries - 1))
+  if (matched) {
+    if (tried.length > 0)
+      await db.update(codes).set({ tries: sql`${codes.tries} - 1` }).where(inArray(codes.id, tried.map(({ id }) => id)))
+    if (matched.address !== address)
+      return no("That code is for another address")
+    // A code still good whose tries other guesses took meanwhile is out of them
+    return use(db, who, tried.some(({ id }) => id === matched.id) ? matched : { ...matched, tries: CODE_TRIES }, now, true)
+  }
+  const left = Math.max(0, ...tried.filter(row => row.address === address).map(({ tries }) => CODE_TRIES - tries))
   if (left > 0)
     return { refused: "Not the code", left }
   const standings = new Set(sent.filter(row => row.address === address).map(row => standingOf(row, now)))
@@ -734,7 +740,7 @@ const verifyLink = async (given: string, link: string): Promise<Verified | Refus
   const who = await asDevice(c)
   const db = drizzle(c.env.DB)
   const [row] = await db.select().from(codes).where(eq(codes.token, await sha256(token)))
-  return row?.address === address ? used(db, who, row, Date.now(), false) : no("No such link")
+  return row?.address === address ? use(db, who, row, Date.now(), false) : no("No such link")
 }
 
 //#endregion

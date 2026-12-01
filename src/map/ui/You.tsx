@@ -98,11 +98,11 @@ const Code = ({ code }: { code: string }) => {
 /** What linking shares, as both devices say it */
 const SHARED = "your courses, saves, and settings"
 
-/** A code another device shows, approved here: what's said once it's linked, or why not */
+/** A code another device shows, approved here: what's said once it's linked, or thrown, why not */
 const approving = async (code: string) => {
   const approved = await api.approve(code)
   if ("refused" in approved)
-    return approved.refused
+    throw new Error(approved.refused)
   capture("device_approved")
   takeMerged()
   return `Linked. That device shares ${SHARED} with this one now.`
@@ -135,7 +135,7 @@ const LinkAsked = () => {
               <button type="button" class="button primary" disabled={isBusy} onclick={link}>Link that device</button>
               <button type="button" class="button" onclick={() => isOpen.value = false}>Not now</button>
             </div>
-            <p class="muted">Only for your own device, in front of you. If you use notunh from your Home Screen, open it there and type the code under Devices instead.</p>
+            <p class="muted">Only your own device, in front of you. Use notunh from your Home Screen? Type the code there under Devices instead.</p>
           </>
       }
     </section>
@@ -199,8 +199,7 @@ const Devices = () => {
       return standing.value = "A code is eight letters and digits."
     void approving(parsed).then(said => {
       standing.value = said
-      if (said.startsWith("Linked."))
-        typed.value = input.value = ""
+      typed.value = input.value = ""
     }, (error: Error) => standing.value = error.message)
   }
 
@@ -216,7 +215,7 @@ const Devices = () => {
         ? <>
             <p><strong>On your other device:</strong> open notunh, go to You, and type this code under Devices, or scan it with the camera. It works for {LINK_TTL / 60_000} minutes.</p>
             <Code code={code.value} />
-            <p class="muted">Waiting for it… This updates by itself once it's approved. <button type="button" class="go" onclick={cancel}>Cancel</button></p>
+            <p class="muted">Waiting for approval… <button type="button" class="go" onclick={cancel}>Cancel</button></p>
           </>
         : <>
             <p class="muted">Use notunh on another device too? Link them to share {SHARED}.</p>
@@ -263,17 +262,12 @@ const wrongly = (refused: string, left?: number) =>
  * device it's opened on
  */
 const Email = () => {
-  const opened = take("verify")
-  const link = opened?.token === undefined ? undefined : { address: opened.address, token: opened.token }
-  const resumed = opened ? undefined : lastSent()
-  const address = r(opened?.address ?? resumed ?? "")
+  const link = take("verify")
+  const resumed = link ? undefined : lastSent()
+  const address = r(link?.address ?? resumed ?? "")
   /** The address the code to type was sent to, when, by the Worker's clock, and whether it was sent before */
-  const sentTo = r<{ address: string, at?: number, again: boolean } | undefined>(
-    opened?.code !== undefined ? { address: opened.address, again: false }
-      : resumed ? { address: resumed, at: undefined, again: false }
-      : undefined
-  )
-  const code = r(opened?.code ?? "")
+  const sentTo = r<{ address: string, at?: number, again: boolean } | undefined>(resumed ? { address: resumed, again: false } : undefined)
+  const code = r("")
   /** A link opened on a device that never asked for it, to verify here once confirmed */
   const toConfirm = r(link && sentAt(link.address) === undefined ? link : undefined)
   const isBusy = r(false)
@@ -336,7 +330,7 @@ const Email = () => {
     const to = address.peek().trim().toLowerCase()
     const at = sentAt(to)
     if (at !== undefined && at > Date.now() - RESEND_AFTER) {
-      sentTo.value = { address: to, at: undefined, again: false }
+      sentTo.value = { address: to, again: false }
       flush()
       return codeInput.focus()
     }
@@ -381,12 +375,17 @@ const Email = () => {
     addressInput.select()
   }
 
-  // A code's link opened on the device that asked for it is verified at once, as is one opened where that address is
-  // verified already, which says so; anywhere else it asks first
+  // A code's link opened on the device that asked for it is verified at once; where that address is verified already,
+  // it says so, leaving the code be; anywhere else it asks first
   if (link && !toConfirm.peek())
     byLink(link)
   else if (link)
-    void api.me().then(me => me?.verified === link.address && byLink(link), () => {})
+    void api.me().then(me => {
+      if (me?.verified !== link.address)
+        return
+      toConfirm.value = undefined
+      standing.value = "Already verified."
+    }, () => {})
 
   const addressInput: HTMLInputElement = <input type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck={false} enterkeyhint="send" required placeholder="you@unh.edu" aria-label="UNH email" value={address.peek()} oninput={() => {
     address.value = addressInput.value

@@ -697,6 +697,30 @@ test("five wrong guesses spend a code, each told how many are left, a mistype co
   expect(await verified(ana.call("verifyLink", "ana@unh.edu", token))).toBe("ana@unh.edu")
 })
 
+test.prop([fc.integer({ min: CODE_TRIES + 1, max: 2 * CODE_TRIES }), fc.integer({ min: 2, max: SENDS_AN_HOUR + 2 }), fc.scheduler()], { numRuns: 10 })(
+  "guesses and sends at once, interleaved at every read and write of D1, still check a code at most five times, and send an address at most eight an hour and a device once",
+  async (guesses, senders, s) => {
+    const { env, device, sent } = worker()
+    const ana = device("ana")
+    await ana.call("sendCode", "ana@unh.edu")
+    const { code } = mailed(sent[0])
+    const wrong = Array.from({ length: guesses }, (_, i) => String((Number(code) + 1 + i) % 1_000_000).padStart(6, "0"))
+    const db = env.DB
+    env.DB = scheduled(db, s)
+    const answers = Promise.all([...wrong, code].map(guess => verified(ana.call("verify", "ana@unh.edu", guess))))
+    const sending = Promise.all(Array.from({ length: senders }, (_, i) => [0, 1].map(() => device(`asker${i}`).call("sendCode", "bo@unh.edu"))).flat())
+    const [said] = await s.waitFor(Promise.all([answers, sending]), async turn => {
+      await new Promise(resolve => setTimeout(resolve, 1))
+      return turn()
+    })
+    env.DB = db
+    const checked = said.filter(answer => answer === "ana@unh.edu" || String(answer).startsWith("Not the code"))
+    expect(checked.length).toBeLessThanOrEqual(CODE_TRIES)
+    const bos = sent.filter(({ to }) => to === "bo@unh.edu")
+    expect(bos.length).toBe(Math.min(senders, SENDS_AN_HOUR))
+  }
+)
+
 test("a code is read as typed or pasted, with spaces or dashes, and anything else isn't one", async () => {
   const { device, sent } = worker()
   const [ana, bo] = [device("ana"), device("bo")]

@@ -29,16 +29,8 @@ export const TOKEN = /^[0-9a-f]{32}$/
 export const verifyUrl = (origin: string, address: string, token: string) =>
   `${origin}/map/#verify=${encodeURIComponent(address)}:${token}`
 
-/**
- * What a page's fragment of a code's link says: the address and the link's token, or the code itself, as the Worker
- * before codes put it in its links
- */
+/** What a page's fragment of a code's link says: the address and the link's token */
 export const parseVerify = (fragment: string | null) => {
-  const [address, given] = fragment?.split(":") ?? []
-  if (!address || !given)
-    return undefined
-  if (TOKEN.test(given))
-    return { address, token: given }
-  const code = parseCode(given)
-  return code ? { address, code } : undefined
+  const [address, token] = fragment?.split(":") ?? []
+  return address && TOKEN.test(token) ? { address, token } : undefined
 }

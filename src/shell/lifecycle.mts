@@ -1,9 +1,9 @@
 // Whether the page is in view and since when, for things that only run while it is; the one clock every page reads,
 // which bruh samples (bruh/time) while the page is in view; whether this load begins a visit; and reloads. The page
 // reloads after LONG_AWAY_MS or a new day away, when nothing in memory is worth keeping: phones have long since evicted
-// the page anyway, and what was on screen an hour ago is stale. It also reloads for newer code, which nothing else can bring in. Neither happens while
-// the page is busy with something a reload would lose, like a bus ride, and a deferred reload waits until the page is
-// out of view, so no one sees it. Newer data needs no reload, as pages swap it in live, a newer build's too while its
+// the page anyway, and what was on screen an hour ago is stale. It also reloads for newer code, which nothing else can
+// bring in. Neither happens while the page is busy with something a reload would lose, like a bus ride, and a deferred
+// reload waits until the page is out of view, so no one sees it. Newer data needs no reload, as pages swap it in live, a newer build's too while its
 // code waits (build.mts)
 
 import { r, watch } from "bruh/reactive"
@@ -16,10 +16,6 @@ const LONG_AWAY_MS = HOUR
 export const TICK_MS = 15_000
 /** Where sessionStorage keeps when the page was put away, or nothing while it's in view, for the next load to read */
 const VISIT = "visit"
-
-const loadedDay = localDay(Date.now())
-// A page opened out of view, like in a background tab, has been away since it loaded
-let hiddenAt = document.visibilityState === "hidden" ? Date.now() : undefined
 
 //#region Visits
 
@@ -65,6 +61,10 @@ const isReload = (() => {
 /** Whether the page loaded is the one an earlier visit was left on, reloaded for a fresh start, so not one asked for */
 export const isLeftOver = last !== undefined && isNewVisit && isReload
 
+// A page opened out of view, like in a background tab, has been away since it loaded, or reloaded there within a
+// visit, as for newer code, since the page before it was put away
+let hiddenAt = document.visibilityState === "hidden" ? (isNewVisit ? undefined : last?.left) ?? Date.now() : undefined
+
 /** Marks when the page was put away, or that it's in view */
 const markVisit = (left?: number) => {
   try {
@@ -97,7 +97,7 @@ const resume = () => {
   if (document.visibilityState !== "visible" || hiddenAt === undefined)
     return
   const at = Date.now()
-  const isLongAway = at - hiddenAt >= LONG_AWAY_MS || localDay(at) !== loadedDay
+  const isLongAway = isLongAwayFrom(hiddenAt, at)
   hiddenAt = undefined
   if (isLongAway && !isBusy.peek())
     return location.reload()

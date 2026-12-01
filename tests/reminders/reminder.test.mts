@@ -248,7 +248,7 @@ test("a push means leaving for the bus where it's foretold, with how early to be
   }))
 })
 
-test("every push says something, a walk-only one names the walk, and where the trip goes is said only by the phone, never put in what the Worker sends", () => {
+test("every push says something, leads with leaving for where it goes, a walk-only one names the walk, and where the trip goes is said only by the phone, never put in what the Worker sends", () => {
   fc.assert(fc.property(wake, fc.option(reminder, { nil: undefined }), (wake, reminder) => {
     const { title, body } = textOf(wake, reminder, NOW)
     expect(title.length * body.length).toBeGreaterThan(0)
@@ -265,7 +265,7 @@ test("every push says something, a walk-only one names the walk, and where the t
     if (!firstRide(reminder))
       expect(body).toMatch(/^\d+ min walk to /)
     if (meaning.kind === "leave")
-      expect(title).toBe(leave - NOW < 60 ? "Leave now" : `Leave in ${Math.max(1, Math.round((leave - NOW) / 60))} min`)
+      expect(title).toBe(`${leave - NOW < 60 ? "Leave now" : `Leave in ${Math.max(1, Math.round((leave - NOW) / 60))} min`} for ${reminder.to.name}`)
   }))
   const kept: Kept = {
     id: "r1", from: { lat: 0, lon: 0, name: "Here" }, to: { lat: 0, lon: 0, name: "MUB" }, way: "w",
@@ -278,7 +278,7 @@ test("every push says something, a walk-only one names the walk, and where the t
     body:  "Leave in 9 min · Bus 3 at Kingsbury Hall 10:28 AM (5 min late) · 4 min walk · MUB 10:38 AM"
   })
   expect(textOf({ v: WAKE_VERSION, reminder: "r1", kind: "due", seen: { time: NOW + 600, band: 60, isLive: false, status: "coming" }, at: NOW }, { ...kept, by: NOW + 1500 }, NOW)).toEqual({
-    title: "Leave in 5 min",
+    title: "Leave in 5 min for MUB",
     body:  "Bus 3 at Kingsbury Hall 10:23 AM (scheduled) · 4 min walk · MUB 10:33 AM, before your 10:38 AM"
   })
   expect(textOf({ v: WAKE_VERSION, reminder: "r1", kind: "due", seen: { time: NOW + 600, band: 60, isLive: false, status: "cancelled" }, at: NOW }, kept, NOW)).toEqual({
@@ -291,9 +291,18 @@ test("every push says something, a walk-only one names the walk, and where the t
   })
   const walked: Kept = { ...kept, legs: [{ kind: "walk", walk: 840, to: "MUB" }], start: NOW + 300, end: NOW + 1140 }
   expect(textOf({ v: WAKE_VERSION, reminder: "r1", kind: "due", seen: { time: NOW + 300, band: 0, isLive: false, status: "coming" }, at: NOW }, walked, NOW)).toEqual({
-    title: "Leave in 5 min",
-    body:  "14 min walk to MUB, there 10:32 AM."
+    title: "Leave in 5 min for MUB",
+    body:  "14 min walk to MUB, there 10:32 AM"
   })
+  // A visit is said by what it's for, a class by its course, and where it is to the room
+  const visit = { destination: { place: "Kingsbury Hall", where: "N343" }, arriveBy: (NOW + 1200) * 1000, offset: 0 }
+  const walking: Wake = { v: WAKE_VERSION, reminder: "r1", kind: "due", seen: { time: NOW + 300, band: 0, isLive: false, status: "coming" }, at: NOW }
+  expect(textOf(walking, { ...walked, visit: { ...visit, occurrence: { id: "course:202610:12496:2026-10-07:0", title: "CS 518 · Lecture" } } }, NOW)).toEqual({
+    title: "Leave in 5 min for CS 518",
+    body:  "14 min walk to Kingsbury Hall N343, there 10:32 AM"
+  })
+  expect(textOf(walking, { ...walked, visit: { ...visit, occurrence: { id: "pin1", title: "Board games" } } }, NOW).title).toBe("Leave in 5 min for Board games")
+  expect(textOf(walking, undefined, NOW)).toEqual({ title: "Leave soon", body: "Open notunh for your trip." })
 })
 
 test("a trip planned again takes its own way where that's still offered, else the best, but none that misses its time to be there by, as the ways fall back to leaving now, nor one too soon to be reminded of", () => {

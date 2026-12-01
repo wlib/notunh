@@ -8,8 +8,7 @@
 
 import { r } from "bruh/reactive"
 import type { BruhChild } from "bruh/browser"
-import { type Kept, firstRide, isCurrent, pingOf, walkOf } from "../../reminders/reminder.mts"
-import { targetOf } from "../../reminders/status.mts"
+import { type Kept, firstRide, isCurrent, pingOf, walkOf, whatOf, whereOf } from "../../reminders/reminder.mts"
 import { type Pin } from "../../social/event.mts"
 import * as social from "../../social/browser/api.mts"
 import { localDay } from "../../shared/time.mts"
@@ -37,24 +36,14 @@ export const open = async (reminder: Kept) => {
 /** The reminders kept here whose trips are still to come, soonest pinged first */
 export const currentReminders = r(() => [...kept.value.values()].filter(reminder => isCurrent(reminder, state.now.value)).sort((a, b) => pingOf(a) - pingOf(b)))
 
-/** What a reminder is for, as its row names it: a class by its course, an event by its title, else where it goes */
-export const whatOf = (reminder: Kept) => {
-  const title = reminder.visit?.occurrence?.title
-  return !title ? reminder.to.name : targetOf(reminder).startsWith("class:") ? title.split(" · ")[0] : title
-}
-
-/** Where a visit is, its building and room, as a row says it */
-const placeOf = ({ visit, to }: Kept) =>
-  visit ? [visit.destination.place, visit.destination.where].filter(Boolean).join(" ") : to.name
-
 /** How a reminder gets there, in brief: every meeting of a class, the first bus and its stop, or the walk */
 export const howOf = (reminder: Kept): BruhChild => {
   const ride = firstRide(reminder)
   return (
-    reminder.queue       ? <>Every meeting · {placeOf(reminder)}</> :
+    reminder.queue       ? <>Every meeting · {whereOf(reminder)}</> :
     ride                 ? <><ClockTime at={new Date(ride.expected * 1000)} /> {ride.routeName} · {ride.stopName}</> :
-    reminder.legs.length ? <><Minutes value={Math.max(1, Math.round(walkOf(reminder) / 60))} /> walk · {placeOf(reminder)}</> :
-                           placeOf(reminder)
+    reminder.legs.length ? <><Minutes value={Math.max(1, Math.round(walkOf(reminder) / 60))} /> walk · {whereOf(reminder)}</> :
+                           whereOf(reminder)
   )
 }
 

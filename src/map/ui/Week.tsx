@@ -96,8 +96,10 @@ const partOf = (day: CalendarDay) =>
 export const WeekView = () => {
   const opened = state.page.peek()
   state.focusAt({ kind: "week" }, undefined)
+  /** The day asked for, where it's in the week, as one from a link days old may not be, which opens at today */
+  const asked = opened?.kind === "week" ? state.week.peek().find(({ day }) => day === opened.day)?.day : undefined
   /** The day whose part is at the top, which the strip lights */
-  const inView = r(opened?.kind === "week" && opened.day || localDay(nowMs()))
+  const inView = r(asked ?? localDay(nowMs()))
 
   const strip: HTMLElement =
     <nav class="chips week-strip" aria-label="Days">
@@ -131,8 +133,8 @@ export const WeekView = () => {
   }
 
   // Opened at a day, it's scrolled there once the days are laid out; returned to, it stays where it was left
-  if (opened?.kind === "week" && opened.day && state.scrollTo.peek().top === 0)
-    requestAnimationFrame(() => requestAnimationFrame(() => jump(opened.day!)))
+  if (asked && state.scrollTo.peek().top === 0)
+    requestAnimationFrame(() => requestAnimationFrame(() => jump(asked)))
 
   // The last day whose part has reached the strip is the one in view, and at the page's foot the last is. Heard as the
   // sheet's body scrolls, which doesn't bubble, so on its way down

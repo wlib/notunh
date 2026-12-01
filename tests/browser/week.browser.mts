@@ -88,3 +88,11 @@ test("a day with something of yours is gold on the home and in the week's strip"
   await expect(tiles.nth(1)).toHaveClass(/gold/)
   await expect(tiles.nth(0)).not.toHaveClass(/gold/)
 })
+
+test("a link to a day no longer in the week, as one kept from days ago, opens the week at today", async ({ page, fixture }) => {
+  const today = localDay(Date.now())
+  await withDays(page, today)
+  await open(page, fixture.origin, `/map/week?day=${addDays(today, -3)}`)
+  await expect(page.locator(".week-strip [aria-current]")).toHaveText("Today")
+  await expect(page.locator(`#week-${today}`).getByRole("heading")).toBeInViewport()
+})

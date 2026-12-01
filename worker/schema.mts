@@ -2,7 +2,7 @@
 // epoch milliseconds
 
 import { sql } from "drizzle-orm"
-import { customType, index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core"
+import { customType, index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
 import type { Kind, Status, Machine } from "../src/laundry/infer.mts"
 import type { Time } from "../src/social/event.mts"
 import type { Subscription } from "./push.mts"
@@ -152,19 +152,32 @@ export const links = sqliteTable("links", {
 })
 
 /**
- * Each UNH address someone has typed, lower-cased: who holds it verified, and since when, and the attempt under way,
- * if any: who's trying, the SHA-256 of the six-digit code sent them, when it expires, and the tries so far. Kept
- * until the person asks to be forgotten
+ * Each UNH address verified, lower-cased: who holds it, and since when. Kept until the person asks to be forgotten.
+ * The Worker before `codes` kept its one attempt under way here too, in columns this Worker neither reads nor writes,
+ * dropped once that Worker is gone (after-deploy/0010_drop_email_attempts.sql, docs/rollout.md)
  */
 export const emails = sqliteTable("emails", {
   address:  text().primaryKey(),
   person:   text(),
-  verified: integer(),
-  pending:  text(),
-  code:     text(),
-  expires:  integer(),
-  tries:    integer().notNull().default(0)
+  verified: integer()
 }, table => [index("emails_person").on(table.person)])
+
+/**
+ * Each code sent to a UNH address, one row a send (docs/social.md): the address, the device that asked, the SHA-256
+ * of the six-digit code and of the link's token, when it was sent, its wrong guesses, and when it was spent, by its
+ * own use or another of its asker's for that address. Good for CODE_TTL from when it was sent, and dropped a day on
+ * by the nightly prune
+ */
+export const codes = sqliteTable("codes", {
+  id:      integer().primaryKey(),
+  address: text().notNull(),
+  device:  text().notNull(),
+  code:    text().notNull(),
+  token:   text().notNull(),
+  sent:    integer().notNull(),
+  tries:   integer().notNull().default(0),
+  spent:   integer()
+}, table => [index("codes_address").on(table.address, table.sent), index("codes_device").on(table.device), uniqueIndex("codes_token").on(table.token)])
 
 /**
  * Each pin as its host set it (src/social/event.mts): an event with a description, by the person who made it, under

@@ -63,3 +63,27 @@ test("rows the Worker before writes between the migration and the deploy, or bes
     db.exec(sql)
   expect(db.prepare("select name from sqlite_master where type = 'trigger'").all()).toEqual([])
 })
+
+test("the Worker before codes keeps its one attempt at an address in emails between the migration and the deploy, beside this Worker's codes, until the columns go", () => {
+  const db = new DatabaseSync(":memory:")
+  for (const sql of migrationsIn(MIGRATIONS))
+    db.exec(sql)
+  // The Worker before, sending a code and checking it, as it wrote and read emails
+  const attempt = db.prepare(`insert into emails (address, pending, code, expires, tries) values (?, ?, ?, ?, 0)
+    on conflict (address) do update set pending = excluded.pending, code = excluded.code, expires = excluded.expires, tries = 0`)
+  attempt.run("ana@unh.edu", "p", "hash", 1000)
+  db.prepare("update emails set person = 'p', verified = 500, pending = null, code = null, expires = null, tries = 0 where address = ?").run("ana@unh.edu")
+  // This Worker, sending a code and verifying another address, never naming those columns
+  db.prepare("insert into codes (address, device, code, token, sent) values ('bo@unh.edu', 'd', 'c', 't', 1)").run()
+  db.prepare(`insert into emails (address, person, verified) values ('bo@unh.edu', 'q', 2)
+    on conflict (address) do update set person = excluded.person, verified = excluded.verified`).run()
+  expect(db.prepare("select address, person, verified from emails order by address").all()).toEqual([
+    { address: "ana@unh.edu", person: "p", verified: 500 }, { address: "bo@unh.edu", person: "q", verified: 2 }
+  ])
+  // Once that Worker is gone, its columns go, and what's verified stays
+  for (const sql of migrationsIn(new URL("after-deploy/", MIGRATIONS)))
+    db.exec(sql)
+  expect(db.prepare("select * from emails order by address").all()).toEqual([
+    { address: "ana@unh.edu", person: "p", verified: 500 }, { address: "bo@unh.edu", person: "q", verified: 2 }
+  ])
+})

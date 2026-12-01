@@ -64,6 +64,20 @@
       "when": 1795752323640,
       "tag": "0008_drop_state_wrote_triggers",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1796155377401,
+      "tag": "0009_email_codes",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1796155385116,
+      "tag": "0010_drop_email_attempts",
+      "breakpoints": true
     }
   ]
 }

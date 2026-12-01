@@ -41,6 +41,8 @@ The old routes can go once nothing calls them: **no `[legacy]` line in the Worke
 3. `git mv worker/migrations/after-deploy/0008_drop_state_wrote_triggers.sql worker/migrations/`, which drops the triggers at the next deploy: by then no rollback to the Worker of before is wanted either.
 4. Nothing of the Reminders object's: its tables are what it keeps.
 
+Separately, once no Worker from before `codes` (migration `0009_email_codes`) is running and no rollback to one is wanted, `git mv worker/migrations/after-deploy/0010_drop_email_attempts.sql worker/migrations/`, which drops the columns of `emails` that Worker kept its one attempt in. Until then it reads and writes them as it did, and this Worker never names them: `0009` only adds a table, so either Worker runs against the migrated database, and a code sent by one isn't checked by the other, which says to send another. The old `/api/email` and `/api/email/verify` routes run as this Worker's `sendCode` and `verify`, refusals answered with their words and statuses (`REFUSALS`).
+
 The retired `/reminders.json` entry stays: it's what keeps a page of before from writing, and it's a few hundred bytes. A release after the routes are gone may delete it with the per-key `localStorage` things.
 
 ## Rolling back

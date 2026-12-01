@@ -8,7 +8,7 @@
 // (src/social/event.mts); one whose time is to pick takes marks until its host sets a time, which asks those who
 // marked it "Going?" (src/social/marks.mts, src/social/ask.mts)
 
-import { type SQL, and, eq, gt, inArray, isNotNull, lt, notInArray, or, sql } from "drizzle-orm"
+import { type SQL, and, eq, gt, inArray, isNotNull, isNull, lt, notInArray, or, sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/d1"
 import * as v from "valibot"
 import { type Pin, type Time, LINGER, LONG, MAX_SPOTS, MAX_TIMES, PINS_AHEAD, SHORT, isOn, pinPath } from "../src/social/event.mts"
@@ -16,13 +16,14 @@ import { isSameTime, isUnset, sortedTimes, spanOf, timesToEdit } from "../src/so
 import { askOf } from "../src/social/ask.mts"
 import { LINK_TTL, codeOf, parseCode } from "../src/social/link.mts"
 import { SITE } from "../src/shell/pages.mts"
-import { DAY, Day, dayStart } from "../src/shared/time.mts"
+import { type Verified, CODE_TRIES, CODE_TTL, RESEND_AFTER, TOKEN, parseCode as parseEmailed, verifyUrl } from "../src/social/email.mts"
+import { DAY, Day, HOUR, dayStart } from "../src/shared/time.mts"
 import type { Env } from "./env.mts"
 import { type Call, call, limit, parsed, refused } from "./procedure.mts"
 import { send } from "./mail.mts"
 import { Subscription, push } from "./push.mts"
 import { vapidOf } from "./reminders.mts"
-import { devices, emails, going, links, marks, pins, reports, state } from "./schema.mts"
+import { codes, devices, emails, going, links, marks, pins, reports, state } from "./schema.mts"
 import { type Credential, bearerFrom, credentialFrom } from "./session.mts"
 import { type Entries, type Key, FEED, SentEntries, absorbedByVersion } from "../src/shared/sync.mts"
 import { type Format, readKept } from "../src/shared/format.mts"
@@ -35,9 +36,8 @@ export const HIDE = 2
 /** Pins a person may make in a day, and how far ahead and back a pin may be set */
 export const MAX_PINS_A_DAY = 10
 const FURTHEST = 120 * DAY
-/** How long a verification code lasts, how many guesses it gets, and how long a verified address stays so */
-const CODE_TTL = 10 * 60_000
-const CODE_TRIES = 5
+/** How many codes may be sent to one address an hour, however many ask, and how long a verified address stays so */
+export const SENDS_AN_HOUR = 8
 const VERIFIED_FOR = 365 * DAY
 const UNH = /^[^\s@]+@(unh\.edu|wildcats\.unh\.edu)$/
 
@@ -61,18 +61,28 @@ export const REFUSALS = {
   "More are going than that":                      409,
   "No such code, or it's expired":                 404,
   "That device is already yours":                  409,
-  "No code to check; ask for another":             404,
-  "Too many tries; ask for another code":          403,
-  "Not the code":                                  403
+  "No code sent from this device; send one":       404,
+  "That code expired; send a new one":             404,
+  "That code was already used":                    409,
+  "That code is for another address":              403,
+  "Too many tries; send a new code":               403,
+  "Not the code":                                  403,
+  "No such link":                                  404
 } as const
 
 export type Refusal = { refused: keyof typeof REFUSALS }
 
+/** A wrong guess at a code, with how many more the best of the asker's codes for that address still takes */
+export type Wrong = { refused: "Not the code", left: number }
+
 const no = (refused: Refusal["refused"]): Refusal =>
   ({ refused })
 
+const hex = (bytes: Uint8Array) =>
+  [...bytes].map(byte => byte.toString(16).padStart(2, "0")).join("")
+
 const sha256 = async (text: string) =>
-  [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))].map(byte => byte.toString(16).padStart(2, "0")).join("")
+  hex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))))
 
 const ID = v.pipe(v.string(), v.regex(/^[\w-]{16,64}$/))
 const Text = (max: number) => v.pipe(v.string(), v.trim(), v.maxLength(max))
@@ -509,7 +519,6 @@ const join = (db: Db, was: string, into: string) => [
   db.update(devices).set({ person: into }).where(eq(devices.person, was)),
   db.update(pins).set({ person: into }).where(eq(pins.person, was)),
   db.update(emails).set({ person: into }).where(eq(emails.person, was)),
-  db.update(emails).set({ pending: into }).where(eq(emails.pending, was)),
   db.insert(state)
     .select(db.select({ person: sql<string>`${into}`.as("person"), key: state.key, value: state.value, at: state.at, by: state.by, wrote: state.wrote }).from(state).where(eq(state.person, was)))
     .onConflictDoUpdate({ target: [state.person, state.key], set: { value: sql`excluded."value"`, at: sql.raw(NEWER_AT), by: sql`excluded."by"`, wrote: sql`excluded."wrote"` }, setWhere: sql.raw(IS_NEWER) }),
@@ -571,8 +580,25 @@ const linked = async (shown: string): Promise<{ linked: boolean, expires: number
 //#region Email
 
 const Address = v.pipe(v.string(), v.trim(), v.toLowerCase(), v.maxLength(120), v.regex(UNH, "A UNH address: @unh.edu or @wildcats.unh.edu"))
+const Typed = v.pipe(v.string(), v.maxLength(20), v.transform(parseEmailed), v.string("A code is six digits"))
+const Token = v.pipe(v.string(), v.regex(TOKEN, "Not a link of ours"))
 
-/** Sends a six-digit code to a UNH address, for the person asking to type back, or to confirm from the message's link */
+type Sent = typeof codes.$inferSelect
+
+/** Where a code stands: good to use, spent by its use or a sibling's, past its time, or out of guesses */
+const standingOf = (row: Sent, now: number) =>
+  row.spent !== null ? "used" : row.sent + CODE_TTL <= now ? "expired" : row.tries >= CODE_TRIES ? "tries" : "good"
+
+/** Whether a person holds an address verified within the year */
+const holds = async (db: Db, person: string, address: string, now: number) =>
+  (await db.select({ address: emails.address }).from(emails).where(and(eq(emails.address, address), eq(emails.person, person), gt(emails.verified, now - VERIFIED_FOR)))).length > 0
+
+/**
+ * Sends a six-digit code to a UNH address, for a device of the person asking to type back, and a link to it, which
+ * verifies whichever device opens it. Each send is a code of its own, so one asked for before, arriving late, still
+ * works for its own CODE_TTL. A device sends to an address once every RESEND_AFTER, and an address is sent no more
+ * than SENDS_AN_HOUR, however many ask, so nobody's inbox is flooded; both are thrown, as too much at once is
+ */
 const sendCode = async (given: string) => {
   const c = call()
   on(c, "email")
@@ -581,46 +607,122 @@ const sendCode = async (given: string) => {
   const who = await asDevice(c)
   const db = drizzle(c.env.DB)
   const now = Date.now()
+  const recent = await db.select({ device: codes.device, sent: codes.sent }).from(codes).where(and(eq(codes.address, address), gt(codes.sent, now - HOUR)))
+  if (recent.some(({ device, sent }) => device === who.device && sent > now - RESEND_AFTER))
+    throw refused("Just sent; try again in a few seconds", 429)
+  if (recent.length >= SENDS_AN_HOUR)
+    throw refused(`Too many codes sent to that address; try again in ${Math.ceil((Math.min(...recent.map(({ sent }) => sent)) + HOUR - now) / 60_000)} min`, 429)
   const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, "0")
-  const attempt = { pending: who.person, code: await sha256(code), expires: now + CODE_TTL, tries: 0 }
-  await db.insert(emails).values({ address, ...attempt }).onConflictDoUpdate({ target: emails.address, set: attempt })
-  const confirm = `${SITE}/map/#verify=${encodeURIComponent(address)}:${code}`
+  const token = hex(crypto.getRandomValues(new Uint8Array(16)))
+  const [{ id }] = await db.insert(codes).values({ address, device: who.device, code: await sha256(code), token: await sha256(token), sent: now }).returning({ id: codes.id })
   try {
     await send(c.env, {
       to:      address,
       subject: `${code} is your notunh code`,
-      text:    `${code}\n\nYour notunh code, good for 10 minutes. Or open this and tap Confirm:\n${confirm}\n\nNot you? Ignore this.`
+      text:    `${code}\n\nYour notunh code, good for ${CODE_TTL / 60_000} minutes. Or open this to verify:\n${verifyUrl(SITE, address, token)}\n\nNot you? Ignore this.`
     })
   }
   catch (error) {
+    // Never sent, so it's no code at all, and counts toward no limit
+    await db.delete(codes).where(eq(codes.id, id))
     console.error("[mail]", (error as { code?: string }).code ?? error)
     throw refused("Couldn't send the code; try again later", 502)
   }
-  return { sent: true, expires: attempt.expires }
+  return { sent: true, at: now, expires: now + CODE_TTL, again: now + RESEND_AFTER }
 }
 
-const verify = async (given: string, typed: string): Promise<{ verified: string, joined: boolean } | Refusal> => {
+/**
+ * The address a code was sent to, verified for the asking device's person, once that code is claimed as spent, so of
+ * two uses at once only one verifies. Every other code its person's devices were sent for the address is spent with
+ * it; another person's are theirs to use still. An address another person verified within the year is that person's,
+ * so this device joins them, as recovering it after its storage and cookie are gone
+ */
+const verifyAs = async (db: Db, who: Who, row: Sent, now: number): Promise<Verified | Refusal> => {
+  const { address } = row
+  const claimed = await db.update(codes).set({ spent: now }).where(and(eq(codes.id, row.id), isNull(codes.spent))).returning({ id: codes.id })
+  if (claimed.length === 0)
+    return await holds(db, who.person, address, now) ? { verified: address, joined: false, already: true } : no("That code was already used")
+  const [held] = await db.select({ person: emails.person, verified: emails.verified }).from(emails).where(eq(emails.address, address))
+  const holder = held?.person && held.person !== who.person && held.verified !== null && held.verified > now - VERIFIED_FOR ? held.person : undefined
+  const person = holder ?? who.person
+  const theirs = db.select({ id: devices.id }).from(devices).where(eq(devices.person, who.person))
+  try {
+    await db.batch([
+      db.update(codes).set({ spent: now }).where(and(eq(codes.address, address), isNull(codes.spent), inArray(codes.device, theirs))),
+      db.insert(emails).values({ address, person, verified: now }).onConflictDoUpdate({ target: emails.address, set: { person, verified: now } }),
+      ...holder ? join(db, who.person, holder) : []
+    ])
+  }
+  catch (error) {
+    await db.update(codes).set({ spent: null }).where(and(eq(codes.id, row.id), eq(codes.spent, now)))
+    throw error
+  }
+  return { verified: address, joined: holder !== undefined, already: false }
+}
+
+/** A code that matched, as it stands: verified, already, or why not */
+const used = async (db: Db, who: Who, row: Sent, now: number, guessed: boolean): Promise<Verified | Refusal> => {
+  const standing = standingOf(row, now)
+  if (standing === "used")
+    return await holds(db, who.person, row.address, now) ? { verified: row.address, joined: false, already: true } : no("That code was already used")
+  if (standing === "expired")
+    return no("That code expired; send a new one")
+  // Guesses bound only the six digits; a link's token can't be guessed
+  if (standing === "tries" && guessed)
+    return no("Too many tries; send a new code")
+  return verifyAs(db, who, row, now)
+}
+
+/**
+ * A code typed back on a device of the person whose device asked for it, checked against every code they were sent
+ * in the last day: one for this address verifies it, as it stands; one for another address is said to be. A wrong
+ * guess counts against each of their codes still good, as it was checked against each, and is answered with the
+ * guesses the best of those for this address still takes, so mistyping once costs one of five, never the code
+ */
+const verify = async (given: string, typed: string): Promise<Verified | Refusal | Wrong> => {
   const c = call()
   on(c, "email")
   await limited(c)
   const address = parsed(Address, given)
-  const code = parsed(v.pipe(v.string(), v.regex(/^\d{6}$/)), typed)
+  const code = parsed(Typed, typed)
   const who = await asDevice(c)
   const db = drizzle(c.env.DB)
   const now = Date.now()
-  const [row] = await db.select().from(emails).where(eq(emails.address, address))
-  if (!row?.code || row.pending !== who.person || row.expires === null || row.expires < now || row.tries >= CODE_TRIES)
-    return no("No code to check; ask for another")
-  if (row.code !== await sha256(code)) {
-    await db.update(emails).set({ tries: row.tries + 1 }).where(eq(emails.address, address))
-    return no(row.tries + 1 >= CODE_TRIES ? "Too many tries; ask for another code" : "Not the code")
-  }
-  // An address another of your devices verified within the year is that person's, so this device joins them, as
-  // recovering it after its storage and cookie are gone; otherwise it's this device's person's from now on
-  const holder = row.person && row.person !== who.person && row.verified !== null && row.verified > now - VERIFIED_FOR ? row.person : undefined
-  const verified = db.update(emails).set({ person: holder ?? who.person, verified: now, pending: null, code: null, expires: null, tries: 0 }).where(eq(emails.address, address))
-  await (holder ? db.batch([...join(db, who.person, holder), verified]) : verified)
-  return { verified: address, joined: holder !== undefined }
+  const sent = (await db.select({ codes }).from(codes).innerJoin(devices, eq(devices.id, codes.device)).where(and(eq(devices.person, who.person), gt(codes.sent, now - DAY)))).map(({ codes }) => codes)
+  const hash = await sha256(code)
+  const matched = sent.find(row => row.code === hash && row.address === address) ?? sent.find(row => row.code === hash)
+  if (matched)
+    return matched.address === address ? used(db, who, matched, now, true) : no("That code is for another address")
+  const good = sent.filter(row => standingOf(row, now) === "good")
+  if (good.length > 0)
+    await db.update(codes).set({ tries: sql`${codes.tries} + 1` }).where(inArray(codes.id, good.map(({ id }) => id)))
+  const left = Math.max(0, ...good.filter(row => row.address === address).map(({ tries }) => CODE_TRIES - tries - 1))
+  if (left > 0)
+    return { refused: "Not the code", left }
+  const standings = new Set(sent.filter(row => row.address === address).map(row => standingOf(row, now)))
+  return no(
+    standings.has("good") || standings.has("tries") ? "Too many tries; send a new code"
+      : standings.has("expired") ? "That code expired; send a new one"
+      : standings.has("used") ? "That code was already used"
+      : "No code sent from this device; send one"
+  )
+}
+
+/**
+ * A code's link, opened on any device: whoever opens it reads the inbox, as whoever types the code does, and its
+ * token can't be guessed, so it verifies the device that opens it, as a code typed there would, within the same
+ * time and once
+ */
+const verifyLink = async (given: string, link: string): Promise<Verified | Refusal> => {
+  const c = call()
+  on(c, "email")
+  await limited(c)
+  const address = parsed(Address, given)
+  const token = parsed(Token, link)
+  const who = await asDevice(c)
+  const db = drizzle(c.env.DB)
+  const [row] = await db.select().from(codes).where(eq(codes.token, await sha256(token)))
+  return row?.address === address ? used(db, who, row, Date.now(), false) : no("No such link")
 }
 
 //#endregion
@@ -689,7 +791,7 @@ const me = async () => {
 /** The social procedures, each asked as the device the request bears (api.mts) */
 export const social = {
   makePin, pinsFrom, pin, asks, editPin, setGoing, mark, setTime, deletePin, report,
-  linkCode, approve, linked, sendCode, verify,
+  linkCode, approve, linked, sendCode, verify, verifyLink,
   state: syncState, session, me
 }
 
@@ -742,6 +844,6 @@ export const personOfFeed = async (db: D1Database, token: string) =>
 export const kept = async <T,>(db: D1Database, person: string, key: Key, by: Format<T>): Promise<T> =>
   readKept(by, (await drizzle(db).select({ value: state.value }).from(state).where(and(eq(state.person, person), eq(state.key, key))))[0]?.value)
 
-/** Drops pins long over, with everything of theirs, and codes expired, as the nightly prune */
+/** Drops pins long over, with everything of theirs, link codes expired, and emailed codes a day old, as the nightly prune */
 export const pruneSocial = (db: ReturnType<typeof drizzle>, now: number) =>
-  [...dropPins(db, lt(pins.end, now - LINGER)), db.delete(links).where(lt(links.expires, now))]
+  [...dropPins(db, lt(pins.end, now - LINGER)), db.delete(links).where(lt(links.expires, now)), db.delete(codes).where(lt(codes.sent, now - DAY))]

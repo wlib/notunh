@@ -278,20 +278,29 @@ test("a reminder cancelled offline is gone at once, a push arriving meanwhile sa
   await vi.waitFor(() => expect(decided).toEqual(["set r1", "cancel r1"]))
 })
 
-test("reminders pushes no longer reach are dropped on both sides when the map loads, and the device itself stays", async () => {
+test("reminders pushes no longer reach are kept to show as won't arrive, the Worker forgets the device once, which stays, and once pushes reach the phone again each is set again", async () => {
   const page = await tab()
   await page.remind(page.ready.peek()!, REMINDER)
   isSubscribed = false
   const later = await tab()
   await idle()
-  expect(states(later)).toEqual([])
+  expect(states(later)).toEqual(["r1 set"])
   expect(asked.at(-1)).toMatchObject({ name: "forgetDevice", device: asked[0].device })
+  expect(watches.size).toBe(0)
   const store = await import("../../src/reminders/browser/store.mts")
   expect((await store.deviceKept())?.id).toBe(asked[0].device)
-  // With nothing kept, there's nothing to tell the Worker when the map loads again
+  expect((await store.reminders.read()).queue.state).toEqual({})
+  // The Worker holds nothing now, so there's nothing more to tell it when the map loads again
   const told = asked.length
   await tab()
   expect(asked).toHaveLength(told)
+
+  // Subscribed again, the map sets it again as it loads, under the same id, with the subscription
+  isSubscribed = true
+  await tab()
+  await vi.waitFor(() => expect(watches.get("r1")).toEqual(watchOf(REMINDER)))
+  expect(sets().at(-1)).toMatchObject({ id: "r1", subscription: SUBSCRIPTION })
+  expect((await store.reminders.read()).queue.pending).toEqual({})
 })
 
 test("a reminder's trip is planned again when the map loads, and kept as planned afresh only when its leave time moved by SHIFT or its first bus changed, the Worker told under the same id only of a watch that's changed", async () => {

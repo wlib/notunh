@@ -137,6 +137,27 @@ export const reconciled = (doc: Reminders): Reminders =>
     .filter(id => !Object.hasOwn(doc.reminders, id) && !Object.hasOwn(doc.queue.pending, id))
     .reduce((doc, id) => ({ ...doc, queue: propose(doc.queue, id, { kind: "cancel", id }) }), doc)
 
+/**
+ * The document once the Worker has forgotten the device, as pushes no longer reach the phone: every reminder kept as
+ * it is, to show as won't arrive, and nothing of the Worker's left, held, pending or refused, as it holds nothing now
+ */
+export const forgotten = (doc: Reminders): Reminders =>
+  ({ ...doc, held: {}, queue: { ...doc.queue, state: {}, pending: {}, refused: {} } })
+
+/**
+ * Each reminder still ahead at epoch seconds `now`, and not yet told of, that the Worker holds no watch of and that
+ * has nothing pending, proposed again, as once pushes reach the phone again after the Worker forgot the device. One
+ * told of may be one whose watch the Worker was done with. The Worker held nothing of it, so a refusal drops it
+ */
+export const proposedAgain = (doc: Reminders, now: number): Reminders =>
+  Object.values(doc.reminders)
+    .filter(reminder => !Object.hasOwn(doc.queue.state, reminder.id) && !Object.hasOwn(doc.queue.pending, reminder.id) && reminder.last === undefined && reminder.start > now)
+    .reduce((doc, reminder) => ({
+      ...doc,
+      held:  { ...doc.held, [reminder.id]: [] },
+      queue: propose(doc.queue, reminder.id, { kind: "set", id: reminder.id, watch: watchOf(reminder) })
+    }), doc)
+
 /** The document with a refusal read and done with */
 export const dismissed = (doc: Reminders, id: string): Reminders =>
   Object.hasOwn(doc.queue.refused, id) ? { ...doc, queue: { ...doc.queue, refused: without(doc.queue.refused, id) } } : doc

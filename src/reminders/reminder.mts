@@ -264,14 +264,27 @@ export const LAST_KNOWN = "That was the last one I knew; open notunh to keep goi
 const isLastKnown = ({ queue }: Pick<Kept, "queue">) =>
   queue !== undefined && !queue.next.length && !queue.complete
 
+/** What a push says that can't be worded, as one of a reminder forgotten here or of a shape not known */
+export const FALLBACK = { title: "Leave soon", body: "Open notunh for your trip." }
+
+/** What a reminder is for, as its words name it: a class by its course, an event by its title, else where it goes */
+export const whatOf = ({ visit, to }: Pick<Kept, "visit" | "to">) => {
+  const occurrence = visit?.occurrence
+  return !occurrence ? to.name : occurrence.id.startsWith("course:") ? occurrence.title.split(" · ")[0] : occurrence.title
+}
+
+/** Where a reminder goes, as its words say it: a visit's building and room, else the place */
+export const whereOf = ({ visit, to }: Pick<Kept, "visit" | "to">) =>
+  visit ? [visit.destination.place, visit.destination.where].filter(Boolean).join(" ") : to.name
+
 /** What a push of a reminder cancelled here says, while the Worker's still to hear */
 export const CANCELLED = { title: "Reminder cancelled", body: "You cancelled this reminder. Open notunh if you still want it." }
 
 /**
  * What a push's notification says, or without the reminder kept here, as when it's been forgotten, only to look.
- * Terse: when to leave, the first bus and how it's running, the walk, and where the trip ends up and when, only
- * while the rest of it still holds, else to open notunh. Where it goes is said here alone, never by the Worker. The
- * last of a class's queue says so, while more meetings may follow
+ * Terse, leading with the act and what it's for: when to leave for it, the first bus and how it's running, the walk,
+ * and where the trip ends up and when, only while the rest of it still holds, else to open notunh. Where it goes is
+ * said here alone, never by the Worker. The last of a class's queue says so, while more meetings may follow
  */
 export const textOf = (wake: Wake, reminder: Kept | undefined, now: number): { title: string, body: string } => {
   const text = wordsOf(wake, reminder, now)
@@ -280,8 +293,10 @@ export const textOf = (wake: Wake, reminder: Kept | undefined, now: number): { t
 
 const wordsOf = (wake: Wake, reminder: Kept | undefined, now: number): { title: string, body: string } => {
   if (!reminder)
-    return { title: "Time to head out", body: "Open notunh for your trip." }
+    return FALLBACK
   const { to: { name: to }, by } = reminder
+  const where = whereOf(reminder)
+  const leave = (at: number) => `${leaveIn(at, now)} for ${whatOf(reminder)}`
   const ride = firstRide(reminder)
   const bus = ride && `Bus ${ride.routeName}`
   const another = `Open notunh for another way to ${to}.`
@@ -293,14 +308,14 @@ const wordsOf = (wake: Wake, reminder: Kept | undefined, now: number): { title: 
       ? { title: `${bus} may not be coming`, body: `notunh doesn't see the ${clockOf(ride.expected * 1000)} at ${ride.stopName}. ${another}` }
       : { title: "Time to leave has passed", body: `Your ${clockOf(reminder.start * 1000)} ${reminder.legs.length ? "walk" : "trip"} to ${to} is past. ${another}` }
   const { kind, eta, band, isLive } = meaning
-  const leave = leaveAt(reminder, eta, band)
+  const leaving = leaveAt(reminder, eta, band)
   const { delay, holds } = delayOf(reminder, eta)
   // A visit not planned yet goes by the last plan's length, so its way is the map's to say
   if (!reminder.legs.length)
-    return { title: leaveIn(leave, now), body: `${reminder.end > reminder.start ? `About ${minutesOf(reminder.end - reminder.start)} min to ${to}, there` : `Be at ${to}`} by ${clockOf(reminder.end * 1000)}.` }
+    return { title: leave(leaving), body: `${reminder.end > reminder.start ? `About ${minutesOf(reminder.end - reminder.start)} min to ${where}, there` : `Be at ${where}`} by ${clockOf(reminder.end * 1000)}` }
   const walk = `${minutesOf(walkOf(reminder))} min walk`
   if (!ride)
-    return { title: leaveIn(leave, now), body: `${walk} to ${to}, there ${clockOf(reminder.end * 1000)}${by === undefined ? "" : `, before your ${clockOf(by * 1000)}`}.` }
+    return { title: leave(leaving), body: `${walk} to ${where}, there ${clockOf(reminder.end * 1000)}${by === undefined ? "" : `, before your ${clockOf(by * 1000)}`}` }
   const change = reminder.legs.filter(leg => leg.kind === "ride")[1]
   const then =
     holds            ? `${to} ${clockOf((reminder.end + delay) * 1000)}${by === undefined ? "" : `, before your ${clockOf(by * 1000)}`}` :
@@ -308,7 +323,7 @@ const wordsOf = (wake: Wake, reminder: Kept | undefined, now: number): { title: 
     by !== undefined ? `may be late for ${clockOf(by * 1000)} · ${another}` :
                        another
   return {
-    title: kind === "update" ? `${bus} now ${clockOf(eta * 1000)}` : leaveIn(leave, now),
-    body:  `${kind === "update" ? `${leaveIn(leave, now)} · ` : ""}${bus} at ${ride.stopName} ${clockOf(eta * 1000)}${drift(delay)}${isLive ? "" : " (scheduled)"} · ${walk} · ${then}`
+    title: kind === "update" ? `${bus} now ${clockOf(eta * 1000)}` : leave(leaving),
+    body:  `${kind === "update" ? `${leaveIn(leaving, now)} · ` : ""}${bus} at ${ride.stopName} ${clockOf(eta * 1000)}${drift(delay)}${isLive ? "" : " (scheduled)"} · ${walk} · ${then}`
   }
 }

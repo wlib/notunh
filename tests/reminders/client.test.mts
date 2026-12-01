@@ -443,7 +443,7 @@ test("a class reminder goes on to its next meeting once a push of the current on
   for (const { body } of asked)
     expect(body).not.toMatch(COURSE)
   // The same push again is of a meeting gone by, which only says to look
-  expect(sw.shown).toEqual([expect.stringMatching(/^Leave in/), "Time to head out"])
+  expect(sw.shown).toEqual([expect.stringMatching(/^Leave in/), "Leave soon"])
   const store = await import("../../src/reminders/browser/store.mts")
   expect(await keptOf("c1")).toMatchObject({ visit: visits[1], queue: { next: visits.slice(2, 10).map(visit => ({ visit, to: locate(visit) })) } })
   await idle()

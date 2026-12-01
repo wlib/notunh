@@ -96,7 +96,7 @@ test("every push shows exactly one notification, whatever it carries and whateve
 test("a reminder's notification is worded on the phone from what the Worker foretold, replaces the reminder's last one, and once shown is kept and the Worker told", async () => {
   const { shown, done, push } = world()
   await push(pushOf({ v: WAKE_VERSION, reminder: "r1", kind: "due", seen: { time: NOW + 900, band: 120, isLive: true, status: "coming" }, at: NOW }))
-  expect(shown[0].title).toBe("Leave in 9 min")
+  expect(shown[0].title).toBe("Leave in 9 min for MUB")
   expect(shown[0].options.body).toContain("MUB 10:38 AM")
   expect(shown[0].options).toMatchObject({ tag: "reminder-r1" })
   await push(pushOf({ v: WAKE_VERSION, reminder: "r1", kind: "over", seen: { time: NOW + 900, band: 120, isLive: false, status: "cancelled" }, at: NOW }))
@@ -114,7 +114,7 @@ test("a push of a reminder cancelled here, which the Worker's still to hear of, 
 test("a push of a shape this worker doesn't know shows a plain notification, and a push older than the last shown shows the last again", async () => {
   const foreign = world()
   await foreign.push(JSON.stringify({ reminder: "r1", kind: "due", seen: { time: NOW + 900, band: 120, isLive: true, status: "coming" }, at: NOW }))
-  expect(foreign.shown.map(({ title }) => title)).toEqual(["Time to head out"])
+  expect(foreign.shown.map(({ title }) => title)).toEqual(["Leave soon"])
   const { shown, kept, push } = world()
   const newer: Wake = { v: WAKE_VERSION, reminder: "r1", kind: "update", seen: { time: NOW + 1200, band: 120, isLive: true, status: "coming" }, at: NOW - 60 }
   await push(pushOf(newer))
@@ -149,9 +149,9 @@ test("a push for a walk-only reminder, one with a change past its margin, and on
   await due("r2", NOW + 900 + 300, 60)
   await due("r3", NOW + 900, 60)
   expect(shown.map(({ title, options }) => `${title} | ${options.body}`)).toEqual([
-    "Leave in 5 min | 14 min walk to MUB, there 10:32 AM.",
-    "Leave in 15 min | Bus 3 at Kingsbury Hall 10:33 AM (5 min late) · 4 min walk · may miss the 10:38 AM change · Open notunh for another way to MUB.",
-    "Leave in 10 min | Bus 3 at Kingsbury Hall 10:28 AM · 4 min walk · MUB 10:38 AM, before your 10:43 AM"
+    "Leave in 5 min for MUB | 14 min walk to MUB, there 10:32 AM",
+    "Leave in 15 min for MUB | Bus 3 at Kingsbury Hall 10:33 AM (5 min late) · 4 min walk · may miss the 10:38 AM change · Open notunh for another way to MUB.",
+    "Leave in 10 min for MUB | Bus 3 at Kingsbury Hall 10:28 AM · 4 min walk · MUB 10:38 AM, before your 10:43 AM"
   ])
   for (const { options: { body } } of shown)
     expect(body!.length).toBeLessThan(160)

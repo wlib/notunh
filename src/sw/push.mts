@@ -8,7 +8,7 @@
 
 import * as v from "valibot"
 import { Wake } from "../reminders/watch.mts"
-import { type Kept, CANCELLED, textOf } from "../reminders/reminder.mts"
+import { type Kept, CANCELLED, FALLBACK, textOf } from "../reminders/reminder.mts"
 import { Ask, askUrl, askedId, showAsk } from "../social/ask.mts"
 
 type Extendable = { waitUntil(promise: Promise<unknown>): void }
@@ -69,7 +69,7 @@ export const startPush = (scope: PushScope, store: Store, now = () => Date.now()
   // A push this worker can't read, as one of a shape it doesn't know, still shows something
   scope.addEventListener("push", event => {
     event.waitUntil(show(event).catch(() =>
-      scope.registration.showNotification("Time to head out", { body: "Open notunh for your trip.", icon: ICON })
+      scope.registration.showNotification(FALLBACK.title, { body: FALLBACK.body, icon: ICON })
     ))
   })
 

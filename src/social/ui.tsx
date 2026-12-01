@@ -43,17 +43,23 @@ const TimeRow = ({ pin, i, act }: { pin: Pin, i: number, act: Act }) => {
 
 /**
  * The times to pick from, while the event's time is unset: one mark each, readied to subscribe straight from its tap
- * (src/reminders/browser/push.mts), or Set for the host
+ * (src/reminders/browser/push.mts), which the line under them says first asks to notify you, or where pushes can't
+ * be had here, that you won't be asked; or Set for the host
  */
 export const Times = ({ pin, act }: { pin: Pin, act: Act }) => {
-  if (!pin.yours && support() === "push")
+  const canAsk = support() === "push" && window.Notification.permission !== "denied"
+  if (!pin.yours && canAsk)
     void prepare()
   return <section class="times">
     <h3 class="eyebrow">{pin.yours ? "Set the time" : "Mark the times that work"}</h3>
     <ul>
       {pin.times.map((_, i) => <TimeRow pin={pin} i={i} act={act} />)}
     </ul>
-    <p class="muted">{pin.yours ? "Whoever marked the time you set is asked if they're going." : "The host sets one. If you marked it, you'll be asked if you're going."}</p>
+    <p class="muted">{
+      pin.yours ? "Whoever marked the time you set is asked if they're going." :
+      canAsk    ? "Marking asks to notify you when the host sets a time." :
+                  "The host sets one. You won't be asked here if you're going."
+    }</p>
   </section>
 }
 

@@ -17,7 +17,7 @@ import { type Pin, type Time, PINS_AHEAD } from "../../src/social/event.mts"
 import { DAY, addDays } from "../../src/shared/time.mts"
 import { sortedTimes, spanOf, timesToEdit } from "../../src/social/marks.mts"
 import { type Ask, askOf } from "../../src/social/ask.mts"
-import { parseCode, shown } from "../../src/social/link.mts"
+import { LINK_TTL, parseCode, shown } from "../../src/social/link.mts"
 import { d1, scheduled } from "./d1.mts"
 import { type Entries, type Key, MAX_BYTES, SYNCED, takenByVersion } from "../../src/shared/sync.mts"
 import { versionOf } from "../../src/shared/format.mts"
@@ -506,16 +506,36 @@ test("a code links the device that shows it to the person of the device that app
   // Only the device that made the code may ask after it
   expect((await phone.call("linked", code)).status).toBe(204)
   expect((await nobody("linked", code)).status).toBe(401)
-  // Approving your own code links nothing
-  expect(await said(laptop.call("approve", shown(code)))).toBe("That device is already yours")
+  // Approving your own code links nothing, and says to approve it on the other device
+  expect(await said(laptop.call("approve", shown(code)))).toBe("That's this device's own code; approve it on your other device")
   expect((await phone.call("approve", code.toLowerCase())).status).toBe(200)
   expect(await (await laptop.call("linked", code)).json()).toMatchObject({ linked: true })
   // One person now: the laptop's pin is the phone's to set and delete, and the code is spent
   expect((await phone.call("setTime", pin.id, 1)).status).toBe(200)
   const me = await Promise.all([phone, laptop].map(async who => (await (await who.call("me")).json() as { person: string }).person))
   expect(me[0]).toBe(me[1])
-  expect(await said(other.call("approve", code))).toBe("No such code, or it's expired")
+  // Approved again, it's said to be linked already; anywhere else, used
+  expect(await said(phone.call("approve", code))).toBe("Already linked; that device has your things")
+  expect(await said(other.call("approve", code))).toBe("That code was already used")
+  expect(await said(other.call("approve", "ABCD-EFGH"))).toBe("No such code, or it's expired")
   expect((await other.call("approve", "NOPE-CODE")).status).toBe(400)
+})
+
+test("a link code lasts two minutes, after which approving it says to show a new one, and two devices already linked are said to be", async () => {
+  const { device } = worker()
+  const [phone, laptop, tablet] = [device("phone"), device("laptop"), device("tablet")]
+  const { code } = await (await laptop.call("linkCode")).json() as { code: string }
+  vi.setSystemTime(NOW + LINK_TTL)
+  expect(await said(phone.call("approve", code))).toBe("That code expired; show a new one")
+  expect(await (await laptop.call("linked", code)).json()).toMatchObject({ linked: false })
+  vi.setSystemTime(NOW)
+  const { code: fresh } = await (await laptop.call("linkCode")).json() as { code: string }
+  expect((await phone.call("approve", fresh)).status).toBe(200)
+  // The tablet, linked to the phone, is the laptop's too, so the laptop's next code is already its
+  const { code: tablets } = await (await tablet.call("linkCode")).json() as { code: string }
+  expect((await phone.call("approve", tablets)).status).toBe(200)
+  const { code: again } = await (await tablet.call("linkCode")).json() as { code: string }
+  expect(await said(laptop.call("approve", again))).toBe("Already linked; that device has your things")
 })
 
 test("a six-digit code sent to a UNH address verifies the person who typed it back, and lets them list pins", async () => {

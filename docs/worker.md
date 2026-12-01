@@ -46,6 +46,7 @@ What pages and the service worker call are procedures, the `api` object in `work
 |---|---|---|
 | `pushKey()`, `reminders(sent, subscription?)`, `forgetDevice()` | device | [reminders.md](reminders.md#routes) |
 | `pinsFrom(day, days)`, `pin(id)` | public; says more to the device asking as itself | The public pins on a day or some days from it, and one, or nothing for one gone |
+| `asks()` | the device asking as itself; none for no device | The pins whose times it marked, still to have one set, soonest first, as You lists them |
 | `makePin(pin)`, `editPin(id, pin)`, `mark(id, time, marked, subscription?)`, `setTime(id, time)`, `setGoing(id, going)`, `report(id)`, `deletePin(id)` | device | Make, edit (host), mark a time, set the time (host), go, report, delete (host) |
 | `linkCode()`, `linked(code)`, `approve(code)` | device | A code to link devices, its standing, its approval |
 | `sendCode(address)`, `verify(address, code)` | device | A code emailed to a UNH address, and its check, which may join the device to the address's person |

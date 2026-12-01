@@ -63,6 +63,10 @@ export const makePin = (made: NewPin) =>
 export const editPin = ({ id, ...edited }: NewPin) =>
   asDevice(() => api.editPin(id, edited))
 
+/** The events this device marked times of, still to have one set, which ask it "Going?" once one is; none for a device that's asked nothing */
+export const asks = async () =>
+  await deviceKept().catch(() => undefined) ? api.asks() : []
+
 /** Going, or not, once the time is set; `{ refused: "Full" }` when every spot is taken */
 export const setGoing = (id: string, going: boolean) =>
   asDevice(() => api.setGoing(id, going))

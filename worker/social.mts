@@ -278,6 +278,24 @@ const pin = async (id: string): Promise<Pin | undefined> => {
 }
 
 /**
+ * The pins whose times this device marked, still to have one set, as it has them, soonest first: what asks it "Going?"
+ * once its host sets a time, which You lists. None for a device that's asked nothing
+ */
+const asks = async (): Promise<Pin[]> => {
+  const c = call()
+  on(c, "pins")
+  const who = await maybeDevice(c)
+  if (!who)
+    return []
+  const db = drizzle(c.env.DB)
+  const marked = db.selectDistinct({ pin: marks.pin }).from(marks).where(eq(marks.device, who.device))
+  const found = (await rowsWhere(db, and(inArray(pins.id, marked), gt(pins.end, Date.now() - LINGER))!))
+    .filter(({ row, reports }) => reports < HIDE && isUnset(row))
+  const read = await Promise.all(found.map(({ row }) => readPin(db, row.id, who)))
+  return read.filter(pin => pin !== undefined).sort((a, b) => a.start - b.start)
+}
+
+/**
  * A command on one pin, by its id, as the device: run as the pin's host if `byHost`, else as anyone, with the pin's
  * row, for one that's there and not hidden
  */
@@ -670,7 +688,7 @@ const me = async () => {
 
 /** The social procedures, each asked as the device the request bears (api.mts) */
 export const social = {
-  makePin, pinsFrom, pin, editPin, setGoing, mark, setTime, deletePin, report,
+  makePin, pinsFrom, pin, asks, editPin, setGoing, mark, setTime, deletePin, report,
   linkCode, approve, linked, sendCode, verify,
   state: syncState, session, me
 }

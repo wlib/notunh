@@ -13,7 +13,8 @@ import { type Kept, type Queue, type Reminder, firstRide } from "../../reminders
 import { type Subscription, SHIFT } from "../../reminders/watch.mts"
 import { type Locate, type Resolver, toppedUp } from "../../reminders/queue.mts"
 import * as api from "../../reminders/browser/api.mts"
-import { type Ready, prepare as preparePush, subscribe, subscribed } from "../../reminders/browser/push.mts"
+import { type Ready, prepare as preparePush, reach, subscribe, subscribed } from "../../reminders/browser/push.mts"
+import { type Reach, type Status, statusOf } from "../../reminders/status.mts"
 import { cancelled, deviceKept, dismissed, forgotten, proposedAgain, reconciled, reminders, set, sync } from "../../reminders/browser/store.mts"
 import { moveOn } from "../../reminders/browser/sync.mts"
 
@@ -31,6 +32,20 @@ export const prepare = () =>
 export const kept = r((): ReadonlyMap<string, Kept> => new Map(Object.entries(reminders.value.value?.reminders ?? {})))
 /** The ids of the reminders whose set the Worker hasn't answered yet */
 export const setting = r((): ReadonlySet<string> => new Set(Object.keys(reminders.value.value?.held ?? {})))
+
+/** Whether pushes reach this phone, as last looked: as the map loads, whenever it's come back to, and once a tap subscribes */
+export const reachable = r<Reach>()
+
+/** Looks again whether pushes reach this phone */
+export const lookAgain = () =>
+  reach().then(found => void (reachable.value = found), () => {})
+
+/** How a kept reminder stands now (src/reminders/status.mts), taken as reaching the phone till that's been looked at */
+export const statusIn = (id: string): Status => {
+  const doc = reminders.value.value
+  return doc ? statusOf(doc, id, reachable.value ?? "push") : { kind: "pending" }
+}
+
 /** s after its leave time a reminder is kept */
 const KEPT = 2 * 3600
 
@@ -69,11 +84,18 @@ const catchUp = async () => {
 
 let loaded: Promise<void> | undefined
 export const loadKept = () =>
-  loaded ??= catchUp().catch(error => console.warn("The reminders kept here couldn't be read", error))
+  loaded ??= Promise.all([lookAgain(), catchUp()]).then(() => {}, error => console.warn("The reminders kept here couldn't be read", error))
 
 window.addEventListener("online", () => {
   if (loaded)
     void catchUp().catch(() => {})
+})
+
+// Notifications may have been turned on or off in Settings meanwhile, and once pushes reach the phone again, what the
+// Worker forgot is set again
+window.addEventListener("visibilitychange", () => {
+  if (loaded && document.visibilityState === "visible")
+    void lookAgain().then(catchUp).catch(() => {})
 })
 
 /**
@@ -83,6 +105,7 @@ window.addEventListener("online", () => {
  */
 export const remind = async (ready: Ready, reminder: Reminder, queue?: Queue) => {
   const subscription = await subscribe(ready)
+  void lookAgain()
   const { id } = reminder
   await reminders.edit(doc => set(doc, { ...reminder, ...queue && { queue } }))
   const refusal = (await told(subscription))?.refused[id]
@@ -90,6 +113,13 @@ export const remind = async (ready: Ready, reminder: Reminder, queue?: Queue) =>
     await reminders.edit(doc => dismissed(doc, id))
     throw new Error(`The reminder wasn't set: ${refusal.reason}`)
   }
+}
+
+/** Subscribes again, straight from a tap, where pushes no longer reach the phone, and sets again what the Worker forgot */
+export const subscribeAgain = async (ready: Ready) => {
+  await subscribe(ready)
+  await lookAgain()
+  await catchUp()
 }
 
 /** The first bus of a reminder, as what makes a replan a different trip to the Worker */

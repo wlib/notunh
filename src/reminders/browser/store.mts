@@ -212,8 +212,18 @@ const initial = async (): Promise<Reminders> => {
   }
 }
 
+/**
+ * The document as version 4 kept it, which is version 5's as it is: 5 only lets a reminder be a laundry machine's. It
+ * had to be a version of its own, as a version 4 page still open would drop what it doesn't know of a reminder on its
+ * next edit; a newer version's document, it reads as nothing to edit (bruh/kept's VersionError). Anything else is none
+ */
+export const migrate4 = (stored: unknown): Reminders | undefined => {
+  const found = Object(stored) as { version?: unknown, document?: Reminders }
+  return found.version === 4 && typeof found.document === "object" && found.document !== null ? found.document : undefined
+}
+
 /** The reminders as every tab and the service worker have them. Nothing is read until it's used, as a page that never reminds needn't */
-export const reminders = kept<Reminders>(inCache({ cache: CACHE, key: ENTRY, lock: LOCK }), { version: 4, initial })
+export const reminders = kept<Reminders>(inCache({ cache: CACHE, key: ENTRY, lock: LOCK }), { version: 5, initial, migrate: migrate4 })
 
 /** A reminder as kept here now, or "cancelled" where it was cancelled and the Worker's still to hear */
 export const reminderOf = async (id: string): Promise<Kept | "cancelled" | undefined> => {

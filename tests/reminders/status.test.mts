@@ -90,3 +90,9 @@ test.prop([fc.string(), fc.string()])("a trip's is its way", (a, b) => {
   expect(targetOf({ way: a }) === targetOf({ way: b })).toBe(a === b)
   expect(reminderFor([{ way: a }], targetOf({ way: b }))).toEqual(a === b ? { way: a } : undefined)
 })
+
+test.prop([fc.constantFrom("stoke-1", "hoco-2"), fc.constantFrom("Washer 4", "Dryer 12"), fc.string()])("a laundry machine's is the machine's, whatever else it holds", (room, machine, way) => {
+  const target = targetOf({ way, laundry: { room, machine }, visit: visit("Stoke Hall", "", 0) })
+  expect(target).toBe(`laundry:${room}:${machine}`)
+  expect(target).not.toBe(targetOf({ way, laundry: { room, machine: `${machine}0` } }))
+})

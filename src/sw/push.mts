@@ -10,6 +10,7 @@ import * as v from "valibot"
 import { Wake } from "../reminders/watch.mts"
 import { type Kept, CANCELLED, FALLBACK, textOf } from "../reminders/reminder.mts"
 import { Ask, askUrl, askedId, showAsk } from "../social/ask.mts"
+import { slug } from "../shared/slug.mts"
 
 type Extendable = { waitUntil(promise: Promise<unknown>): void }
 type Shown = { tag: string, close(): void }
@@ -73,7 +74,8 @@ export const startPush = (scope: PushScope, store: Store, now = () => Date.now()
     ))
   })
 
-  // An open map is brought up as it is, else one is opened on the reminder's trip, which it plans afresh
+  // An open map is brought up as it is, else one is opened on the reminder's trip, which it plans afresh; a laundry
+  // machine's opens its room, or brings up the room open
   scope.addEventListener("notificationclick", event => {
     event.notification.close()
     const asked = askedId(event.notification.tag)
@@ -81,14 +83,16 @@ export const startPush = (scope: PushScope, store: Store, now = () => Date.now()
       event.waitUntil(scope.clients.openWindow(askUrl(scope.location.origin, asked)))
       return
     }
-    const target = new URL("/map/", scope.location.origin)
     const id = event.notification.tag.replace(/^reminder-/, "")
     event.waitUntil((async () => {
-      const map = (await scope.clients.matchAll({ type: "window" })).find(window => new URL(window.url).pathname.startsWith(target.pathname))
-      if (map)
-        await map.focus()
+      const standing = await store.reminderOf(id).catch(() => undefined)
+      const room = typeof standing === "object" && standing.laundry ? `/laundry/${slug(standing.to.name)}/` : undefined
+      const target = new URL(room ?? "/map/", scope.location.origin)
+      const open = (await scope.clients.matchAll({ type: "window" })).find(window => new URL(window.url).pathname.startsWith(target.pathname))
+      if (open)
+        await open.focus()
       else
-        await scope.clients.openWindow(`${target.href}?reminder=${encodeURIComponent(id)}`)
+        await scope.clients.openWindow(room ? target.href : `${target.href}?reminder=${encodeURIComponent(id)}`)
     })())
   })
 }

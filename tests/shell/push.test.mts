@@ -2,7 +2,7 @@ import { test, expect } from "vitest"
 import fc from "fast-check"
 import { type PushScope, type Store, startPush } from "../../src/sw/push.mts"
 import { type Wake, KINDS, WAKE_VERSION, pushOf } from "../../src/reminders/watch.mts"
-import type { Kept } from "../../src/reminders/reminder.mts"
+import { type Kept, MIN_LEAD, laundryOf, watchOf } from "../../src/reminders/reminder.mts"
 
 const NOW = 1_790_000_000
 const KEPT: Kept = {
@@ -160,4 +160,17 @@ test("a push for a walk-only reminder, one with a change past its margin, and on
   await due("r2", NOW + 900 + 240, 60)
   expect(shown.map(({ isOpen }) => isOpen)).toEqual([true, false, true, true])
   expect(shown[3].options.body).toBe("Bus 3 at Kingsbury Hall 10:32 AM (4 min late) · 4 min walk · MUB 10:57 AM")
+})
+
+test("a laundry machine's push says it's done and where, and its tap opens its room, or brings up the room open", async () => {
+  const washer = laundryOf("l1", { lat: 43.14, lon: -70.93, name: "Stoke Hall G05" }, { room: "stoke-1", machine: "Washer 4" }, NOW + 1800)
+  const { shown, push, dispatch, opened } = world({ kept: new Map([[washer.id, washer]]) })
+  expect(watchOf(washer)).toEqual({ at: NOW + 1800 + MIN_LEAD, lead: MIN_LEAD })
+  await push(pushOf({ v: WAKE_VERSION, reminder: "l1", kind: "due", seen: { time: NOW + 1800 + MIN_LEAD, band: 0, isLive: false, status: "coming" }, at: NOW + 1800 }))
+  expect(shown.map(({ title, options }) => `${title} | ${options.body}`)).toEqual(["Washer 4 is done | Stoke Hall G05"])
+  await dispatch("notificationclick", { notification: { tag: "reminder-l1", close: () => {} } })
+  expect(opened).toEqual(["https://notunh.app/laundry/stoke-hall-g05/"])
+  const there = world({ kept: new Map([[washer.id, washer]]), windows: ["https://notunh.app/map/", "https://notunh.app/laundry/stoke-hall-g05/"] })
+  await there.dispatch("notificationclick", { notification: { tag: "reminder-l1", close: () => {} } })
+  expect(there.focused).toEqual(["https://notunh.app/laundry/stoke-hall-g05/"])
 })

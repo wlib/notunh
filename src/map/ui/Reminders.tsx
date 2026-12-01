@@ -8,7 +8,7 @@
 
 import { r } from "bruh/reactive"
 import type { BruhChild } from "bruh/browser"
-import { type Kept, firstRide, isCurrent, pingOf, walkOf, whatOf, whereOf } from "../../reminders/reminder.mts"
+import { type Kept, firstRide, isCurrent, pingOf, titleOf, walkOf, whatOf, whereOf } from "../../reminders/reminder.mts"
 import { type Pin } from "../../social/event.mts"
 import * as social from "../../social/browser/api.mts"
 import { localDay } from "../../shared/time.mts"
@@ -61,13 +61,14 @@ export const ReminderRow = ({ reminder, isToday }: { reminder: Kept, isToday?: b
   <Row
     class="reminder"
     time={isToday ? <ClockTime at={new Date(pingOf(reminder) * 1000)} /> : <Pinged reminder={reminder} />}
-    what={`Leave for ${whatOf(reminder)}`}
+    what={titleOf(reminder)}
     sub={r(() => {
       const status = statusIn(reminder.id)
       return (
         status.kind !== "set" ? <StatusText status={status} /> :
-        isToday               ? <><Icon name="bell" /> Reminder · there <ClockTime at={new Date(reminder.end * 1000)} /></> :
-                                howOf(reminder)
+        !isToday              ? howOf(reminder) :
+        reminder.laundry      ? <><Icon name="bell" /> Reminder · {reminder.to.name}</> :
+                                <><Icon name="bell" /> Reminder · there <ClockTime at={new Date(reminder.end * 1000)} /></>
       )
     })}
     onclick={() => {
@@ -75,7 +76,7 @@ export const ReminderRow = ({ reminder, isToday }: { reminder: Kept, isToday?: b
       capture("reminder_opened")
     }}
     aside={
-      <button type="button" class="clear" aria-label={`Cancel reminder for ${whatOf(reminder)}`} onclick={() => void cancel(reminder.id)}>
+      <button type="button" class="clear" aria-label={`Cancel reminder for ${reminder.laundry?.machine ?? whatOf(reminder)}`} onclick={() => void cancel(reminder.id)}>
         <Icon name="close" />
       </button>
     }
@@ -152,7 +153,7 @@ export const ReminderStrip = () =>
     return next && pingOf(next) - now <= STRIP_AHEAD &&
       <button type="button" class="poster reminder-strip" onclick={() => state.go({ kind: "you" })}>
         <Icon name="bell" />
-        <span class="truncate"><strong><ClockTime at={new Date(pingOf(next) * 1000)} /></strong> leave for {whatOf(next)}</span>
+        <span class="truncate"><strong><ClockTime at={new Date(pingOf(next) * 1000)} /></strong> {next.laundry ? titleOf(next) : `leave for ${whatOf(next)}`}</span>
         <span class="strip-more">{more.length > 0 && <><Count value={more.length} /> more </>}›</span>
       </button>
   })

@@ -1,6 +1,6 @@
 // A code emailed to a UNH address (worker/social.mts, docs/social.md): six digits to type back on a device of the
 // person who asked, read back forgivingly, whatever's typed or pasted between them, and a link with a token of its
-// own, which verifies whichever device opens it. Each code sent is good for CODE_TTL from then, or until it or
+// own, which verifies only on those devices too. Each code sent is good for CODE_TTL from then, or until it or
 // another of the asker's for that address is used, and takes CODE_TRIES wrong guesses
 
 /** ms a code lasts from when it's sent */
@@ -10,11 +10,8 @@ export const CODE_TRIES = 5
 /** ms before a device may send to the same address again */
 export const RESEND_AFTER = 30_000
 
-/**
- * An address verified for the asking device's person, by a code or its link: just now, joining the person who held
- * it, or already, as by a code or link of theirs used before
- */
-export type Verified = { verified: string, joined: boolean, already: boolean }
+/** An address verified for the asking device's person, by a code or its link: just now, or already, as before */
+export type Verified = { verified: string, already: boolean }
 
 /** A code as typed or pasted, its digits alone, or none for anything that isn't six of them */
 export const parseCode = (text: string) => {

@@ -3,11 +3,10 @@
 // You, a page from the button in the search: what's yours, and who this device is to the Worker. Your reminders and
 // the events that ask you "Going?" (Reminders.tsx), first. My courses, the
 // sections saved as a week and a list (Courses.tsx); My calendar, the calendars imported here (Calendars.tsx); a UNH email, verified by a code, which lets you list events on
-// everyone's map, and gets your things back on a device that's lost them; and your devices, linked by a code one
-// shows and another approves, which shares one identity, and your things (src/shell/sync.mts), between them. A code
-// emailed is typed back, or the email's link opens here: verified at once on the device that asked for it, and only
-// once confirmed anywhere else, so a mail filter opening the link verifies nothing. Nothing here is required for
-// anything else
+// everyone's map; and your devices, linked by a code one shows and another approves, which shares one identity, and
+// your things (src/shell/sync.mts), between them. A code emailed is typed back, or the email's link opens here: it
+// verifies the device that asked for it and the ones linked to it, and the Worker refuses it anywhere else, which is
+// offered a code of its own instead. Nothing here is required for anything else
 
 import { flush, r } from "bruh/reactive"
 import * as api from "../../social/browser/api.mts"
@@ -235,8 +234,7 @@ const Devices = () => {
 
 /**
  * The UNH addresses this device has been sent a code for, each by when, as its clock says, kept for a code's life: so
- * the page comes back to the code it's waiting for after a reload, as from switching to Mail, and a code's link opened
- * here verifies at once, as nobody else could have asked for it here
+ * the page comes back to the code it's waiting for after a reload, as from switching to Mail
  */
 const sentHere = remembered<Record<string, number>>("email-sent", stored =>
   typeof stored === "object" && stored !== null ? Object.fromEntries(Object.entries(stored).filter(([address, at]) => typeof at === "number" && at > Date.now() - CODE_TTL && address.includes("@"))) : {})
@@ -258,8 +256,8 @@ const wrongly = (refused: string, left?: number) =>
 /**
  * Verifying a UNH address: a code is emailed, and typed back, or the email's link opened. The code goes to the
  * address shown, with Change to go back and send to another, so a code is always checked against the address it was
- * sent to. A link opened on the device that asked for it verifies at once; elsewhere it asks first, as it verifies the
- * device it's opened on
+ * sent to. A link verifies at once where the Worker takes it; where it was sent from another device, the address is
+ * left to send a code to from this one
  */
 const Email = () => {
   const link = take("verify")
@@ -268,8 +266,6 @@ const Email = () => {
   /** The address the code to type was sent to, when, by the Worker's clock, and whether it was sent before */
   const sentTo = r<{ address: string, at?: number, again: boolean } | undefined>(resumed ? { address: resumed, again: false } : undefined)
   const code = r("")
-  /** A link opened on a device that never asked for it, to verify here once confirmed */
-  const toConfirm = r(link && sentAt(link.address) === undefined ? link : undefined)
   const isBusy = r(false)
   /** Whether sending to the address shown again waits a little, as the Worker would refuse it */
   const isCooling = r(false)
@@ -280,16 +276,15 @@ const Email = () => {
     standing.value = error.message
 
   /** Takes the Worker's word that an address is verified here */
-  const took = ({ verified: done, joined, already }: Verified) => {
+  const took = ({ verified: done, already }: Verified) => {
     // Rooms asked about since are told their bookings' titles now, and the finals are
     verifiedAs(done)
     state.askAfresh()
     sentTo.value = undefined
-    toConfirm.value = undefined
     code.value = ""
     const { [done]: _, ...rest } = sentHere.peek()
     sentHere.value = rest
-    standing.value = joined ? "Your things are back." : already ? "Already verified." : undefined
+    standing.value = already ? "Already verified." : undefined
     if (!already)
       capture("email_verified")
     void sync()
@@ -356,10 +351,8 @@ const Email = () => {
 
   const byLink = ({ address: to, token }: { address: string, token: string }) => busy(async () => {
     const answer = await api.verifyLink(to, token)
-    if ("refused" in answer) {
-      toConfirm.value = undefined
+    if ("refused" in answer)
       return refusedFor(answer)
-    }
     took(answer)
   })
 
@@ -375,17 +368,9 @@ const Email = () => {
     addressInput.select()
   }
 
-  // A code's link opened on the device that asked for it is verified at once; where that address is verified already,
-  // it says so, leaving the code be; anywhere else it asks first
-  if (link && !toConfirm.peek())
+  // A code's link is taken at once: the Worker verifies only the device that asked for it and those linked to it
+  if (link)
     byLink(link)
-  else if (link)
-    void api.me().then(me => {
-      if (me?.verified !== link.address)
-        return
-      toConfirm.value = undefined
-      standing.value = "Already verified."
-    }, () => {})
 
   const addressInput: HTMLInputElement = <input type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck={false} enterkeyhint="send" required placeholder="you@unh.edu" aria-label="UNH email" value={address.peek()} oninput={() => {
     address.value = addressInput.value
@@ -405,21 +390,13 @@ const Email = () => {
       <h3 class="eyebrow">UNH email</h3>
       {() => verified.value
         ? <p>Verified as <strong>{verified.value}</strong>.</p>
-        : toConfirm.value
-        ? <div class="you-ask" role="group" aria-label="Verify from a link">
-            <p>Verify <strong>{toConfirm.value.address}</strong> on this device? It didn't ask for this code, so go on only if that's your email.</p>
-            <div class="field-row">
-              <button type="button" class="button primary" disabled={isBusy} onclick={() => byLink(toConfirm.peek()!)}>Verify this device</button>
-              <button type="button" class="button" onclick={() => toConfirm.value = undefined}>Not now</button>
-            </div>
-          </div>
-        : <p class="muted">To see your exam rooms, post events for everyone, or get your things back on a new device.</p>
+        : <p class="muted">To see your exam rooms or post events for everyone.</p>
       }
-      <form class="field-row" hidden={r(() => verified.value || toConfirm.value || sentTo.value ? true : undefined)} onsubmit={sendTyped}>
+      <form class="field-row" hidden={r(() => verified.value || sentTo.value ? true : undefined)} onsubmit={sendTyped}>
         {addressInput}
         <button type="submit" class="button" disabled={isBusy}>{() => isBusy.value ? "Sending…" : "Send code"}</button>
       </form>
-      <div class="you-code" hidden={r(() => verified.value || toConfirm.value || !sentTo.value ? true : undefined)}>
+      <div class="you-code" hidden={r(() => verified.value || !sentTo.value ? true : undefined)}>
         <p>
           {() => sentTo.value && <>
             {sentTo.value.again ? "Sent again to " : "Code sent to "}<strong>{sentTo.value.address}</strong>

@@ -1,12 +1,11 @@
-// Pins, marks, going, reports, device links, UNH email verification, and your things kept for you (docs/social.md):
-// the social procedures (api.mts), every write a command checked here and run against D1 as the device by its id and
-// secret, borne as a bearer token or, where the device's own storage has lost them, by the cookie the Worker keeps
-// them in (session.mts). A
-// device's first command sets its secret, as the reminders object does, and makes it a person of its own; linking,
-// or verifying a UNH address another device of yours verified, moves it to that person. Reads are public, and answer
+// Pins, marks, going, reports, device links, UNH email verification, and your things kept for you (docs/social.md): the
+// social procedures (api.mts), every write a command checked here and run against D1 as the device by its id and
+// secret, borne as a bearer token or, where the device's own storage has lost them, by the cookie the Worker keeps them
+// in (session.mts). A device's first command sets its secret, as the reminders object does, and makes it a person of
+// its own; linking, approved on a device of another person, alone moves it to that person. Reads are public, and answer
 // what the asking device has to do with a pin when it asks as itself. Every pin is read back as one Pin
-// (src/social/event.mts); one whose time is to pick takes marks until its host sets a time, which asks those who
-// marked it "Going?" (src/social/marks.mts, src/social/ask.mts)
+// (src/social/event.mts); one whose time is to pick takes marks until its host sets a time, which asks those who marked
+// it "Going?" (src/social/marks.mts, src/social/ask.mts)
 
 import { type SQL, and, eq, gt, inArray, isNotNull, isNull, lt, notInArray, or, sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/d1"
@@ -50,26 +49,27 @@ export type Feature = "pins" | "link" | "email" | "sync"
  * (legacy.mts). A malformed request, a wrong secret, a feature switched off, and too much at once are still thrown
  */
 export const REFUSALS = {
-  "An event is for the coming weeks":                               400,
-  "Listing an event takes a verified UNH address":                  403,
-  "No such event":                                                  404,
-  "Not your event":                                                 403,
-  "The time's still to pick":                                       409,
-  "Full":                                                           409,
-  "The time's set":                                                 409,
-  "No such time":                                                   400,
-  "More are going than that":                                       409,
-  "No such code, or it's expired":                                  404,
-  "That code expired; show a new one":                              404,
-  "That's this device's own code; approve it on your other device": 409,
-  "Already linked; that device has your things":                    409,
-  "No code sent from this device; send one":                        404,
-  "That code expired; send a new one":                              404,
-  "That code was already used":                                     409,
-  "That code is for another address":                               403,
-  "Too many tries; send a new code":                                403,
-  "Not the code":                                                   403,
-  "No such link":                                                   404
+  "An event is for the coming weeks":                                  400,
+  "Listing an event takes a verified UNH address":                     403,
+  "No such event":                                                     404,
+  "Not your event":                                                    403,
+  "The time's still to pick":                                          409,
+  "Full":                                                              409,
+  "The time's set":                                                    409,
+  "No such time":                                                      400,
+  "More are going than that":                                          409,
+  "No such code, or it's expired":                                     404,
+  "That code expired; show a new one":                                 404,
+  "That's this device's own code; approve it on your other device":    409,
+  "Already linked; that device has your things":                       409,
+  "No code sent from this device; send one":                           404,
+  "That code expired; send a new one":                                 404,
+  "That code was already used":                                        409,
+  "That code is for another address":                                  403,
+  "Too many tries; send a new code":                                   403,
+  "Not the code":                                                      403,
+  "No such link":                                                      404,
+  "This link was sent from another device; send a code from this one": 403
 } as const
 
 export type Refusal = { refused: keyof typeof REFUSALS }
@@ -607,7 +607,7 @@ const holds = async (db: Db, person: string, address: string, now: number) =>
 
 /**
  * Sends a six-digit code to a UNH address, for a device of the person asking to type back, and a link to it, which
- * verifies whichever device opens it. Each send is a code of its own, so one asked for before, arriving late, still
+ * verifies only on those devices too. Each send is a code of its own, so one asked for before, arriving late, still
  * works for its own CODE_TTL. A device sends to an address once every RESEND_AFTER, and an address is sent no more
  * than SENDS_AN_HOUR, however many ask, so nobody's inbox is flooded; both are thrown, as too much at once is
  */
@@ -637,7 +637,7 @@ const sendCode = async (given: string) => {
     await send(c.env, {
       to:      address,
       subject: `${code} is your notunh code`,
-      text:    `${code}\n\nYour notunh code, good for ${CODE_TTL / 60_000} minutes. Or open this to verify:\n${verifyUrl(SITE, address, token)}\n\nNot you? Ignore this.`
+      text:    `${code}\n\nYour notunh code, good for ${CODE_TTL / 60_000} minutes. Or open this on the device that asked:\n${verifyUrl(SITE, address, token)}\n\nNot you? Ignore this.`
     })
   }
   catch (error) {
@@ -654,8 +654,8 @@ const sendCode = async (given: string) => {
  * was typed, as a link's token can't be guessed; else claimed as spent, so of two uses at once only one verifies, and
  * one spent already is said to be, or that its address is verified already where it is. Every other code its person's
  * devices were sent for the address is spent with it; another person's are theirs to use still. An address another
- * person verified within the year is that person's, so this device joins them, as recovering it after its storage and
- * cookie are gone
+ * person verified is this person's from now, as whoever read the inbox last holds it, but nothing else moves: only
+ * approving a link code (`approve`) ever moves a device to another person
  */
 const use = async (db: Db, who: Who, row: Sent, now: number, guessed: boolean): Promise<Verified | Refusal> => {
   const { address } = row
@@ -665,23 +665,20 @@ const use = async (db: Db, who: Who, row: Sent, now: number, guessed: boolean): 
     return no("Too many tries; send a new code")
   const claimed = row.spent === null && (await db.update(codes).set({ spent: now }).where(and(eq(codes.id, row.id), isNull(codes.spent))).returning({ id: codes.id })).length > 0
   if (!claimed)
-    return await holds(db, who.person, address, now) ? { verified: address, joined: false, already: true } : no("That code was already used")
-  const [held] = await db.select({ person: emails.person, verified: emails.verified }).from(emails).where(eq(emails.address, address))
-  const holder = held?.person && held.person !== who.person && held.verified !== null && held.verified > now - VERIFIED_FOR ? held.person : undefined
-  const person = holder ?? who.person
+    return await holds(db, who.person, address, now) ? { verified: address, already: true } : no("That code was already used")
+  const { person } = who
   const theirs = db.select({ id: devices.id }).from(devices).where(eq(devices.person, who.person))
   try {
     await db.batch([
       db.update(codes).set({ spent: now }).where(and(eq(codes.address, address), isNull(codes.spent), inArray(codes.device, theirs))),
-      db.insert(emails).values({ address, person, verified: now }).onConflictDoUpdate({ target: emails.address, set: { person, verified: now } }),
-      ...holder ? join(db, who.person, holder) : []
+      db.insert(emails).values({ address, person, verified: now }).onConflictDoUpdate({ target: emails.address, set: { person, verified: now } })
     ])
   }
   catch (error) {
     await db.update(codes).set({ spent: null }).where(and(eq(codes.id, row.id), eq(codes.spent, now)))
     throw error
   }
-  return { verified: address, joined: holder !== undefined, already: false }
+  return { verified: address, already: false }
 }
 
 /**
@@ -727,9 +724,10 @@ const verify = async (given: string, typed: string): Promise<Verified | Refusal 
 }
 
 /**
- * A code's link, opened on any device: whoever opens it reads the inbox, as whoever types the code does, and its
- * token can't be guessed, so it verifies the device that opens it, as a code typed there would, within the same
- * time and once
+ * A code's link, opened on the device that asked for it or one linked to it, which verifies it as the code typed there
+ * would, within the same time and once. Anywhere else, as a link forwarded, it's refused and left as it was, so
+ * nobody's device is ever verified, or joined to anyone, by a link someone else asked for; one already verified for the
+ * address is said to be
  */
 const verifyLink = async (given: string, link: string): Promise<Verified | Refusal> => {
   const c = call()
@@ -739,8 +737,14 @@ const verifyLink = async (given: string, link: string): Promise<Verified | Refus
   const token = parsed(Token, link)
   const who = await asDevice(c)
   const db = drizzle(c.env.DB)
+  const now = Date.now()
   const [row] = await db.select().from(codes).where(eq(codes.token, await sha256(token)))
-  return row?.address === address ? use(db, who, row, Date.now(), false) : no("No such link")
+  if (row?.address !== address)
+    return no("No such link")
+  const [asker] = await db.select({ person: devices.person }).from(devices).where(eq(devices.id, row.device))
+  if (asker?.person === who.person)
+    return use(db, who, row, now, false)
+  return await holds(db, who.person, address, now) ? { verified: address, already: true } : no("This link was sent from another device; send a code from this one")
 }
 
 //#endregion

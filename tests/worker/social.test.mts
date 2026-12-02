@@ -552,7 +552,7 @@ test("a six-digit code sent to a UNH address verifies the person who typed it ba
   const kept = JSON.stringify(rowsOf(env, "codes"))
   expect(kept).not.toContain(code)
   expect(kept).not.toContain(token)
-  expect(await (await ana.call("verify", "ana.b@wildcats.unh.edu", code)).json()).toEqual({ verified: "ana.b@wildcats.unh.edu", joined: false, already: false })
+  expect(await (await ana.call("verify", "ana.b@wildcats.unh.edu", code)).json()).toEqual({ verified: "ana.b@wildcats.unh.edu", already: false })
   expect(await (await ana.call("me")).json()).toMatchObject({ verified: "ana.b@wildcats.unh.edu" })
   const pin = await made(ana, { visibility: "public" })
   const day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(pin.start)
@@ -638,7 +638,7 @@ test("a code verifies only the address it was sent to, so a code for the address
   expect(await (await ana.call("me")).json()).toMatchObject({ verified: "ana@unh.edu" })
 })
 
-test("a code typed back works on any device of the person who asked, and its link on any device, and two devices asking for one address never get in each other's way", async () => {
+test("a code typed back works on any device of the person who asked, and two people asking for one address never get in each other's way, nor join", async () => {
   const { device, sent } = worker()
   const [phone, laptop, library] = [device("phone"), device("laptop"), device("library")]
   // The phone and laptop are one person; the library computer another
@@ -654,28 +654,85 @@ test("a code typed back works on any device of the person who asked, and its lin
   // Typed on the laptop, linked to the phone, it verifies them both
   expect(await verified(laptop.call("verify", "pat@unh.edu", fromPhone.code))).toBe("pat@unh.edu")
   expect(await (await phone.call("me")).json()).toMatchObject({ verified: "pat@unh.edu" })
-  // The library's own code still works, and joins it to the person who holds the address
-  expect(await (await library.call("verify", "pat@unh.edu", fromLibrary.code)).json()).toEqual({ verified: "pat@unh.edu", joined: true, already: false })
-  const people = await Promise.all([phone, laptop, library].map(async who => (await (await who.call("me")).json() as { person: string }).person))
-  expect(new Set(people).size).toBe(1)
+  // The library's own code still works, and the address is its person's from then, but nothing else moves
+  expect(await (await library.call("verify", "pat@unh.edu", fromLibrary.code)).json()).toEqual({ verified: "pat@unh.edu", already: false })
+  expect(await (await library.call("me")).json()).toMatchObject({ person: library.id, verified: "pat@unh.edu" })
+  expect(await (await phone.call("me")).json()).toMatchObject({ person: phone.id, verified: null })
 })
 
-test("a code's link verifies whichever device opens it, once: on the device that asked, on another, and used, as already verified where it is", async () => {
+/** The person a device is now */
+const personOf = async (who: Device) =>
+  (await (await who.call("me")).json() as { person: string }).person
+
+test("a code's link verifies the device that asked for it, once", async () => {
   const { device, sent } = worker()
-  const [laptop, phone, other] = [device("laptop"), device("phone"), device("other")]
+  const laptop = device("laptop")
+  await laptop.call("sendCode", "pat@unh.edu")
+  const [{ token }] = sent.map(mailed)
+  expect(await (await laptop.call("verifyLink", "pat@unh.edu", token)).json()).toEqual({ verified: "pat@unh.edu", already: false })
+  expect(await (await laptop.call("me")).json()).toMatchObject({ verified: "pat@unh.edu" })
+  // Used, it's already verified where it was used
+  expect(await verified(laptop.call("verifyLink", "pat@unh.edu", token))).toBe("already pat@unh.edu")
+  expect(await verified(laptop.call("verifyLink", "pat@unh.edu", "0".repeat(32)))).toBe("No such link")
+  expect((await laptop.call("verifyLink", "pat@unh.edu", "not-a-token")).status).toBe(400)
+})
+
+test("a code's link verifies a device linked to the one that asked for it", async () => {
+  const { device, sent } = worker()
+  const [laptop, phone] = [device("laptop"), device("phone")]
+  const { code } = await (await laptop.call("linkCode")).json() as { code: string }
+  await phone.call("approve", code)
+  await laptop.call("sendCode", "pat@unh.edu")
+  const [{ token }] = sent.map(mailed)
+  expect(await verified(phone.call("verifyLink", "pat@unh.edu", token))).toBe("pat@unh.edu")
+  expect(await (await laptop.call("me")).json()).toMatchObject({ verified: "pat@unh.edu" })
+  expect(await personOf(laptop)).toBe(await personOf(phone))
+})
+
+test("a code's link forwarded to another person's device is refused there, joins nothing, and still works where it was asked for", async () => {
+  const { device, sent, env } = worker()
+  const [sender, victim] = [device("sender"), device("victim")]
+  // The sender verifies their own address, then asks for another link to it and forwards it
+  await sender.call("sendCode", "pat@unh.edu")
+  await sender.call("verify", "pat@unh.edu", mailed(sent[0]).code)
+  at(RESEND_AFTER)
+  await sender.call("sendCode", "pat@unh.edu")
+  const { token } = mailed(sent[1])
+  await send(victim, { "dining-hall": { value: "hoco", at: 1, by: "v" } })
+  expect(await verified(victim.call("verifyLink", "pat@unh.edu", token))).toBe("This link was sent from another device; send a code from this one")
+  expect(await personOf(victim)).toBe(victim.id)
+  expect(await (await victim.call("me")).json()).toMatchObject({ verified: null })
+  expect(await thingsOf(sender)).toEqual({})
+  // Nothing of the link was used, so it's the sender's still
+  expect(rowsOf(env, "codes").filter(({ spent }) => spent !== null)).toHaveLength(1)
+  expect(await verified(sender.call("verifyLink", "pat@unh.edu", token))).toBe("pat@unh.edu")
+})
+
+test("a code's link opened elsewhere on a device verified for the address is said to be, and changes nothing", async () => {
+  const { device, sent } = worker()
+  const [laptop, library] = [device("laptop"), device("library")]
+  await library.call("sendCode", "pat@unh.edu")
+  await library.call("verify", "pat@unh.edu", mailed(sent[0]).code)
+  await laptop.call("sendCode", "pat@unh.edu")
+  const { token } = mailed(sent[1])
+  expect(await verified(library.call("verifyLink", "pat@unh.edu", token))).toBe("already pat@unh.edu")
+  expect(await personOf(library)).toBe(library.id)
+  expect(await verified(laptop.call("verifyLink", "pat@unh.edu", token))).toBe("pat@unh.edu")
+  expect(await personOf(laptop)).toBe(laptop.id)
+})
+
+test("a code's link used once is used, and past its 15 minutes is expired, wherever it's opened", async () => {
+  const { device, sent } = worker()
+  const [laptop, other] = [device("laptop"), device("other")]
   await laptop.call("sendCode", "pat@unh.edu")
   at(RESEND_AFTER)
-  await laptop.call("sendCode", "pat@unh.edu")
-  const [first, second] = sent.map(mailed)
-  // Opened on the phone, which never asked, it verifies the phone
-  expect(await verified(phone.call("verifyLink", "pat@unh.edu", first.token))).toBe("pat@unh.edu")
-  // Used, it's already verified where it was used, and used anywhere else
-  expect(await verified(phone.call("verifyLink", "pat@unh.edu", first.token))).toBe("already pat@unh.edu")
-  expect(await verified(other.call("verifyLink", "pat@unh.edu", first.token))).toBe("That code was already used")
-  // The laptop's other code is its own still, and joins it to the phone
-  expect(await (await laptop.call("verifyLink", "pat@unh.edu", second.token)).json()).toEqual({ verified: "pat@unh.edu", joined: true, already: false })
-  expect(await verified(phone.call("verifyLink", "pat@unh.edu", "0".repeat(32)))).toBe("No such link")
-  expect((await phone.call("verifyLink", "pat@unh.edu", "not-a-token")).status).toBe(400)
+  await laptop.call("sendCode", "pat@wildcats.unh.edu")
+  const [used, late] = sent.map(mailed)
+  expect(await verified(laptop.call("verifyLink", "pat@unh.edu", used.token))).toBe("pat@unh.edu")
+  expect(await verified(other.call("verifyLink", "pat@unh.edu", used.token))).toBe("This link was sent from another device; send a code from this one")
+  at(RESEND_AFTER + CODE_TTL)
+  expect(await verified(laptop.call("verifyLink", "pat@wildcats.unh.edu", late.token))).toBe("That code expired; send a new one")
+  expect(await verified(other.call("verifyLink", "pat@wildcats.unh.edu", late.token))).toBe("This link was sent from another device; send a code from this one")
 })
 
 test("five wrong guesses spend a code, each told how many are left, a mistype costs one, and the link still works", async () => {
@@ -775,28 +832,42 @@ test("codes a day old are pruned nightly, the rest kept", async () => {
   expect(rowsOf(env, "codes").map(({ address }) => address)).toEqual(["bo@unh.edu"])
 })
 
-/** A step a person, or two, might take: asking for a code, waiting, typing one back right or wrong, or opening its link */
+/**
+ * A step a person, or two, might take: asking for a code, waiting, typing one back right or wrong, opening its link,
+ * or approving another device's link code
+ */
 const step = fc.oneof(
   fc.record({ kind: fc.constant("send" as const), by: fc.nat(2), to: fc.nat(1) }),
   fc.record({ kind: fc.constant("wait" as const), ms: fc.constantFrom(1_000, RESEND_AFTER, 5 * 60_000, CODE_TTL) }),
   fc.record({ kind: fc.constant("type" as const), by: fc.nat(2), to: fc.nat(1), of: fc.nat(12), mistyped: fc.boolean() }),
-  fc.record({ kind: fc.constant("open" as const), by: fc.nat(2), to: fc.nat(1), of: fc.nat(12) })
+  fc.record({ kind: fc.constant("open" as const), by: fc.nat(2), to: fc.nat(1), of: fc.nat(12) }),
+  fc.record({ kind: fc.constant("link" as const), by: fc.nat(2), of: fc.nat(2) })
 )
 
-test.prop([fc.array(step, { maxLength: 40 })], { numRuns: 60 })("whatever's asked, resent, changed, guessed, or opened, in any order, no code verifies an address it wasn't sent to, nothing verifies after its 15 minutes, a send verifies at most once, a typed code only on its asker's person, and the limits hold", async steps => {
+test.prop([fc.array(step, { maxLength: 40 })], { numRuns: 60 })("whatever's asked, resent, changed, guessed, opened, or linked, in any order, no code verifies an address it wasn't sent to, nothing verifies after its 15 minutes, a send verifies at most once, a code or its link only on its asker's person, no verification ever moves a device to another person, and the limits hold", async steps => {
   const { device, sent } = worker()
-  // The phone and laptop are one person, and the library computer another, until one joins the other by an address
+  // The phone and laptop are one person, and the library computer another, until one is linked to the other
   const devices = [device("phone"), device("laptop"), device("library")]
   const { code: shown } = await (await devices[1].call("linkCode")).json() as { code: string }
   await devices[0].call("approve", shown)
   const addresses = ["pat@unh.edu", "pat@wildcats.unh.edu"]
   const sends: { address: string, by: number, at: number, code: string, token: string, wrong: number, verified: number }[] = []
   const personOf = async (by: number) => (await (await devices[by].call("me")).json() as { person: string }).person
+  // Who each device is, which only approving a link code changes
+  const people = [devices[0].id, devices[0].id, devices[2].id]
   let now = 0
   for (const taken of steps) {
     at(now)
     if (taken.kind === "wait")
       now += taken.ms
+    else if (taken.kind === "link") {
+      const { code } = await (await devices[taken.of].call("linkCode")).json() as { code: string }
+      const answer = await devices[taken.by].call("approve", code)
+      const was = people[taken.of]
+      if (taken.by !== taken.of && was !== people[taken.by])
+        people.forEach((person, i) => people[i] = person === was ? people[taken.by] : person)
+      expect(answer.status).toBe(200)
+    }
     else if (taken.kind === "send") {
       const answer = await devices[taken.by].call("sendCode", addresses[taken.to])
       const mine = sends.filter(({ by, address }) => by === taken.by && address === addresses[taken.to])
@@ -822,9 +893,10 @@ test.prop([fc.array(step, { maxLength: 40 })], { numRuns: 60 })("whatever's aske
         if (typed)
           expect(of!.wrong).toBeLessThan(CODE_TRIES)
         of!.verified++
-        if (typed)
-          expect(await personOf(taken.by)).toBe(await personOf(of!.by))
+        expect(await personOf(taken.by)).toBe(await personOf(of!.by))
       }
+      if (!typed && of && answer.refused === "This link was sent from another device; send a code from this one")
+        expect(await personOf(taken.by)).not.toBe(await personOf(of.by))
       if (answer.verified && answer.already)
         expect(await (await devices[taken.by].call("me")).json()).toMatchObject({ verified: address })
       // A guess that's none of the guesser's person's codes counts against each of theirs still good
@@ -840,6 +912,7 @@ test.prop([fc.array(step, { maxLength: 40 })], { numRuns: 60 })("whatever's aske
               each.wrong++
       }
     }
+    expect(await Promise.all(devices.map((_, by) => personOf(by)))).toEqual(people)
   }
 })
 
@@ -1052,7 +1125,7 @@ test("a command sets the device's cookie, which alone gets its id and secret bac
   expect(await me.json()).toMatchObject({ person: bo.id })
 })
 
-test("linking keeps each key's newer write of the two people's, and a UNH address verified before gets a wiped device back", async () => {
+test("linking keeps each key's newer write of the two people's, and verifying a UNH address another device verified joins nothing", async () => {
   const { device, sent } = worker()
   const [phone, laptop] = [device("phone"), device("laptop")]
   await send(phone, { "parking-permit": { value: "commuter", at: 10, by: "p" }, "dining-hall": { value: "philbrook", at: 30, by: "p" } })
@@ -1063,17 +1136,17 @@ test("linking keeps each key's newer write of the two people's, and a UNH addres
   expect(Object.fromEntries(Object.entries(linked).map(([key, { value }]) => [key, value]))).toEqual({ "parking-permit": "resident", "dining-hall": "philbrook", "map-goals": [] })
   expect(await thingsOf(phone)).toEqual(linked)
 
-  // The phone verifies its address; then its storage and cookie are gone, and it's a new device
+  // The phone verifies its address; a new device verifying it too takes the address, and nothing else of anyone's
   await phone.call("sendCode", "pat@unh.edu")
   await phone.call("verify", "pat@unh.edu", sent.at(-1)!.subject.slice(0, 6))
   const fresh = device("fresh-phone")
-  expect(await thingsOf(fresh)).toEqual({})
   await fresh.call("sendCode", "pat@unh.edu")
-  const recovered = await fresh.call("verify", "pat@unh.edu", sent.at(-1)!.subject.slice(0, 6))
-  expect(await recovered.json()).toEqual({ verified: "pat@unh.edu", joined: true, already: false })
-  expect(await thingsOf(fresh)).toEqual(linked)
-  const people = await Promise.all([phone, laptop, fresh].map(async who => (await (await who.call("me")).json() as { person: string }).person))
-  expect(new Set(people).size).toBe(1)
+  const verifiedThere = await fresh.call("verify", "pat@unh.edu", sent.at(-1)!.subject.slice(0, 6))
+  expect(await verifiedThere.json()).toEqual({ verified: "pat@unh.edu", already: false })
+  expect(await thingsOf(fresh)).toEqual({})
+  expect(await thingsOf(phone)).toEqual(linked)
+  expect(await personOf(fresh)).toBe(fresh.id)
+  expect(await personOf(phone)).toBe(await personOf(laptop))
 })
 
 const during = fc.record({ by: fc.nat(2), key: fc.constantFrom<Key>("dining-hall", "parking-permit", "map-goals"), value: fc.integer() })

@@ -633,7 +633,7 @@ test("a code asked for again, whose first email came late, still verifies, and a
   await expect(page.getByText("Verified as")).toContainText("eli@unh.edu")
 })
 
-test("a code's link opened on the device that asked for it verifies at once, opened again says it's already verified, and opened on another device asks first", async ({ page, browser, fixture }) => {
+test("a code's link opened on the device that asked for it verifies at once, opened again says it's already verified, and opened on another device is refused and offers a code", async ({ page, browser, fixture }) => {
   test.slow()
   await openYou(page, fixture.origin)
   await page.getByLabel("UNH email").fill("fay@unh.edu")
@@ -643,14 +643,13 @@ test("a code's link opened on the device that asked for it verifies at once, ope
   const first = codeOf((await inbox()).at(-1)!)
   await page.goto(fixture.origin + first.link)
   await expect(page.getByText("Verified as")).toContainText("fay@unh.edu")
-  await expect(page.getByRole("button", { name: "Verify this device" })).toHaveCount(0)
   await shoot(page, "email-link-same-device")
   await page.goto(fixture.origin + first.link)
   await expect(notice(page)).toHaveText("Already verified.")
   await shoot(page, "email-link-again")
 
-  // A link another device asked for, opened on a laptop, asks before verifying the laptop, which joins the person who
-  // holds the address
+  // A link another device asked for, forwarded to a laptop, is refused there, which verifies and joins nothing, and is
+  // offered a code of its own for the address
   await fetch(`${worker!.origin}/__clock?by=31000`, { method: "POST" })
   const other = await stranger(browser)
   const laptop = await other.newPage()
@@ -663,14 +662,17 @@ test("a code's link opened on the device that asked for it verifies at once, ope
   await expect(asker.getByText("Code sent to fay@unh.edu")).toBeVisible()
   const second = codeOf((await inbox()).at(-1)!)
   await open(laptop, fixture.origin, second.link)
-  await expect(laptop.getByText("Verify fay@unh.edu on this device?")).toBeInViewport()
+  await expect(notice(laptop)).toHaveText("This link was sent from another device; send a code from this one")
+  await expect(laptop.getByLabel("UNH email")).toHaveValue("fay@unh.edu")
+  await expect(laptop.getByRole("button", { name: "Send code" })).toBeInViewport()
+  await expect(laptop.getByRole("button", { name: "Verify this device" })).toHaveCount(0)
+  await expect(laptop.getByText("Verified as")).toHaveCount(0)
   await shoot(laptop, "email-link-other-device")
-  await laptop.getByRole("button", { name: "Verify this device" }).click()
-  await expect(laptop.getByText("Verified as")).toContainText("fay@unh.edu")
-  await expect(notice(laptop)).toHaveText("Your things are back.")
-  // Used, it's no use on a device that isn't verified
+  await laptop.getByRole("button", { name: "Send code" }).click()
+  await expect(laptop.getByText("Code sent to fay@unh.edu")).toBeVisible()
+  // Left unused, the link still verifies the device that asked for it
   await asker.goto(fixture.origin + second.link)
-  await expect(notice(asker)).toHaveText("That code was already used")
+  await expect(asker.getByText("Verified as")).toContainText("fay@unh.edu")
   await other.close()
   await asking.close()
 })

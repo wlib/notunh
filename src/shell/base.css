@@ -579,14 +579,16 @@ a {
 }
 
 /* Remind me's one sheet (src/reminders/ui/Sheet.tsx): a modal at the screen's foot, as wide as a phone at most,
-   over a dimmed page, lifted above the keyboard where the map's sheet says how much it covers */
+   over a dimmed page, its content above the keyboard where the map's sheet says how much it covers, and its box on
+   down behind it, under what Safari floats see-through above the keys (src/map/index.css's .panel says why) */
 .remind-sheet {
-  inset: auto 0 var(--keyboard-inset, 0px);
+  inset: auto 0 0;
   inline-size: min(100%, 30rem);
   max-inline-size: none;
-  max-block-size: calc(100dvh - var(--keyboard-inset, 0px) - 2rem);
+  max-block-size: calc(100dvh - 2rem);
   margin: 0 auto;
-  padding: 0;
+  padding: 0 0 var(--keyboard-inset, 0px);
+  scroll-padding-block-end: var(--keyboard-inset, 0px);
   overflow: auto;
   overscroll-behavior: contain;
   border: none;

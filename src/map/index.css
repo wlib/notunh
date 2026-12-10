@@ -24,9 +24,10 @@ body {
   initial-value: 0px;
 }
 
+/* Inherited, as the body keeps its end and what it brings into sight clear of the keyboard, changing only as that moves */
 @property --keyboard {
   syntax: "<length>";
-  inherits: false;
+  inherits: true;
   initial-value: 0px;
 }
 
@@ -77,10 +78,12 @@ body {
   gap: var(--gap);
   --safe-top: env(safe-area-inset-top);
 
-  /* Its detent's height whatever it shows, about half the screen until the sheet sets it, and kept above the
-     keyboard; a page shorter than that leaves room under it rather than the sheet changing size from page to page */
-  block-size: var(--sheet-max, min(45cqb, 40rem));
-  margin-block-end: var(--keyboard);
+  /* Its detent's height whatever it shows, about half the screen until the sheet sets it; a page shorter than that
+     leaves room under it rather than the sheet changing size from page to page. It reaches down behind the keyboard
+     too, for what iOS draws see-through over the page there: from iOS 26, Safari's address bar and the keyboard's
+     toolbar float above the keys, left out of the visual viewport the sheet's detents stand on, so a sheet that
+     stopped at its floor would leave a gap of map between it and the keys */
+  block-size: calc(var(--sheet-max, min(45cqb, 40rem)) + var(--keyboard));
   translate: 0 var(--sheet-drop);
   overflow: hidden;
   border-radius: var(--radius-l) var(--radius-l) 0 0;
@@ -93,7 +96,9 @@ body {
   flex: 1 1 auto;
   min-block-size: 0;
   padding-inline: var(--inset);
-  padding-block-end: max(var(--inset), env(safe-area-inset-bottom));
+  /* Its end clear of the keyboard, and whatever's brought into sight kept above it, as the box goes on behind it */
+  padding-block-end: calc(max(var(--inset), env(safe-area-inset-bottom)) + var(--keyboard));
+  scroll-padding-block-end: var(--keyboard);
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;

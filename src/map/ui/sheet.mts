@@ -97,14 +97,14 @@ export const makeSheet = (panel: HTMLElement, grabber: HTMLElement, header: HTML
 
   /** px of the panel that show when lowered: its header, and the room below that clears the home indicator */
   const loweredExtent = () =>
-    header.offsetTop + header.offsetHeight + parseFloat(getComputedStyle(body).paddingBottom)
+    header.offsetTop + header.offsetHeight + parseFloat(getComputedStyle(body).paddingBottom) - keyboard
 
   /** Where the sheet's bottom edge sits, above the keyboard */
   const floor = () => app.getBoundingClientRect().bottom - keyboard
   /** How much of the sheet shows now, mid-motion included */
   const extentNow = () => floor() - panel.getBoundingClientRect().top
-  /** The box's height, to the fraction of a px that offsetHeight rounds away */
-  const box = () => panel.getBoundingClientRect().height
+  /** The box's height above the keyboard, which it reaches down behind, to the fraction of a px offsetHeight rounds */
+  const box = () => panel.getBoundingClientRect().height - keyboard
   /** How far the body can scroll */
   const maxScroll = () => Math.max(0, body.scrollHeight - body.clientHeight)
 
@@ -167,7 +167,8 @@ export const makeSheet = (panel: HTMLElement, grabber: HTMLElement, header: HTML
       return
     const { half, tall } = caps()
     const to = detent.peek()
-    const length = body.scrollHeight
+    // The content's length short of the room it keeps clear of the keyboard, which the box reaches down behind
+    const length = body.scrollHeight - keyboard
     const from = extentNow()
     const cap = extentAt(to, { half, tall })
     cover(cap)
@@ -292,7 +293,7 @@ export const makeSheet = (panel: HTMLElement, grabber: HTMLElement, header: HTML
     set("--sheet-drop", held.box - extent)
     // The content shows no further down than its end, scrolled no further than fills what shows of the body, and the
     // box being taller than that shows, the browser may hold it short of there, which the shift makes up
-    const visible = Math.min(scrollTop, Math.max(0, body.scrollHeight - (extent - body.offsetTop)))
+    const visible = Math.min(scrollTop, Math.max(0, body.scrollHeight - keyboard - (extent - body.offsetTop)))
     if (visible !== held.visible)
       body.scrollTop = held.visible = visible
     shiftTo(body.scrollTop - visible)

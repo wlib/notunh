@@ -115,13 +115,14 @@ export const assess = (m: Machine, now: number, history?: History): Assessment =
 
   if (m.status === "running") {
     const endAt = m.at + m.remaining * 1000
-    // A fresh countdown is the controller's own, and topping off pushes it out on its own
+    // A fresh countdown is the controller's own, and topping off pushes it out on its own. Once its end has passed
+    // with no word since, it should be finishing, which is ours to say, at the end it was given rather than now
     if (now - m.at < QUIET_RUNNING)
-      return { state: "running", basis: "reported", readyAt: Math.max(endAt, now) }
+      return { state: "running", basis: now < endAt ? "reported" : "inferred", readyAt: endAt }
     // Quiet past its end: it finished and the radio missed it, so it's done but still has someone's clothes in it
     if (now > endAt + QUIET_RUNNING)
       return { state: "done", basis: "inferred", readyAt: endAt, note: "probably done" }
-    return { state: "running", basis: "stale", readyAt: Math.max(endAt, now), note: `no update for ${Math.round((now - m.at) / 60_000)} min` }
+    return { state: "running", basis: "stale", readyAt: endAt, note: `no update for ${Math.round((now - m.at) / 60_000)} min` }
   }
 
   if (m.status === "done")

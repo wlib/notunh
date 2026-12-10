@@ -1,10 +1,11 @@
 import { test, expect } from "vitest"
 import fc from "fast-check"
 import { type Calendar, LETTERS } from "../../src/courses/calendar.mts"
-import { type Section, activeTerms, meetingKeys, occurrences, onDay, rmpUrl, standing, termOf } from "../../src/courses/course.mts"
+import { type Section, activeTerms, meetingKeys, meetingSpan, occurrences, onDay, rmpUrl, standing, termOf } from "../../src/courses/course.mts"
 import { createSchedule, dedupe } from "../../src/courses/rooms.mts"
-import { addDays, atClock, localDay, localMinutes, weekday } from "../../src/shared/time.mts"
+import { DAY, addDays, atClock, dayStart, localDay, localMinutes, weekday } from "../../src/shared/time.mts"
 import { aClock, aDay, calendar, fall, jterm, rawRows, spring } from "./fixtures.mts"
+import { aYearAndTerm, daysThrough } from "./generated.mts"
 
 const timed = fall.sections.filter(section => section.meetings.some(meeting => meeting.days))
 const aSection = fc.constantFrom(...timed)
@@ -91,9 +92,11 @@ test("what's scheduled at a place now is the brute-force answer with each physic
     const slow = onDay(fall, calendar, day).filter(event => event.place === place && event.start <= now && now < event.end).map(event => event.id).sort()
     const fast = schedule.now({ place }, now)
     expect(fast.flatMap(({ event, also }) => [event.id, ...also.map(section => event.id.replace(event.crn, section.crn))]).sort()).toEqual(slow)
+    // Each joined is cross-listed with, or of the course of, one joined before it
+    const isOne = (a: Section, b: Section) => a.crossListed.includes(b.crn) || b.crossListed.includes(a.crn) || `${a.subject} ${a.number}` === `${b.subject} ${b.number}`
     for (const { section, also } of fast)
-      for (const twin of also)
-        expect(section.crossListed.includes(twin.crn) || twin.crossListed.includes(section.crn)).toBe(true)
+      for (const [i, twin] of also.entries())
+        expect([section, ...also.slice(0, i)].some(joined => isOne(joined, twin))).toBe(true)
     // A room's own answer is the building's, narrowed to it
     for (const { meeting } of fast)
       expect(schedule.now({ room: meeting.where.toLowerCase() }, now).map(({ event }) => event.id))
@@ -119,7 +122,8 @@ test("cross-listed sections meeting together are one class: a kept class and eac
   expect(listed.length).toBeGreaterThan(20)
   const sample = listed.map(section => ({ section, meeting: section.meetings[0], also: [] as Section[] }))
   const kept = dedupe(sample)
-  const linked = (a: Section, b: Section) => a.crossListed.includes(b.crn) || b.crossListed.includes(a.crn)
+  // Cross-listed, or two sections of one course, which in one room at one time are one class
+  const linked = (a: Section, b: Section) => a.crossListed.includes(b.crn) || b.crossListed.includes(a.crn) || `${a.subject} ${a.number}` === `${b.subject} ${b.number}`
   const same = (a: typeof sample[number], b: typeof sample[number]) => a.meeting.where === b.meeting.where && a.meeting.start === b.meeting.start && a.meeting.end === b.meeting.end
   expect(kept.length).toBeLessThan(sample.length)
   expect(kept.reduce((n, { also }) => n + also.length, 0)).toBe(sample.length - kept.length)
@@ -135,7 +139,8 @@ test("cross-listed sections meeting together are one class: a kept class and eac
 test("a section's standing is the meeting under way and the next to start, whichever order the source lists its meetings in", () =>
   fc.assert(fc.property(aShuffledSection, aDay, aClock, ([section, order], day, time) => {
     const now = atClock(day, time)
-    const all = Array.from({ length: 21 }, (_, i) => occurrences(fall, section, calendar, addDays(day, i))).flat().sort((a, b) => a.start - b.start)
+    // However far off, through its last meeting
+    const all = daysThrough(day, meetingSpan(section).to).flatMap(on => occurrences(fall, section, calendar, on)).sort((a, b) => a.start - b.start)
     const { current, next } = standing(fall, section, calendar, now)
     expect(current?.id).toBe(all.find(event => event.start <= now && now < event.end)?.id)
     expect(next?.id).toBe(all.find(event => event.start > now)?.id)
@@ -168,21 +173,28 @@ test("CS 518 (01) meets in N343 on Tuesday and Thursday and in N113 on Friday, a
   expect(new Set(section.meetings.map(meeting => meeting.where)).size).toBe(2)
 })
 
-test("the live terms at an instant are those running or starting within two weeks: fall alone in October, and through its finals beside J-Term in December, J-Term and spring overlapping in January", () => {
+test("the live terms at an instant are those not over that have begun or whose registration has opened: fall alone in October, J-Term from its registration, spring from its, and fall through its finals beside them", () => {
   const terms = [fall, jterm, spring]
-  const live = (day: string) => activeTerms(terms, atClock(day, "12:00")).map(term => term.code)
-  expect(live("2026-10-26")).toEqual(["202610"])
+  const live = (day: string) => activeTerms(terms, atClock(day, "12:00"), calendar).map(term => term.code)
+  // The calendar's first "registration begins" of each, whoever it's for
+  expect(calendar.terms[jterm.code].opens).toBe("2026-10-26")
+  expect(calendar.terms[spring.code].opens).toBe("2026-11-16")
+  expect(live("2026-10-25")).toEqual(["202610"])
+  expect(live("2026-10-26")).toEqual(["202610", "202630"])
+  expect(live("2026-11-16")).toEqual(["202610", "202630", "202650"])
   // A term runs through its finals, a week past its last class, so its sections and finals are there in finals week
   expect(fall.to).toBe(calendar.terms[fall.code].finals![1])
   expect(fall.to > calendar.terms[fall.code].end!).toBe(true)
-  expect(live(fall.to)).toEqual(["202610", "202630"])
-  expect(live(addDays(fall.to, 1))).toEqual(["202630"])
-  expect(live("2027-01-20")).toEqual(["202630", "202650"])
+  expect(live(fall.to)).toEqual(["202610", "202630", "202650"])
+  expect(live(addDays(fall.to, 1))).toEqual(["202630", "202650"])
   expect(live("2027-03-01")).toEqual(["202650"])
-  // A term is live from `lead` days before it starts through its last day, never outside
-  fc.assert(fc.property(fc.integer({ min: -60, max: 200 }), fc.integer({ min: 0, max: 30 }), (offset, lead) => {
+  // Where the calendar doesn't say when its registration opens, a term listed is live till it's over
+  expect(activeTerms(terms, atClock("2026-09-01", "12:00")).map(term => term.code)).toEqual(["202610", "202630", "202650"])
+  // A term is live from its registration's opening, or its first day if that's sooner, through its last day, never outside
+  fc.assert(fc.property(fc.integer({ min: -200, max: 200 }), fc.integer({ min: -30, max: 150 }), (offset, lead) => {
     const day = addDays(fall.from, offset)
-    expect(activeTerms([fall], atClock(day, "12:00"), lead).length).toBe(offset >= -lead && day <= fall.to ? 1 : 0)
+    const opened = { terms: { [fall.code]: { ...calendar.terms[fall.code], opens: addDays(fall.from, -lead) } } }
+    expect(activeTerms([fall], atClock(day, "12:00"), opened).length).toBe(offset >= Math.min(0, -lead) && day <= fall.to ? 1 : 0)
   }))
 })
 
@@ -215,3 +227,54 @@ test("any name round-trips through its RateMyProfessors link, which never leaves
     expect(url.searchParams.get("q")).toBe(name)
   }))
 )
+
+/** A section's every dated meeting from a day through a term's last, soonest first, found a day at a time */
+const meetingsFrom = (term: Parameters<typeof occurrences>[0] & { to: string }, section: Section, calendar: Calendar, from: string) =>
+  daysThrough(from, term.to).flatMap(day => occurrences(term, section, calendar, day))
+
+/** A made year, one of its terms but the first, one of that term's sections, and how far through some span an instant is */
+const aSectionToCome = aYearAndTerm(1).chain(([year, i]) =>
+  fc.tuple(fc.constant(year), fc.constant(year.terms[i]), fc.constantFrom(...year.terms[i].sections), fc.double({ min: 0, max: 0.999, noNaN: true })))
+
+test("[CRS-03] a section of a term that hasn't begun has a next meeting, its first, however far off the term is", () =>
+  fc.assert(fc.property(aSectionToCome, ([{ calendar }, term, section, through]) => {
+    // Any instant from when the term's registration opens to its first day
+    const now = dayStart(term.opens) + Math.floor((dayStart(term.start) - dayStart(term.opens)) * through)
+    const [first] = meetingsFrom(term, section, calendar, term.start)
+    expect(first.start).toBeGreaterThan(now)
+    const { current, next } = standing(term, section, calendar, now)
+    expect(current).toBeUndefined()
+    expect(next?.id).toBe(first.id)
+  }))
+)
+
+test("a section of a term that begins within three weeks has a next meeting, its first", () =>
+  fc.assert(fc.property(aSectionToCome, ([{ calendar }, term, section, through]) => {
+    const [first] = meetingsFrom(term, section, calendar, term.start)
+    // Within the three weeks before its first meeting, less a day for the hour a clock change takes
+    const now = first.start - 1 - Math.floor(19 * DAY * through)
+    expect(standing(term, section, calendar, now).next?.id).toBe(first.id)
+  }))
+)
+
+test("[G-06] a recess is skipped: during it a section's next meeting is its first after it, never on a day without classes", () =>
+  fc.assert(fc.property(aSectionToCome, fc.integer({ min: 0, max: 4 }), aClock, ([{ calendar }, term, section], into, time) => {
+    const now = atClock(term.recess[into], time)
+    const { current, next } = standing(term, section, calendar, now)
+    expect(current).toBeUndefined()
+    expect(next).toBeDefined()
+    expect(localDay(next!.start) > term.recess[4]).toBe(true)
+    expect(calendar.noClass).not.toContain(localDay(next!.start))
+    expect(next!.id).toBe(meetingsFrom(term, section, calendar, term.recess[into]).find(event => event.start > now)?.id)
+  }))
+)
+
+test("no class meets on a UNH holiday, nor on any day the calendar says has no classes, in any term", () => {
+  for (const term of [fall, jterm, spring])
+    for (const day of new Set([...calendar.holidays, ...calendar.noClass]))
+      expect(onDay(term, calendar, day)).toEqual([])
+  fc.assert(fc.property(aSectionToCome, ([{ calendar }, term, section]) => {
+    for (const day of calendar.noClass)
+      expect(occurrences(term, section, calendar, day)).toEqual([])
+  }))
+})

@@ -9,7 +9,7 @@
 
 import type { Thing, WithContext } from "schema-dts"
 import { type Preview, describe } from "../social/preview.mts"
-import { NAME, scriptJson } from "./pages.mts"
+import { scriptJson, titled } from "./pages.mts"
 
 /** A row of a part's list: its words, where it links, and what else to say beside it */
 export type Item = { text: string, href?: string, detail?: string }
@@ -28,13 +28,20 @@ export type Head = { title: string, description: string, url: string, image: str
  * the preview is, with what its title adds to say it's of UNH, unless the title has it
  */
 export const headOf = (preview: Preview, url: string, image: string, { title, context, data = [], isListed = true }: { title?: string, context?: string, data?: WithContext<Thing>[], isListed?: boolean } = {}): Head => ({
-  title:       title ?? [preview.title, context && !preview.title.includes("UNH") ? context : "", NAME].filter(Boolean).join(" · "),
+  title:       title ?? titled(preview.title, context),
   description: describe(preview),
   url,
   image,
   data,
   isListed
 })
+
+/**
+ * Structured data as readers take it: one block per thing, each with its own context, since some read a block's
+ * "@context" as a string and throw on a list of things
+ */
+export const StructuredData = ({ data }: { data: readonly WithContext<Thing>[] }) =>
+  data.map(thing => <script type="application/ld+json">{scriptJson(thing)}</script>)
 
 /** Kept out of search engines' results, in a page's head */
 const NOINDEX = <meta name="robots" content="noindex" />
@@ -44,9 +51,9 @@ const Meta = ({ attribute, name, content }: { attribute: string, name: string, c
   <meta {...{ [attribute]: name } as {}} content={content} />
 
 /**
- * A built page's HTML with another head's words in place of its own: its title, every meta that previews and search
- * engines read that the page has, its canonical address and its structured data, kept out of search where it's not
- * to be listed, with nothing else changed
+ * A built page's HTML with another head's words in place of its own: its title and every meta that previews and search
+ * engines read that the page has, then its canonical address and its structured data in place of any it had, kept out
+ * of search where it's not to be listed, with nothing else changed
  */
 export const withHead = (html: string, { title, description, url, image, data, isListed }: Head) => {
   const alt = `${title}: ${description}`
@@ -59,21 +66,20 @@ export const withHead = (html: string, { title, description, url, image, data, i
     ["og:image:alt", alt], ["twitter:image:alt", alt]
   ])
   const [head, ...body] = html.split("</head>")
-  return [
+  const headed = [
     head
       .replace(/<title>[^<]*<\/title>/, () => `${<title>{title}</title>}`)
       .replace(/<meta (name|property)="([^"]+)" content="[^"]*">/g, (tag, attribute: string, name: string) => named.has(name) ? `${<Meta attribute={attribute} name={name} content={named.get(name)!} />}` : tag)
-      .replace(/<link rel="canonical" href="[^"]*">/, () => `${<link rel="canonical" href={url} />}`)
-      // scriptJson escapes every "<", so the script's JSON holds none
-      .replace(/<script type="application\/ld\+json">[^<]*<\/script>/, () => data.length ? `${<script type="application/ld+json">{scriptJson(data)}</script>}` : "")
-      + (isListed ? "" : `${NOINDEX}`),
+      // scriptJson escapes every "<", so no script's JSON holds one
+      .replace(/<link rel="canonical" href="[^"]*">|<script type="application\/ld\+json">[^<]*<\/script>/g, ""),
     ...body
-  ].join("</head>")
+  ].join("</head>").replace("</head>", () => `${<link rel="canonical" href={url} />}${<StructuredData data={data} />}</head>`)
+  return isListed ? headed : unlisted(headed)
 }
 
-/** A built page's HTML kept out of search, as a page of nothing there is is */
+/** A built page's HTML kept out of search, as a page of nothing there is is, once however often it's said */
 export const unlisted = (html: string) =>
-  html.replace("</head>", `${NOINDEX}</head>`)
+  html.split("</head>")[0].includes(`${NOINDEX}`) ? html : html.replace("</head>", `${NOINDEX}</head>`)
 
 /** Where a link may go: a path on the site, or a page over http(s), else nowhere */
 export const safeHref = (href: string | undefined) =>

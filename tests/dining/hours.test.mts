@@ -1,11 +1,14 @@
 import { test, expect } from "vitest"
 import fc from "fast-check"
 import { hallHours, nutrisliceHours, parseUnhHours, type NutrisliceSchool, type UnhDay } from "../../scripts/dining/hours.mts"
-import { spansOn, status, type WallTime } from "../../src/dining/hours.mts"
-import { addDays } from "../../src/shared/time.mts"
+import { type HasMenu, spansOn, status, type WallTime } from "../../src/dining/hours.mts"
+import { type Day, addDays } from "../../src/shared/time.mts"
 import type { Hours, Span } from "../../src/dining/menus.mts"
 
 const DAY = 1440
+
+/** Menus every day, so a hall's usual hours hold every day */
+const EVERY_DAY: HasMenu = () => true
 const LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 const NOTES = ["Early Close - U-Day", "Brunch only", "Thanksgiving Break"]
 
@@ -116,6 +119,23 @@ test("the halls' pages as UNH writes them", () => {
   expect(parseUnhHours(item("Sun - Sat", hours("11:00 am-12:00 am")))).toEqual(Array(7).fill({ spans: [[660, 1440]] }))
 })
 
+test("[G-76] the halls' usual weeks, as UNH's pages give them: Holloway from 8 at weekends and 7:15 on weekdays, till 9, and Philbrook shut at weekends", () => {
+  const item = (label: string, part: string) =>
+    `<div class="office-hours__item"><div class="office-hours__item-label" style="width: 6.05em;">${label}: </div>` +
+    `<div class="office-hours__item-slots"><div class="office-hours__item-slot office-hours__item-full">${part}</div></div></div>`
+  const hours = (text: string) => `<div class="office-hours__item-hours">${text}</div>`
+  const closed = `<div class="office-hours__item-comment">Closed</div>`
+  const holloway  = parseUnhHours(item("Sun", hours("8:00 am-9:00 pm")) + item("Mon - Fri", hours("7:15 am-9:00 pm")) + item("Sat", hours("8:00 am-9:00 pm")))!
+  const philbrook = parseUnhHours(item("Sun", closed) + item("Mon - Fri", hours("7:15 am-9:00 pm")) + item("Sat", closed))!
+  // Monday first
+  expect(holloway.map(({ spans }) => spans)).toEqual([...Array(5).fill([[435, 1260]]), [[480, 1260]], [[480, 1260]]])
+  expect(philbrook.map(({ spans }) => spans)).toEqual([...Array(5).fill([[435, 1260]]), [], []])
+  // And as hours, a Saturday noon finds Holloway open till 9 and Philbrook shut till Monday at 7:15
+  const saturday = { day: "2026-10-10", minute: 720 }
+  expect(status(hallHours(holloway, undefined, saturday.day)!, saturday, EVERY_DAY)).toEqual({ isOpen: true, closes: { day: saturday.day, minute: 1260 } })
+  expect(status(hallHours(philbrook, undefined, saturday.day)!, saturday, EVERY_DAY)).toEqual({ isOpen: false, opens: { day: "2026-10-12", minute: 435 } })
+})
+
 const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const
 
 test("a Nutrislice school's week, with closing at or before opening the next morning, reads back", () =>
@@ -167,7 +187,7 @@ const hours: fc.Arbitrary<Hours> = fc.tuple(week, fc.option(fc.tuple(fc.constant
 const hoursAndNow = fc.tuple(hours, fc.constantFrom(...DAYS.slice(1, 7)), fc.integer({ min: 0, max: DAY - 1 }))
   .chain(([hours, day, minute]) => {
     const edges = [-1, 0]
-      .flatMap(offset => spansOn(hours, addDays(day, offset)).flat().map(edge => edge + offset * DAY))
+      .flatMap(offset => spansOn(hours, addDays(day, offset), EVERY_DAY)!.flat().map(edge => edge + offset * DAY))
       .filter(edge => edge >= 0 && edge < DAY)
     return fc.oneof(fc.constant(minute), fc.constantFrom(minute, ...edges))
       .map(minute => [hours, { day, minute }] as const)
@@ -180,7 +200,7 @@ const minutesFrom = (now: WallTime, { day, minute }: WallTime) =>
 /** The week and a day either side as it is from now's midnight: each day's spans, yesterday's included, in minutes from it */
 const spansFrom = (hours: Hours, now: WallTime) =>
   [-2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8].flatMap(offset =>
-    spansOn(hours, addDays(now.day, offset)).map(([open, close]): Span => [open + offset * DAY, close + offset * DAY])
+    spansOn(hours, addDays(now.day, offset), EVERY_DAY)!.map(([open, close]): Span => [open + offset * DAY, close + offset * DAY])
   )
 
 /** Whether any span covers a minute from now's midnight, the slow way */
@@ -189,7 +209,7 @@ const isOpenAt = (spans: Span[], minute: number) =>
 
 test("a hall is open until it closes, and closed until it opens, or for a week when it doesn't", () =>
   fc.assert(fc.property(hoursAndNow, ([hours, now]) => {
-    const found = status(hours, now)
+    const found = status(hours, now, EVERY_DAY)!
     const until = found.isOpen ? minutesFrom(now, found.closes) : found.opens ? minutesFrom(now, found.opens) : now.minute + 7 * DAY
     expect(until).toBeGreaterThan(now.minute)
     // Whether it's open changes only where a span opens or closes, so now and each edge before until say it all
@@ -205,15 +225,47 @@ test("a hall is open until it closes, and closed until it opens, or for a week w
 test("Philbrook on a Friday night, and a hall open past midnight", () => {
   const philbrook: Hours = { week: [...Array(5).fill([[435, 1260]]), [], []] }
   // 2026-10-02 is a Friday
-  expect(status(philbrook, { day: "2026-10-02", minute: 20 * 60 })).toEqual({ isOpen: true, closes: { day: "2026-10-02", minute: 1260 } })
-  expect(status(philbrook, { day: "2026-10-02", minute: 21 * 60 })).toEqual({ isOpen: false, opens: { day: "2026-10-05", minute: 435 } })
-  expect(status(philbrook, { day: "2026-10-03", minute: 0 })).toEqual({ isOpen: false, opens: { day: "2026-10-05", minute: 435 } })
+  expect(status(philbrook, { day: "2026-10-02", minute: 20 * 60 }, EVERY_DAY)).toEqual({ isOpen: true, closes: { day: "2026-10-02", minute: 1260 } })
+  expect(status(philbrook, { day: "2026-10-02", minute: 21 * 60 }, EVERY_DAY)).toEqual({ isOpen: false, opens: { day: "2026-10-05", minute: 435 } })
+  expect(status(philbrook, { day: "2026-10-03", minute: 0 }, EVERY_DAY)).toEqual({ isOpen: false, opens: { day: "2026-10-05", minute: 435 } })
 
   const late: Hours = { week: [[[435, 1260]], [], [], [], [], [], [[660, 1560]]] }
-  expect(status(late, { day: "2026-10-05", minute: 60 })).toEqual({ isOpen: true, closes: { day: "2026-10-05", minute: 120 } })
-  expect(status(late, { day: "2026-10-05", minute: 120 })).toEqual({ isOpen: false, opens: { day: "2026-10-05", minute: 435 } })
+  expect(status(late, { day: "2026-10-05", minute: 60 }, EVERY_DAY)).toEqual({ isOpen: true, closes: { day: "2026-10-05", minute: 120 } })
+  expect(status(late, { day: "2026-10-05", minute: 120 }, EVERY_DAY)).toEqual({ isOpen: false, opens: { day: "2026-10-05", minute: 435 } })
   // Open to midnight then from midnight is open straight through
-  expect(status({ week: [[[0, 600]], [], [], [], [], [], [[1200, 1440]]] }, { day: "2026-10-04", minute: 1300 }))
+  expect(status({ week: [[[0, 600]], [], [], [], [], [], [[1200, 1440]]] }, { day: "2026-10-04", minute: 1300 }, EVERY_DAY))
     .toEqual({ isOpen: true, closes: { day: "2026-10-05", minute: 600 } })
-  expect(status({ week: Array(7).fill([]) }, { day: "2026-10-05", minute: 0 })).toEqual({ isOpen: false })
+  expect(status({ week: Array(7).fill([]) }, { day: "2026-10-05", minute: 0 }, EVERY_DAY)).toEqual({ isOpen: false })
+})
+
+// Some of the fortnight's days with a menu, or none
+const someMenus = fc.subarray(DAYS).map((days): HasMenu => day => days.includes(day))
+
+test("on a day with neither a menu nor one-off hours, a hall's hours aren't known, and nothing said reaches past one", () =>
+  fc.assert(fc.property(hours, someMenus, fc.constantFrom(...DAYS.slice(1, 7)), fc.integer({ min: 0, max: DAY - 1 }), (hours, hasMenu, day, minute) => {
+    const isKnown = (on: Day) => spansOn(hours, on, hasMenu) !== undefined
+    for (const each of DAYS)
+      expect(isKnown(each)).toBe(hasMenu(each) || hours.special?.[each] !== undefined)
+    const found = status(hours, { day, minute }, hasMenu)
+    // Not known today, a hall is open only on yesterday's hours run past midnight, and otherwise nothing is said
+    if (!isKnown(day))
+      expect(found === undefined || found.isOpen).toBe(true)
+    // The day it opens, and every day to it, are known
+    if (found && !found.isOpen && found.opens)
+      for (let each = day; each <= found.opens.day; each = addDays(each, 1))
+        expect(isKnown(each), each).toBe(true)
+  }))
+)
+
+test("Christmas with no menu says nothing of a hall, a day it's closed for says so, and its usual hours hold on a day with a menu", () => {
+  const holloway: Hours = { week: [...Array(5).fill([[435, 1260]]), [[480, 1260]], [[480, 1260]]] }
+  const menus = new Set(["2026-12-23", "2026-12-24"])
+  const hasMenu: HasMenu = day => menus.has(day)
+  expect(spansOn(holloway, "2026-12-25", hasMenu)).toBeUndefined()
+  expect(status(holloway, { day: "2026-12-25", minute: 720 }, hasMenu)).toBeUndefined()
+  // Closed the evening before, with nothing known of the next day
+  expect(status(holloway, { day: "2026-12-24", minute: 1300 }, hasMenu)).toEqual({ isOpen: false })
+  expect(status(holloway, { day: "2026-12-23", minute: 1300 }, hasMenu)).toEqual({ isOpen: false, opens: { day: "2026-12-24", minute: 435 } })
+  const closed = { ...holloway, special: { "2026-12-25": { spans: [], note: "Christmas" } } }
+  expect(status(closed, { day: "2026-12-25", minute: 720 }, hasMenu)).toEqual({ isOpen: false })
 })

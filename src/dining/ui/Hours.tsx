@@ -4,14 +4,15 @@
 
 import { index, hall, day, now, hallStatus, hallName } from "../state.mts"
 import type { Span } from "../menus.mts"
-import { MINUTES_A_DAY, spansOn, wallDate, type WallTime } from "../hours.mts"
-import { addDays, type Day as CalendarDay } from "../../shared/time.mts"
+import { MINUTES_A_DAY, menuDays, spansOn, wallDate } from "../hours.mts"
+import type { Day as CalendarDay } from "../../shared/time.mts"
 import { segmentOf, slug } from "../../shared/slug.mts"
-import { ClockRange, ClockTime, Day, relativeDay } from "../../shell/intl.tsx"
+import { ClockRange } from "../../shell/intl.tsx"
+import { Opens, WallClock } from "./common.tsx"
 
 const HOURS_PAGE = "https://www.unh.edu/dining/about/hours-operation"
 
-/** Lit when the hall is open now */
+/** Lit when the hall is open now, and not there at all where its hours now aren't known */
 export const OpenDot = ({ id }: { id: string }) =>
   () => {
     const status = hallStatus.value[id]
@@ -24,26 +25,11 @@ export const OpenDot = ({ id }: { id: string }) =>
       />
   }
 
-const Time = ({ at }: { at: WallTime }) =>
-  <ClockTime at={wallDate(at)} timeZone="UTC" />
-
 /** Like "7:15 AM – 9:00 PM", with a range running past midnight as two times, since together they'd get dates */
 const Range = ({ day, span: [open, close] }: { day: CalendarDay, span: Span }) =>
   close > MINUTES_A_DAY
-    ? <><Time at={{ day, minute: open }} /> – <Time at={{ day, minute: close }} /></>
+    ? <><WallClock at={{ day, minute: open }} /> – <WallClock at={{ day, minute: close }} /></>
     : <ClockRange from={wallDate({ day, minute: open })} to={wallDate({ day, minute: close })} timeZone="UTC" />
-
-/** When a closed hall opens next, like "5:00 PM", "tomorrow 8:00 AM", or "Mon 7:15 AM" */
-const Opens = ({ at }: { at: WallTime }) =>
-  <>
-    {at.day === now.value.day
-      ? ""
-      : at.day === addDays(now.value.day, 1)
-        ? `${relativeDay(1).toLocaleLowerCase()} `
-        : <><Day of={at.day} weekday="short" />{" "}</>
-    }
-    <Time at={at} />
-  </>
 
 export const HallHours = () =>
   () => {
@@ -52,19 +38,23 @@ export const HallHours = () =>
       return null
 
     const special = hours.special?.[day.value]
-    const spans = spansOn(hours, day.value)
+    const spans = spansOn(hours, day.value, menuDays(index.value, hall.value))
     const status = hallStatus.value[hall.value]
+    // How the hall stands now says the most of today, and of the day it next opens, which is shown once it's closed
+    const isNow = day.value === now.value.day || (status?.isOpen === false && status.opens?.day === day.value)
 
     return (
       <p class="hall-hours">
         <span>
-          {day.value === now.value.day
+          {isNow && status
             ? status.isOpen
-              ? <><strong class="live">Open</strong> until <Time at={status.closes} /></>
-              : <><strong>Closed</strong>{status.opens && <> · opens <Opens at={status.opens} /></>}</>
-            : spans.length
-              ? <>Hours {spans.map((span, i) => <>{i > 0 && ", "}<Range day={day.value} span={span} /></>)}</>
-              : <strong>Closed all day</strong>
+              ? <><strong class="live">Open</strong> until <WallClock at={status.closes} /></>
+              : <><strong>Closed</strong>{status.opens && <> · opens <Opens at={status.opens} from={now.value.day} /></>}</>
+            : !spans
+              ? <>No menu posted; hours may differ</>
+              : spans.length
+                ? <>Hours {spans.map((span, i) => <>{i > 0 && ", "}<Range day={day.value} span={span} /></>)}</>
+                : <strong>Closed all day</strong>
           }
           {special && <span class="muted"> · {special.note}</span>}
         </span>

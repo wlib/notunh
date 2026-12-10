@@ -10,6 +10,7 @@ import { type Read, r } from "bruh/reactive"
 import { type Event, isOn, whereOf } from "../../social/event.mts"
 import { INTERESTS, type Interest, type Join, type Listing } from "../../social/series.mts"
 import { calendarPath } from "../../social/calendar.mts"
+import { findByName } from "../../places/search.mts"
 import { localDay, localMinutes, weekday } from "../../shared/time.mts"
 import { ClockTime, Count, Counted, Day, Weekdays } from "../../shell/intl.tsx"
 import { state } from "../state/map.mts"
@@ -37,7 +38,7 @@ export const ActivityRow = ({ listing, next = listing.sessions[0] }: { listing: 
 
 /** Under an event's facts, the activity it's a session of, which its own page follows */
 export const PartOf = ({ event }: { event: Event }) =>
-  r(() => {
+  () => {
     const listing = state.activityOf(event)
     return listing && (
       <div class="lines part-of">
@@ -46,10 +47,10 @@ export const PartOf = ({ event }: { event: Event }) =>
         </LinkLine>
       </div>
     )
-  })
+  }
 
 export const ActivityView = ({ id }: { id: string }) =>
-  r(() => {
+  () => {
     const listing = state.listingOf(id)
     if (!listing)
       return <><Head title="No such activity" /><p class="muted">It may have stopped meeting.</p></>
@@ -79,7 +80,7 @@ export const ActivityView = ({ id }: { id: string }) =>
       </div>
       <p class="view-facts muted">{r(() => following.value ? "Its next session stays in Yours." : "Following keeps its next session in Yours. A star saves one session alone.")}</p>
       {listing.sessions.length > 0 && <>
-        <h3 class="eyebrow">Next sessions</h3>
+        <h2 class="eyebrow">Next sessions</h2>
         <ul class="rows">{listing.sessions.slice(0, 5).map(event => <EventRow event={event} day="" />)}</ul>
         <div class="lines">
           <div class="line">
@@ -89,33 +90,34 @@ export const ActivityView = ({ id }: { id: string }) =>
         </div>
       </>}
     </>
-  })
+  }
 
 /** What meets at a place every week, each once */
 export const SeriesHere = ({ name }: { name: string }) =>
-  r(() => {
+  () => {
     const here = state.listings.value.filter(listing => listing.place === name && listing.sessions.length)
     return here.length > 0 && <>
-      <h3 class="eyebrow">Every week here</h3>
+      <h2 class="eyebrow">Every week here</h2>
       <ul class="rows">{here.map(listing => <ActivityRow listing={listing} />)}</ul>
     </>
-  })
+  }
 
 /** How many activities search lists */
 const FOUND = 5
 
-/** Search's clubs and activities: those whose name has every word typed, each once, those meeting first */
-export const SeriesResults = ({ query }: { query: Read<string> }) =>
-  r(() => {
-    const words = query.value.trim().toLocaleLowerCase().split(/\s+/).filter(word => word.length > 1)
-    if (!words.length)
-      return null
-    const found = state.listings.value
-      .filter(({ name }) => words.every(word => name.toLocaleLowerCase().includes(word)))
+/** The clubs and activities found by what's typed in their names, a typo or an apostrophe aside, each once, those meeting first */
+export const seriesFound = (typed: string) =>
+  typed.trim().length < 2 ? [] :
+    findByName(state.listings.value, ({ name }) => [name], typed)
       .sort((a, b) => +!a.sessions.length - +!b.sessions.length)
       .slice(0, FOUND)
+
+/** Search's clubs and activities, as found */
+export const SeriesResults = ({ query }: { query: Read<string> }) =>
+  () => {
+    const found = seriesFound(query.value)
     return found.length > 0 && <Group label="Clubs & activities">{found.map(listing => <ActivityRow listing={listing} />)}</Group>
-  })
+  }
 
 /** Parts of a day, by the minute after midnight they start at, for "Could I go this evening?" */
 const PARTS = { morning: [0, 12 * 60], afternoon: [12 * 60, 17 * 60], evening: [17 * 60, 24 * 60] } as const
@@ -155,14 +157,14 @@ export const ExploreView = () => {
     </select>
   return (
     <>
-      <Head title="Clubs & activities" poster={r(() => <Counted value={state.listings.value.filter(listing => listing.sessions.length).length} one="activity meeting" other="activities meeting" />)} />
+      <Head title="Clubs & activities" poster={() => <Counted value={state.listings.value.filter(listing => listing.sessions.length).length} one="activity meeting" other="activities meeting" />} />
       <div class="chips filters" role="group" aria-label="Could I go?">
         <FilterChip label="Meets today" isOn={() => filters.value.today} toggle={() => set({ today: !filters.peek().today })} />
         <FilterChip label="Drop-in" isOn={() => filters.value.dropIn} toggle={() => set({ dropIn: !filters.peek().dropIn })} />
         {day}
         {part}
       </div>
-      {r(() => {
+      {() => {
         const now = nowMs()
         const chosen = filters.value
         const listings = state.listings.value
@@ -205,7 +207,7 @@ export const ExploreView = () => {
             })}
           <p class="view-foot muted">From Wildcat Link's clubs, Campus Rec, UNH Club Sports and UNH's own pages.</p>
         </>
-      })}
+      }}
     </>
   )
 }

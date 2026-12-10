@@ -152,11 +152,11 @@ export const worker = (network: Network, windows: Window[] = [], { isFull = () =
     return { pending, get done() { return settled(pending) } }
   }
   /** What the worker answers for a request, what it goes on to do behind it, and once it's done with it all */
-  const request = (path: string, mode = "no-cors", cache: RequestCache = "default", clientId?: string) => {
+  const request = (path: string, mode = "no-cors", cache: RequestCache = "default", clientId?: string, destination: RequestDestination = "") => {
     let response: Promise<Response> | undefined
     const waits: Promise<unknown>[] = []
     listeners.get("fetch")!({
-      request: { url: path.startsWith("/") ? ORIGIN + path : path, method: "GET", mode, cache },
+      request: { url: path.startsWith("/") ? ORIGIN + path : path, method: "GET", mode, cache, destination },
       clientId,
       respondWith: (answer: Promise<Response>) => response = answer,
       waitUntil: (wait: Promise<unknown>) => void waits.push(wait)

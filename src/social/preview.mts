@@ -126,25 +126,25 @@ export const personPreview = (person: Pick<Person, "name" | "teaching">): Previe
   lines: [`Teaches ${listed([...new Set(person.teaching.map(({ section }) => courseOf(section)))])}`, [...new Set(person.teaching.map(({ term }) => term.name))].join(", ")]
 })
 
-/** A room's: its building, and the courses meeting there in the terms given, or none for a room none meets in */
-export const roomPreview = (where: string, terms: readonly Pick<Term, "sections">[], isRoom: (written: string) => boolean): Preview | undefined => {
+/**
+ * A room's, named as its page heads it (src/map/ui/Rooms.tsx): a space anyone can book by the space's own name, its kind
+ * and where it is, else by the registrar's, in its building, with the courses meeting there in the terms given and how
+ * many it holds, or none for a room that's neither: "Study room · Dimond Library"
+ */
+export const roomPreview = (where: string, terms: readonly Pick<Term, "sections">[], isRoom: (written: string) => boolean, space?: Pick<Space, "where" | "place" | "source" | "isStudy" | "capacity">): Preview | undefined => {
   const meetings = terms.flatMap(term => term.sections.flatMap(section => section.meetings.filter(meeting => isRoom(meeting.where)).map(meeting => ({ section, meeting }))))
-  if (!meetings.length)
+  if (!space && !meetings.length)
     return
-  const { place, where: named } = meetings[0].meeting
+  const place = space?.place ?? meetings[0].meeting.place
   return {
-    kind:  place ? `Room · ${place}` : "Room",
-    title: named,
-    lines: [`Classes: ${listed([...new Set(meetings.map(({ section }) => courseOf(section)))])}`]
+    kind:  `${space?.source === "rec" ? "Campus Rec" : space?.isStudy ? "Study room" : "Room"}${place ? ` · ${place}` : ""}`,
+    title: space?.where ?? meetings[0].meeting.where,
+    lines: [
+      ...meetings.length ? [`Classes: ${listed([...new Set(meetings.map(({ section }) => courseOf(section)))])}`] : [],
+      ...space?.capacity ? [`Up to ${space.capacity} people`] : []
+    ]
   }
 }
-
-/** A space anyone can book, by its kind, where it is, and how many it holds: "Study room · Dimond Library" */
-export const spacePreview = (space: Pick<Space, "where" | "place" | "source" | "isStudy" | "capacity">): Preview => ({
-  kind:  `${space.source === "rec" ? "Campus Rec" : space.isStudy ? "Study room" : "Room"} · ${space.place}`,
-  title: space.where,
-  lines: space.capacity ? [`Up to ${space.capacity} people`] : []
-})
 
 const PROGRAMS: Record<Listed["kind"], string> = { major: "Major", option: "Option", minor: "Minor", cognate: "Cognate", program: "Program" }
 

@@ -6,7 +6,7 @@
 import { test, expect } from "vitest"
 import fc from "fast-check"
 import { type Kept, type Target, textOf, unplanned, watchOf, LAST_KNOWN } from "../../src/reminders/reminder.mts"
-import { QUEUE_SIZE, type Locate, movedOn, queueOf, targetsOf, toppedUp } from "../../src/reminders/queue.mts"
+import { QUEUE_SIZE, type Locate, isGoneBy, movedOn, queueOf, targetsOf, toppedUp } from "../../src/reminders/queue.mts"
 import { type Wake, WAKE_VERSION } from "../../src/reminders/watch.mts"
 import { type Visit, isSameOccasion, thereBy } from "../../src/shared/visit.mts"
 import { type Day, addDays, atClock, localDay, weekday } from "../../src/shared/time.mts"
@@ -111,7 +111,7 @@ test("moving on is idempotent: the same push again, or nothing heard again, leav
     let now = NOW
     for (const { after, what, delay } of steps) {
       now += after
-      const wake = what === "push" ? wakeAt(now - delay) : undefined
+      const wake = what === "push" ? wakeOf(kept, now - delay) : undefined
       const once = movedOn(kept, now, wake)
       expect(movedOn(once, now, wake)).toEqual(once)
       // The same push again, later, is of the visit moved on from. Nothing heard later is another matter, as the next
@@ -148,8 +148,12 @@ test("a room change replaces the queue, and the visit it's for too where that's 
     expect(topped.id).toBe(kept.id)
     const isSame = isSameOccasion(ahead[0].visit, kept.visit!)
     expect(topped.visit).toEqual(isSame ? kept.visit : ahead[0].visit)
-    if (!isSame)
-      expect(topped.queue!.since).toBe(now)
+    // Moved on, a push of the visit it's for now is of it, and one of the visit left is of one gone before, unless
+    // its watch is due no sooner, as for a room changed at the same time, which the Worker goes on with as the same
+    if (!isSame) {
+      expect(isGoneBy(topped, wakeOf(topped, now))).toBe(false)
+      expect(isGoneBy(topped, wakeOf(kept, now))).toBe(kept.start < topped.start)
+    }
   }), { numRuns: 300 })
 })
 
@@ -185,4 +189,46 @@ test("the Worker is asked to watch a time and a lead alone for a class's visit, 
     expect(watch.at).toBe(Math.round(thereBy(target.visit) / 1000) - travel)
     expect(Object.values(watch).every(value => typeof value === "number")).toBe(true)
   }))
+})
+
+/** A push of a visit, as the Worker words one of a watch on no run: what it saw is the visit's own leave time, `at` is when it was made, and it names its watch */
+const wakeOf = (visit: Kept, at: number, kind: Wake["kind"] = "due"): Wake =>
+  ({ v: WAKE_VERSION, reminder: visit.id, kind, seen: { time: visit.start, band: 0, isLive: false, status: "coming" }, at, for: watchOf(visit).at })
+
+test("[REM-01] a push about the meeting a class reminder has left, made after it moved on, as by a Worker still to hear of the move or a clock a fraction ahead, leaves the meeting it's for and its queue as they are", () => {
+  fc.assert(fc.property(pattern, fc.constantFrom("update" as const, "due" as const), fc.double({ min: 0.1, max: 3600, noNaN: true }), (section, kind, late) => {
+    const meetings = meetingsOf(section)
+    const first = setFor(meetings, 0, NOW)
+    fc.pre(first !== undefined && first.queue!.next.length > 1)
+    // Its own push moves it on to the next meeting, as ever
+    const told = Math.max(NOW + 1, first!.start)
+    const moved = movedOn(first!, told, wakeOf(first!, told))
+    fc.pre(moved !== first)
+    expect(isSameOccasion(moved.visit!, first!.queue!.next.find(({ visit }) => thereBy(visit) > told * 1000)!.visit)).toBe(true)
+    // Then another of the meeting it left, made since: an update as its bus moved, or the same push delivered again
+    const at = told + late
+    fc.pre(moved.queue!.next.some(({ visit }) => thereBy(visit) > at * 1000))
+    expect(movedOn(moved, at, wakeOf(first!, at, kind))).toBe(moved)
+  }), { numRuns: 300 })
+})
+
+test("[G-64] only the last push of a queue that was cut short says it was the last one known, however long the section and wherever the queue ends", () => {
+  fc.assert(fc.property(pattern, section => {
+    const meetings = meetingsOf(section)
+    let kept = setFor(meetings, 0, NOW)
+    if (!kept)
+      return
+    const isCut = !kept.queue!.complete
+    // Offline the whole time, each push moves it on, until the queue has no more
+    for (let i = 0; kept.queue!.next.length; i++) {
+      const now: number = Math.max(NOW + i + 1, kept.start)
+      expect(textOf(wakeAt(now), kept, now).body).not.toContain(LAST_KNOWN)
+      const next = movedOn(kept, now + 1, wakeAt(now))
+      if (next === kept)
+        break
+      kept = next
+    }
+    if (!kept.queue!.next.length)
+      expect(textOf(wakeAt(kept.start), kept, kept.start).body.endsWith(LAST_KNOWN)).toBe(isCut)
+  }), { numRuns: 200 })
 })

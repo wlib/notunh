@@ -1,6 +1,6 @@
 import { test, expect, vi } from "vitest"
 import fc from "fast-check"
-import { type Page, fieldOf, fromField, isSameView, pageOf, urlOf } from "../../src/map/link.mts"
+import { type Page, fieldOf, fromField, isSameView, pageOf, segmentOf, urlOf } from "../../src/map/link.mts"
 import { createPage } from "../../src/map/state/page.mts"
 import type { Purpose, Stay } from "../../src/parking/model.mts"
 import { sectionUrl } from "../../src/courses/course.mts"
@@ -201,3 +201,123 @@ test("a page opened starts at its top, and one Back or Forward returns to is scr
     vi.unstubAllGlobals()
   }))
 )
+
+//#region Links written loosely, and what the history keeps
+
+/** A page's link as its path and its query, which a loosely written path keeps */
+const partsOf = (page: Page) => {
+  const [path, query] = urlOf(page).split("?")
+  return { path, query: query === undefined ? "" : `?${query}` }
+}
+
+test("a link with its spaces written %20, or all of it escaped, opens the same page as one with +", () =>
+  fc.assert(fc.property(aPage, page => {
+    const { path, query } = partsOf(page)
+    expect(opened(path.replaceAll("+", "%20") + query)).toEqual(page)
+    // Every character of a value escaped, as a cautious sharer's app writes them; a section's term and CRN are digits
+    const [, , kind, ...values] = path.split("/")
+    if (kind === "section")
+      return
+    const escaped = values.map(value => [...new TextEncoder().encode(decodeURIComponent(value.replaceAll("+", " ")))].map(byte => `%${byte.toString(16).padStart(2, "0").toUpperCase()}`).join(""))
+    expect(opened(["/map", kind, ...escaped].join("/") + query)).toEqual(page)
+  }))
+)
+
+test("a link keeps its value's case, so a place and a room are named as they were, and a link to nothing is the map's", () =>
+  fc.assert(fc.property(aText, name => {
+    expect(opened(urlOf({ kind: "place", name }))).toEqual({ kind: "place", name })
+    expect(opened(urlOf({ kind: "room", where: name.toUpperCase() }))).toEqual({ kind: "room", where: name.toUpperCase() })
+    expect(opened(`/map/${segmentOf(name)}`)?.kind).not.toBe("place")
+  }))
+)
+
+test("[MAP-16] a link with a trailing slash opens the page it would without one", () =>
+  fc.assert(fc.property(aPage, page => {
+    const { path, query } = partsOf(page)
+    expect(opened(`${path}/${query}`)).toEqual(page)
+  }))
+)
+
+test("[MAP-16] a link whose kind is capitalised opens the page it would in lowercase", () =>
+  fc.assert(fc.property(aPage, fc.boolean(), (page, isAll) => {
+    const { path, query } = partsOf(page)
+    const cased = path.replace(/^\/map\/([a-z]+)/, (_, kind: string) => `/map/${isAll ? kind.toUpperCase() : kind[0].toUpperCase() + kind.slice(1)}`)
+    expect(opened(cased + query)).toEqual(page)
+  }))
+)
+
+test("[MAP-05] a page's scroll is kept with its entry in the history, so Back after a reload returns to where it was left", () =>
+  fc.assert(fc.property(aPage, aPage, fc.integer({ min: 1, max: 5000 }), (first, second, top) => {
+    historyOf()
+    const before = createPage()
+    before.go(first)
+    before.scrolled.value = top
+    before.go(second)
+    // A reload: the same history, read by a page made anew, with nothing of the old one's memory
+    const after = createPage()
+    expect(after.page.peek()).toEqual(second)
+    history.back()
+    expect(after.page.peek()).toEqual(first)
+    expect(after.scrollTo.peek().top).toBe(top)
+    vi.unstubAllGlobals()
+  }))
+)
+
+// The sheet scrolls each time `scrollTo` is set (src/map/index.tsx), so a page told to scroll is one whose `scrollTo`
+// is another object than before, whatever its top
+test("a page changed in place keeps its scroll where only what it's asked for changed, as parking's stay", () => {
+  historyOf()
+  const pages = createPage()
+  pages.go({ kind: "parking", place: "Kingsbury Hall" })
+  const opened = pages.scrollTo.peek()
+  pages.scrolled.value = 300
+  pages.amend({ kind: "parking", place: "Kingsbury Hall", purpose: "class" })
+  expect(pages.scrollTo.peek()).toBe(opened)
+  vi.unstubAllGlobals()
+})
+
+test("[MAP-11] another page put in a page's place, as the event a form posted, opens at its top", () =>
+  fc.assert(fc.property(aText, fc.integer({ min: 1, max: 5000 }), (id, top) => {
+    historyOf()
+    const pages = createPage()
+    pages.go({ kind: "new" })
+    const form = pages.scrollTo.peek()
+    pages.scrolled.value = top
+    pages.amend({ kind: "event", id })
+    expect(pages.page.peek()).toEqual({ kind: "event", id })
+    expect(pages.scrollTo.peek().top).toBe(0)
+    // Told to scroll again, for the event, as it was for the form
+    expect(pages.scrollTo.peek()).not.toBe(form)
+    vi.unstubAllGlobals()
+  }))
+)
+
+test("Back from a page a search's result opened says Search, and keeps what was typed", () =>
+  fc.assert(fc.property(aText, aPage, (typed, page) => {
+    historyOf()
+    const pages = createPage()
+    pages.searching.value = typed
+    pages.go(page)
+    expect(pages.backTo.peek()).toBe("Search")
+    pages.back()
+    expect(pages.resumed.peek()).toBe(typed)
+    expect(pages.page.peek()).toBeUndefined()
+    vi.unstubAllGlobals()
+  }))
+)
+
+test("[MAP-14] Back from a page opened from a page that search found says that page's name, not Search", () =>
+  fc.assert(fc.property(aText, aText, (typed, name) => {
+    historyOf()
+    const pages = createPage()
+    // The search stays as typed under the page its result opened (src/map/ui/Search.tsx)
+    pages.searching.value = typed
+    pages.go({ kind: "place", name })
+    pages.name.value = name
+    pages.go({ kind: "directions" })
+    expect(pages.backTo.peek()).toBe(name)
+    vi.unstubAllGlobals()
+  }))
+)
+
+//#endregion

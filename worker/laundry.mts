@@ -129,21 +129,26 @@ export const collector: Job = {
 }
 
 /**
- * Answers from the edge's cache while fresh, else makes the answer and caches it there that long, though not in
- * browsers. Keyed by path alone, so a made-up query can't skip the cache and reach the vendor
+ * Answers from the edge's cache while fresh, else makes the answer and caches it there that long. Keyed by path alone,
+ * so a made-up query can't skip the cache and reach the vendor. A browser keeps neither, a hit as much as a miss: the
+ * zone's Browser Cache TTL raises any `max-age` below its own (4 h) on the way out, which froze the pages' polls, so
+ * the browser is told `no-store`, and the pages ask with `cache: "no-store"` besides, which no header can undo
  */
 const cached = async (request: Request, seconds: number, make: () => Promise<Response>) => {
   const { origin, pathname } = new URL(request.url)
   const key = new Request(origin + pathname)
   const hit = await caches.default.match(key)
-  if (hit)
-    return hit
-  const response = await make()
-  if (response.ok) {
-    response.headers.set("cache-control", `public, max-age=0, s-maxage=${seconds}`)
-    await caches.default.put(key, response.clone())
+  const response = hit ?? await make()
+  if (!response.ok)
+    return response
+  if (!hit) {
+    const kept = response.clone()
+    kept.headers.set("cache-control", `public, s-maxage=${seconds}`)
+    await caches.default.put(key, kept)
   }
-  return response
+  const answer = new Response(response.body, response)
+  answer.headers.set("cache-control", "no-store")
+  return answer
 }
 
 type Row = typeof latest.$inferSelect

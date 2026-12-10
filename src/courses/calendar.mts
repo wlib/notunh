@@ -22,7 +22,9 @@ export const TermDates = v.object({
   end:     v.optional(Day),
   /** The finals window, both days included, where the calendar gives it */
   finals:  v.optional(v.tuple([Day, Day])),
-  reading: v.array(Day)
+  reading: v.array(Day),
+  /** The day its registration first opens, to anyone, where the calendar gives it */
+  opens:   v.optional(Day)
 })
 export type TermDates = v.InferOutput<typeof TermDates>
 
@@ -60,7 +62,7 @@ export const Calendar = v.object({
   noClass:  v.array(Day),
   /** Days that follow another weekday's schedule, like a Tuesday that runs as a Wednesday */
   swaps:    v.record(Day, Letter),
-  /** University holidays, when commuter and faculty lots open to all and meters are free */
+  /** University holidays, as 25Live's Holidays calendar lists them; parking adds its own (src/parking/holidays.mts) */
   holidays: v.array(Day),
   /** By term code, like 202610 */
   terms:    v.record(v.string(), TermDates),
@@ -164,6 +166,9 @@ export const fromLive25 = (json: unknown, fetched: number): Calendar => {
       dates.finals = [day, dates.finals?.[1] ?? day]
     else if (/Final Exams? End/i.test(rest))
       dates.finals = [dates.finals?.[0] ?? day, day]
+    // "Spring 2027 registration begins for all Graduate students at 8am", the first of several, whoever it's for
+    else if (/^registration begins\b/i.test(rest) && !(dates.opens && dates.opens < day))
+      dates.opens = day
     if (/Reading Day/.test(rest))
       dates.reading.push(day)
   }

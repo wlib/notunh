@@ -19,10 +19,12 @@ import { sortedTimes, spanOf, timesToEdit } from "../../src/social/marks.mts"
 import { type Ask, askOf } from "../../src/social/ask.mts"
 import { LINK_TTL, parseCode, shown } from "../../src/social/link.mts"
 import { d1, scheduled } from "./d1.mts"
-import { type Entries, type Key, MAX_BYTES, SYNCED, takenByVersion } from "../../src/shared/sync.mts"
+import { type Entries, type Key, MAX_BYTES, SYNCED, takenByVersion, written } from "../../src/shared/sync.mts"
 import { versionOf } from "../../src/shared/format.mts"
-import { type Device as Things, toSend, written } from "bruh/merge"
+import { type Device as Things, toSend } from "bruh/merge"
 import { browser, vapidKeys } from "./webpush.mts"
+import { LINGER } from "../../src/social/event.mts"
+import { lists } from "../shared/held.mts"
 
 // The Worker's clock, pinned: a pin's day is counted on Durham's, and codes expire by it
 const NOW = Date.parse("2026-10-07T16:00:00Z")
@@ -153,7 +155,8 @@ test("what's checked: text lengths, the window, a place, one to three times, spo
   await refused({ times: timesOf(3), spots: 4 }, 200)
   for (let i = 1; i < MAX_PINS_A_DAY; i++)
     await made(ana)
-  await refused({}, 429)
+  // Refused in its words, as a 429 would be taken for too much at once and shown as a failure (PIN-11)
+  await refused({}, 403)
 })
 
 test("going is a count anyone sees and a toggle each device has, and the host alone deletes", async () => {
@@ -330,7 +333,8 @@ test("only the host edits an event, from any of the host's devices, and what's e
 test("an edit's times are checked as a pin's are where they're new, so one under way for a day is still its host's to word", async () => {
   const { device } = worker()
   const ana = device("ana")
-  const pin = await made(ana)
+  // Three days long, so under way two days on, as one long over is gone (PIN-18)
+  const pin = await made(ana, { times: [{ start: soon(), end: soon() + 3 * 86_400_000 }] })
   vi.setSystemTime(NOW + 2 * 86_400_000)
   try {
     expect(await edited(ana, pin, { title: "Tennis, still" })).toMatchObject({ title: "Tennis, still", start: pin.start })
@@ -375,7 +379,7 @@ test("spots never drop below those going, and an edit refused for it changes not
   const pin = await made(ana, { spots: 4 })
   for (const who of [bo, cy])
     await who.call("setGoing", pin.id, true)
-  expect(await said(edit(ana, pin, { spots: 1, title: "Squash" }))).toBe("More are going than that")
+  expect(await said(edit(ana, pin, { spots: 1, title: "Squash" }))).toBe("2 are going; spots can't be fewer")
   expect(await (await ana.call("pin", pin.id)).json()).toMatchObject({ title: "Tennis", spots: 4, going: 2 })
   expect(await edited(ana, pin, { spots: 2 })).toMatchObject({ spots: 2, going: 2 })
   expect(await said(device("dee").call("setGoing", pin.id, true))).toBe("Full")
@@ -565,6 +569,26 @@ test("a six-digit code sent to a UNH address verifies the person who typed it ba
   expect((await (await nobody("pinsFrom", before, 2)).json() as Pin[]).map(({ id }) => id)).toEqual([pin.id])
   expect((await nobody("pinsFrom", day, 0)).status).toBe(400)
   expect((await nobody("pinsFrom", day, PINS_AHEAD + 1)).status).toBe(400)
+})
+
+test("[PIN-01] a link-only pin is listed to its host and to a device going, as each has it, and to nobody else", async () => {
+  const { device, nobody } = worker()
+  const [ana, bo, cy] = [device("ana"), device("bo"), device("cy")]
+  const pin = await made(ana)
+  await bo.call("setGoing", pin.id, true)
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(pin.start)
+  const listedTo = async (answer: Response | Promise<Response>) =>
+    (await (await answer).json() as Pin[]).filter(({ id }) => id === pin.id)
+  expect(await listedTo(ana.call("pinsFrom", day))).toMatchObject([{ yours: true, isGoing: false, going: 1 }])
+  expect(await listedTo(bo.call("pinsFrom", day))).toMatchObject([{ yours: false, isGoing: true, going: 1 }])
+  expect(await listedTo(cy.call("pinsFrom", day))).toEqual([])
+  expect(await listedTo(nobody("pinsFrom", day))).toEqual([])
+})
+
+test("[PIN-09] text that turns direction is kept without its controls", async () => {
+  const { device } = worker()
+  const pin = await made(device("ana"), { title: "Picnic \u202Eby the pond", where: "\u2067the far side\u2069" })
+  expect([pin.title, pin.where]).toEqual(["Picnic by the pond", "the far side"])
 })
 
 test("each kill switch answers 503 for its feature and nothing else", async () => {
@@ -806,7 +830,7 @@ test("codes to an address are sent once every 30 seconds a device, and eight an 
   expect(sent).toHaveLength(SENDS_AN_HOUR)
   at(10 * 60_000)
   const full = await device("cy").call("sendCode", "ana@unh.edu")
-  expect([full.status, await full.text()]).toEqual([429, "Too many codes sent to that address; try again in 50 min"])
+  expect([full.status, await full.text()]).toEqual([403, "Too many codes sent to that address; try again in 50 min"])
   expect(sent).toHaveLength(SENDS_AN_HOUR)
   at(60 * 60_000 + 1)
   expect((await device("cy").call("sendCode", "ana@unh.edu")).status).toBe(200)
@@ -1079,6 +1103,41 @@ test.prop([fc.integer({ min: 1, max: 3_600_000 }), fc.array(fc.integer(), { minL
   }
 )
 
+for (const { key, list } of lists)
+  test.prop([fc.array(fc.record({ by: fc.nat(2), item: fc.constantFrom("w", "x", "y", "z") }), { minLength: 1, maxLength: 6 }), fc.scheduler()], { numRuns: 20 })(
+    `${key}: items linked devices each add from the list as they had it, sent at once and interleaved at every read and write of D1, are all kept, on the Worker and each device`,
+    async (adds, s) => {
+      const { env, device } = worker()
+      const phones = [device("phone"), device("laptop"), device("tablet")]
+      for (const other of phones.slice(1)) {
+        const { code } = await (await other.call("linkCode")).json() as { code: string }
+        expect((await phones[0].call("approve", code)).status).toBe(200)
+      }
+      // Each device's things, each from an empty list, and each item its own
+      const things: Things[] = phones.map((_, i) => ({ by: `d${i}`, entries: {}, unsent: [] }))
+      const db = env.DB
+      env.DB = scheduled(db, s)
+      const asking = adds.map(async ({ by, item }, i) => {
+        const named = list.named(item + "abc"[by])
+        things[by] = written(things[by], key, list.added(things[by].entries[key]?.value ?? null, named), NOW + i)
+        const sent = toSend(things[by])
+        things[by] = takenByVersion(things[by], sent, await send(phones[by], sent) as Entries)
+        return named
+      })
+      const added = await s.waitFor(Promise.all(asking), async turn => {
+        await new Promise(resolve => setTimeout(resolve, 1))
+        return turn()
+      })
+      env.DB = db
+      const kept = await thingsOf(phones[0])
+      expect(list.items(kept[key].value).toSorted()).toEqual([...new Set(added)].toSorted())
+      for (const [i, phone] of phones.entries()) {
+        things[i] = await exchanged(phone, things[i])
+        expect(things[i].entries[key]?.value ?? kept[key].value).toEqual(kept[key].value)
+      }
+    }
+  )
+
 test.prop([fc.array(write, { maxLength: 12 })], { numRuns: 30 })("an exchange asked again, as when its answer never came, is answered the same and changes nothing", async writes => {
   const { env, device } = worker()
   const phone = device("phone")
@@ -1222,6 +1281,103 @@ test("a code the email service refuses to send says so, and the binding is given
   vi.spyOn(console, "error").mockImplementation(() => {})
   expect((await device("ana").call("sendCode", "ana@unh.edu")).status).toBe(502)
   expect(given[0]).toMatchObject({ from: { email: "codes@notunh.app", name: "notunh" }, to: "ana@unh.edu" })
+})
+
+//#endregion
+
+//#region Known bugs
+
+for (const { key, list } of lists)
+  test(`[SYNC-01] ${key}: linking two devices that each have items keeps both's, on both`, async () => {
+    const { device } = worker()
+    const [phone, laptop] = [device("phone"), device("laptop")]
+    const [mine, theirs] = [list.named("mine"), list.named("theirs")]
+    await send(phone, { [key]: { value: list.added(null, mine), at: 10, by: "p" } })
+    await send(laptop, { [key]: { value: list.added(null, theirs), at: 20, by: "l" } })
+    // Each has its own, before
+    expect(list.items((await thingsOf(phone))[key].value)).toEqual([mine])
+    expect(list.items((await thingsOf(laptop))[key].value)).toEqual([theirs])
+    const { code } = await (await laptop.call("linkCode")).json() as { code: string }
+    expect((await phone.call("approve", code)).status).toBe(200)
+    for (const who of [phone, laptop])
+      expect(list.items((await thingsOf(who))[key].value).toSorted()).toEqual([mine, theirs].toSorted())
+  })
+
+test("[SYNC-03] a device asking after its own code past its two minutes is told by the Worker that it expired, whatever the device's clock says", async () => {
+  const { device } = worker()
+  const laptop = device("laptop")
+  const { code } = await (await laptop.call("linkCode")).json() as { code: string }
+  expect(await (await laptop.call("linked", code)).json()).toMatchObject({ linked: false })
+  at(LINK_TTL - 1)
+  expect(Object(await (await laptop.call("linked", code)).json()).expired ?? false).toBe(false)
+  at(LINK_TTL)
+  // Said as expired, or no longer a code of its at all, and never only when it was to
+  const answer = await laptop.call("linked", code)
+  expect(answer.status === 204 || Object(await answer.json()).expired === true).toBe(true)
+})
+
+test("[PIN-05] an event offering the same time twice is refused", async () => {
+  const { device } = worker()
+  const ana = device("ana")
+  const [time, other] = timesOf(2)
+  expect(await said(ana.call("makePin", newPin({ times: [time, other] })))).toBe(200)
+  expect(await said(ana.call("makePin", newPin({ times: [time, { ...time }] })))).not.toBe(200)
+  const pin = await made(ana, { times: [time, other] })
+  expect(await said(edit(ana, pin, { times: [time, other, { ...other }] }))).not.toBe(200)
+})
+
+test("[PIN-11] the day's eleventh event and an address's ninth code in an hour are refused in their own words, as a refusal a page shows, not as too much at once", async () => {
+  const { device } = worker()
+  const ana = device("ana")
+  for (let i = 0; i < MAX_PINS_A_DAY; i++)
+    await made(ana)
+  const eleventh = await ana.call("makePin", newPin())
+  const words = eleventh.status === 200 ? Object(await eleventh.json()).refused : await eleventh.text()
+  expect(words).toBe(`At most ${MAX_PINS_A_DAY} events a day`)
+  for (let i = 0; i < SENDS_AN_HOUR; i++) {
+    at(i * RESEND_AFTER)
+    expect((await device(`asker-${i}`).call("sendCode", "ana@unh.edu")).status).toBe(200)
+  }
+  at(10 * 60_000)
+  const ninth = await ana.call("sendCode", "ana@unh.edu")
+  expect(ninth.status === 200 ? Object(await ninth.json()).refused : await ninth.text()).toMatch(/^Too many codes sent to that address; try again in \d+ min$/)
+  // bruh/rpc takes a 429 for an error, shown as "… answered 429: …", and any other refusal's words as they are
+  expect([eleventh.status, ninth.status]).not.toContain(429)
+})
+
+test("[PIN-14] an edit to fewer spots than are going is refused saying how many are", async () => {
+  const { device } = worker()
+  const [ana, bo, cy] = [device("ana"), device("bo"), device("cy")]
+  const pin = await made(ana, { spots: 4 })
+  for (const who of [bo, cy])
+    await who.call("setGoing", pin.id, true)
+  const refusal = await said(edit(ana, pin, { spots: 1 }))
+  expect(typeof refusal).toBe("string")
+  expect(refusal).toMatch(/\b2\b/)
+})
+
+test("[PIN-18] an event two hours past its end is no longer read by its id, nor gone to", async () => {
+  const { device, nobody } = worker()
+  const [ana, bo] = [device("ana"), device("bo")]
+  const pin = await made(ana)
+  at(pin.end - NOW + LINGER - 1)
+  // Until then it's read, and gone to, as people run late
+  expect((await nobody("pin", pin.id)).status).toBe(200)
+  expect(await said(bo.call("setGoing", pin.id, true))).toBe(200)
+  at(pin.end - NOW + LINGER)
+  expect([(await nobody("pin", pin.id)).status, (await ana.call("pin", pin.id)).status]).toEqual([204, 204])
+  expect(await said(device("cy").call("setGoing", pin.id, true))).toBe("No such event")
+})
+
+test.fails("[PIN-27] a person makes at most ten events a day, deleting one giving none back, as docs/social.md has it", async () => {
+  const { device } = worker()
+  const ana = device("ana")
+  const pins: Pin[] = []
+  for (let i = 0; i < MAX_PINS_A_DAY; i++)
+    pins.push(await made(ana))
+  expect(await said(ana.call("makePin", newPin()))).not.toBe(200)
+  expect((await ana.call("deletePin", pins[0].id)).status).toBeLessThan(300)
+  expect(await said(ana.call("makePin", newPin()))).not.toBe(200)
 })
 
 //#endregion

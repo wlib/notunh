@@ -3,7 +3,7 @@
 // and the few to come; and what search finds of them, a sport by a word of its name, or the page by a word like
 // "scores". Results are Athletics' finals, a night old at most; none is said live. Pure
 
-import type { Event, Game, Result } from "../social/event.mts"
+import type { Event, EventsData, Game, Result } from "../social/event.mts"
 import { LINGER } from "../social/event.mts"
 import { foundBy } from "../shared/words.mts"
 
@@ -29,6 +29,13 @@ export const againstOf = ({ opponent, home, neutral }: Game) =>
 /** Where a game is, in a word */
 export const sideOf = ({ home, neutral }: Game) =>
   home ? "Home" : neutral ? "Neutral" : "Away"
+
+/**
+ * Every game the build has, each once: Athletics' list, of those played and the week to come, and the home games among
+ * the events, as far ahead as Athletics lists, which the home and the week list too
+ */
+export const gamesIn = ({ events, games }: Pick<EventsData, "events" | "games">): Event[] =>
+  [...new Map([...events.filter(event => event.game), ...games].map(game => [game.id, game])).values()]
 
 /** The games with a result, newest first */
 export const results = (games: readonly Event[]): GameEvent[] =>

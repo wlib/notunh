@@ -11,8 +11,8 @@
 
 import { Hono } from "hono/tiny"
 import type { Context } from "hono"
-import { type Page, pageOf, viewOf } from "../src/map/link.mts"
-import { type Resolved, CONTEXTS, OF_SOMETHING, UNLISTED, eventResolved, resolve } from "../src/map/site.mts"
+import { type Page, CONTEXTS, pageOf, viewOf } from "../src/map/link.mts"
+import { type Resolved, OF_SOMETHING, UNLISTED, eventResolved, resolve } from "../src/map/site.mts"
 import { type Preview, describe } from "../src/social/preview.mts"
 import { pinPath } from "../src/social/event.mts"
 import { pathOf, roomAtSlug, roomSummary } from "../src/laundry/rooms.mts"
@@ -31,11 +31,14 @@ export const previews = new Hono<Worker>()
 /** Where pages' cards are, each at its page's path after this */
 const CARD = "/map/card/"
 
-/** How long the edge keeps a page, which says what's on now */
-const PAGE_CACHE = "public, max-age=60"
+/**
+ * A page, which says what's on now, is kept by no browser: the zone's Browser Cache TTL (4 h) raises any `max-age`
+ * below its own on the way out, so a page kept a minute would be kept for hours
+ */
+const PAGE_CACHE = "no-store"
 
-/** How long the edge keeps a card: for good under the version its page names, else briefly */
-const CARD_CACHE = { current: "public, max-age=31536000, immutable", stale: "public, max-age=600" }
+/** A card is kept for good under the version its page names, and otherwise, as a page is, by no browser */
+const CARD_CACHE = { current: "public, max-age=31536000, immutable", stale: PAGE_CACHE }
 
 //#region What a page is of
 
@@ -96,6 +99,10 @@ const served = async (c: Context<Worker>, path: string, head: Head, summary?: Su
   })
 }
 
+/** A built page answering 404, for something there isn't, kept out of search by its head and its header */
+const nothing = async (c: Context<Worker>, path: string) =>
+  c.html(unlisted(await (await built(c, path)).text()), 404, { "cache-control": PAGE_CACHE, "x-robots-tag": "noindex" })
+
 // A page's card, kept at the edge under its version for as long as that's what it says, or the map's own card for a
 // page that's of nothing now
 previews.get(`${CARD}*`, async c => {
@@ -127,23 +134,21 @@ previews.get("/map/*", async c => {
   const found = page && await resolvedOf(c.env, page)
   if (found === UNREAD)
     return built(c, "/map/")
-  if (!page || !found) {
-    const map = await built(c, "/map/")
-    return c.html(unlisted(await map.text()), 404, { "cache-control": PAGE_CACHE, "x-robots-tag": "noindex" })
-  }
+  if (!page || !found)
+    return nothing(c, "/map/")
   // An instructor's body says nothing more than their head, which is only for the link
   return served(c, "/map/", await mapHead(page, found), UNLISTED.includes(page.kind) ? undefined : found)
 })
 
-// A pin's own page, with the pin in its head, kept out of search, and the page as built for a pin gone or hidden,
-// which it says
+// A pin's own page, with the pin in its head and its body, kept out of search, and the page as built answering 404 for
+// a pin gone or hidden, which it says
 previews.get("/p/:id", async c => {
   const page: Page = { kind: "event", id: c.req.param("id") }
   const pin = await publicPin(c.env.DB, page.id)
   if (!pin)
-    return built(c, "/p/").then(page => new Response(page.body, { status: 404, headers: page.headers }))
-  const { preview } = eventResolved(pin)
-  return served(c, "/p/", headOf(preview, SITE + pinPath(pin.id), await cardUrl(page, preview), { context: CONTEXTS.event, isListed: false }))
+    return nothing(c, "/p/")
+  const found = eventResolved(pin)
+  return served(c, "/p/", headOf(found.preview, SITE + pinPath(pin.id), await cardUrl(page, found.preview), { context: CONTEXTS.event, isListed: false }), found)
 })
 
 // A laundry room's own address: the laundry page, which opens that room, headed and summarized as the room

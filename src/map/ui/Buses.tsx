@@ -4,14 +4,25 @@
 // status in the home's header
 
 import { r } from "bruh/reactive"
-import { Count, Counted } from "../../shell/intl.tsx"
+import { Count, Counted, Day } from "../../shell/intl.tsx"
 import { toggled } from "../../shell/state.mts"
 import { RouteBadge, route } from "./common.tsx"
 import { state } from "../state/map.mts"
 import { capture } from "../../shell/usage.tsx"
 import { Head } from "./Pages.tsx"
 
-/** Every route, shown on the map or not, and which is picked out */
+/** Picks a route out on the map, showing it too where it's hidden */
+export const pickRoute = (id: string) => {
+  state.pickedRoute.value = id
+  if (!state.shownRoutes.peek().has(id))
+    state.chosenRoutes.value = new Set([...state.shownRoutes.peek(), id])
+  capture("route_picked", { route: id })
+}
+
+/**
+ * Every route, shown on the map or not, and which is picked out, each with how many of its buses are live, or with
+ * none, whether it runs today, as only that's known while Umo can't be reached
+ */
 const RouteList = () =>
   <ul class="routes" aria-label="Routes">
     {() => state.feed.value.routes.map(({ id, long }) => {
@@ -34,22 +45,16 @@ const RouteList = () =>
           <button
             type="button"
             aria-pressed={r(() => isPicked.value ? "true" : "false")}
-            onclick={() => {
-              state.pickedRoute.value = isPicked.peek() ? undefined : id
-              // Picking out a hidden route shows it too
-              if (state.pickedRoute.peek() && !state.shownRoutes.peek().has(id))
-                state.chosenRoutes.value = new Set([...state.shownRoutes.peek(), id])
-              if (state.pickedRoute.peek())
-                capture("route_picked", { route: id })
-            }}
+            onclick={() => isPicked.peek() ? state.pickedRoute.value = undefined : pickRoute(id)}
           >
             <RouteBadge route={route(id)} />
             <span>{long}</span>
             <span class="route-status">
               {() =>
-                count.value     ? <><Count value={count.value} /> live</> :
-                isRunning.value ? "None out now" :
-                                  "Not today"
+                count.value            ? <><Count value={count.value} /> live</> :
+                !isRunning.value       ? "Not today" :
+                state.isLiveDown.value ? "Running today" :
+                                         "None out now"
               }
             </span>
           </button>
@@ -58,7 +63,7 @@ const RouteList = () =>
     })}
   </ul>
 
-/** How live the buses are, in a few words */
+/** How live the buses are, in a few words, and that the timetable has run out once it has */
 export const Status = () => {
   // Only buses on the routes the map shows, so the two agree, and as a number, so the header only redraws when
   // the count changes rather than with every poll
@@ -74,6 +79,7 @@ export const Status = () => {
           return "Connecting…"
         return <><span class="dot" /><Counted value={count.value} one="bus live" other="buses live" /></>
       }}
+      {() => state.timetableEnded.value && <> · timetable ended <Day of={state.timetableEnded.value} month="short" day="numeric" /></>}
     </span>
   )
 }

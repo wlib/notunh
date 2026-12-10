@@ -6,7 +6,7 @@ import { Head } from "../src/shell/Head.tsx"
 import { PageHead } from "../src/shell/ui.tsx"
 import { PAGES } from "../src/shell/pages.mts"
 import { type Meal, MEALS, MenusIndex, fileUrl } from "../src/dining/menus.mts"
-import { MINUTES_A_DAY, spansOn, wallDate } from "../src/dining/hours.mts"
+import { MINUTES_A_DAY, menuDays, spansOn, wallDate } from "../src/dining/hours.mts"
 import { plain } from "../src/social/preview.mts"
 import { localDay } from "../src/shared/time.mts"
 import menus from "../src/dining/menus.json" with { type: "json" }
@@ -28,7 +28,7 @@ const Today = ({ day }: { day: string }) => {
     const served = index.days[hall.id]?.[day]
     const meals = served ? JSON.parse(readFileSync(new URL(`../public${fileUrl(served.file)}`, import.meta.url), "utf8")) as Meal[] : []
     const hours = index.hours[hall.id]
-    return meals.length ? [{ hall, hours: hours ? spansOn(hours, day) : [], meals: meals.toSorted((a, b) => MEALS.indexOf(a.meal) - MEALS.indexOf(b.meal)) }] : []
+    return meals.length ? [{ hall, hours: hours && spansOn(hours, day, menuDays(index, hall.id)) || [], meals: meals.toSorted((a, b) => MEALS.indexOf(a.meal) - MEALS.indexOf(b.meal)) }] : []
   })
   if (!halls.length)
     return <></>

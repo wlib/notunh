@@ -1,13 +1,17 @@
 import "maplibre-gl/dist/maplibre-gl.css"
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url"
 import { Map as MapLibre, AttributionControl, Marker, NavigationControl, addProtocol, setWorkerUrl } from "maplibre-gl"
-import { watch } from "bruh/reactive"
+import { type Read, r, watch } from "bruh/reactive"
 import type { StyleSpecification } from "maplibre-gl"
 import type { Coordinates } from "../../geo/projection.mts"
 import type { MapState } from "../state/map.mts"
 import { DRAWN_ICONS, glyphsFrom, hostedAt, upstreamGlyphs } from "../basemap/style.mts"
 import { PROTOCOL, tileLoader } from "../basemap/tiles.mts"
-import { type Aim, type Show, aimed, framing } from "./camera.mts"
+import { type Aim, type Padding, type Show, aimed, framing } from "./camera.mts"
+import { covering } from "../ui/sheet.mts"
+import { wayKey } from "../../routing/plan.mts"
+import { gazetteerPlaceOf } from "../../social/event.mts"
+import type { Box } from "../../geo/boxes.mts"
 import { viewOf } from "../link.mts"
 import type { Place } from "../../places/search.mts"
 import { DENSITY, poiIcon } from "./icons.mts"
@@ -20,17 +24,31 @@ import { showStatus } from "./status.mts"
 import { CAMPUS } from "../../places/durham.mts"
 
 /**
+ * Whether the map has its style to change: not while its WebGL is lost, as MapLibre drops the style then and only
+ * loads it again, as it was, once the context is back, nor while a style is loaded afresh, as a newer build's that
+ * can't be diffed is, whose sources aren't there until it's in. What reads it and changes the style is done again then
+ */
+const styledOf = (map: MapLibre): Read<boolean> => {
+  const styled = r(true)
+  map.on("webglcontextlost", () => styled.value = false)
+  map.on("styledataloading", () => styled.value = false)
+  map.on("style.load", () => styled.value = true)
+  return styled
+}
+
+/**
  * The place of the page the sheet shows, marked with its label, and today's other labels hidden meanwhile, so it's
  * the one place named
  */
-const showFocus = (map: MapLibre, state: MapState) => {
+const showFocus = (map: MapLibre, state: MapState, styled: Read<boolean>) => {
   const element = document.createElement("div")
   element.className = "focus-marker"
   const marker = new Marker({ element, anchor: "center" })
-  watch([state.page, state.focus], () => {
+  watch([state.page, state.focus, styled], () => {
     const focus = state.focus.value?.view === viewOf(state.page.value) ? state.focus.value : undefined
-    for (const layer of ["event-labels", "yours-labels"])
-      map.setLayoutProperty(layer, "visibility", focus ? "none" : "visible")
+    if (styled.value)
+      for (const layer of ["event-labels", "yours-labels"])
+        map.setLayoutProperty(layer, "visibility", focus ? "none" : "visible")
     if (!focus)
       return void marker.remove()
     const { place: { lon, lat }, label } = focus
@@ -39,45 +57,96 @@ const showFocus = (map: MapLibre, state: MapState) => {
   })
 }
 
+/**
+ * MapLibre's compact credits, folded to their button until it's pressed: MapLibre's own open as the map first has
+ * credits to give, across the top where the CSS puts them, over the map left above a tall sheet, until the map's
+ * first dragged
+ */
+const foldedCredits = () => {
+  const credits = new AttributionControl({ compact: true })
+  const update = credits._updateCompact
+  credits._updateCompact = () => {
+    const wasCompact = credits._container.classList.contains("maplibregl-compact")
+    update()
+    if (!wasCompact)
+      credits._updateCompactMinimize()
+  }
+  return credits
+}
+
 /** Where a trip's end is, or "you" wherever you've got to */
 const endKey = (place: Place | undefined) =>
   place?.isYou ? "you" : place && `${place.lat},${place.lon}`
 
+// The zoom a spot opens at at least, and a trip or a route at most
+const SPOT_ZOOM = 16
+const TRIP_ZOOM = 16.5
+
 /**
- * The camera follows the page shown and nothing else: its place, its stop, or for directions the whole trip. It
- * moves once as a page opens, and again only when what that page shows is another place or trip (aimed in
- * camera.mts), so a trip planned again with fresher times, a clock tick, or a page no longer shown never moves it
+ * Moves the camera to points, clear of the panel by the padding: all of them in sight, zoomed in no further than
+ * `most`, and centered on them, or on `at` where they all fit at `most`, as a building's outline does round its spot
  */
-const followPage = (map: MapLibre, state: MapState, show: Show) => {
+const aimAt = (map: MapLibre, padding: Padding, points: Coordinates[], most: number, at?: Coordinates) => {
+  // maplibre fits bounds within the padding it's given and the map's own together, and its ease to a padding far from
+  // the map's can leave it NaN, stuck moving, so the panel's is set as the map's alone
+  map.setPadding(padding)
+  const lons = points.map(([lon]) => lon)
+  const lats = points.map(([, lat]) => lat)
+  const fit = points.length > 1 ? map.cameraForBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]]) : undefined
+  const zoom = Math.min(fit?.zoom ?? most, most)
+  map.easeTo({ center: zoom === most ? at ?? fit?.center ?? points[0] : fit!.center, zoom })
+}
+
+/** A box's south-west and north-east corners, as lon, lat */
+const cornersOf = ([west, south, east, north]: Box): Coordinates[] =>
+  [[west, south], [east, north]]
+
+/**
+ * The camera follows the page shown and nothing else: its place, its whole extent where it's large, its stop, its
+ * bus, the route picked on Buses, or for directions the whole trip. It moves once as a page opens, and again only when
+ * what that page shows is another place, bus, route, or way there (aimed in camera.mts), so a trip planned again with
+ * fresher times, a bus moving on, a clock tick, or a page no longer shown never moves it. What it moved to is kept in
+ * sight as the sheet moves (framing in camera.mts) until the map is touched
+ */
+const followPage = (map: MapLibre, state: MapState, show: Show, busAt: (id: string) => Coordinates | undefined) => {
   let held: Aim | undefined
   watch(() => {
     const page = state.page.value
     const view = viewOf(page)
     const focus = state.focus.value?.view === view ? state.focus.value : undefined
     const stop = page?.kind === "stop" ? state.feed.value.stops[state.selectedStop.value ?? -1] : undefined
-    const paths = page?.kind === "directions" && state.itinerary.value ? state.legPaths.value : []
-    const all = paths.flatMap(path => path.coordinates)
+    const bus = page?.kind === "bus" ? state.vehicles.value.find(vehicle => vehicle.id === page.id) : undefined
+    const route = page?.kind === "buses" ? state.pickedRoute.value : undefined
+    const itinerary = page?.kind === "directions" ? state.itinerary.value : undefined
+    const paths = itinerary ? state.legPaths.value.flatMap(path => path.coordinates) : []
     const spot = focus?.place ?? stop
     const target =
-      spot       ? `${spot.lon},${spot.lat}` :
-      all.length ? `${endKey(state.from.value)} ${endKey(state.to.value)} ${state.selected.value}` :
-                   undefined
+      spot          ? `${spot.lon},${spot.lat}` :
+      bus           ? `bus ${bus.id}` :
+      route         ? `route ${route}` :
+      paths.length  ? `${endKey(state.from.value)} ${endKey(state.to.value)} ${wayKey(itinerary!)}` :
+                      undefined
     const { held: next, move } = aimed(held, { view, target })
     held = next
     if (!move)
       return
-    if (spot)
-      show(padding => map.easeTo({ center: [spot.lon, spot.lat], zoom: Math.max(map.getZoom(), 16), padding }))
-    else {
-      const lons = all.map(([lon]) => lon)
-      const lats = all.map(([, lat]) => lat)
-      // maplibre fits bounds within the padding it was given and the map's own padding together, so the panel's
-      // is set as the map's alone
-      show(padding => {
-        map.setPadding(padding)
-        map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]], { maxZoom: 16.5 })
-      })
+    if (spot) {
+      const at: Coordinates = [spot.lon, spot.lat]
+      // A place the gazetteer outlines is all framed, as a wood or the campus is far larger than any screen at zoom 16
+      const named = focus && gazetteerPlaceOf(state.gazetteer.peek(), focus.place.name)
+      const extent = named?.at[0] === at[0] && named.at[1] === at[1] ? named.extent : undefined
+      show(padding => aimAt(map, padding, extent ? [...cornersOf(extent), at] : [at], Math.max(map.getZoom(), SPOT_ZOOM), at))
     }
+    else if (bus)
+      // Wherever it's drawn by then, as it moves on
+      show(padding => aimAt(map, padding, [busAt(bus.id) ?? [bus.lon, bus.lat]], Math.max(map.getZoom(), SPOT_ZOOM)))
+    else if (route) {
+      const { trips, shapes } = state.feed.peek()
+      const points = [...new Set(trips.filter(trip => trip.route === route).map(trip => trip.shape))].flatMap(shape => shapes[shape] ?? [])
+      show(padding => aimAt(map, padding, points, TRIP_ZOOM))
+    }
+    else
+      show(padding => aimAt(map, padding, paths, TRIP_ZOOM))
   })
 }
 
@@ -123,15 +192,18 @@ export const createMap = (
   // A newer build's style comes in as the differences from the one showing, so nothing flickers. It's loaded together
   // with its manifest, so the map never applies a style it doesn't have
   let styleUrl: string | undefined
-  watch([state.style], () => {
-    const { url, style } = state.style.value
-    if (url === styleUrl)
+  const styled = styledOf(map)
+  // The map has no style, so draws nothing, until its first loads (state/data.mts)
+  watch([state.style, styled], () => {
+    const loaded = state.style.value
+    if (!loaded || loaded.url === styleUrl || !styled.value)
       return
-    styleUrl = url
-    map.setStyle(style, { transformStyle })
+    styleUrl = loaded.url
+    map.setStyle(loaded.style, { transformStyle })
   })
-  // The points of interest Liberty's sprite has no icon for, drawn as they're needed
-  map.on("styleimagemissing", ({ id }) => {
+  // The points of interest Liberty's sprite has no icon for, drawn as they're needed, before MapLibre would warn of
+  // them as missing
+  map.setMissingStyleImageResolver(id => {
     if ((DRAWN_ICONS as readonly string[]).includes(id))
       map.addImage(id, poiIcon(id as typeof DRAWN_ICONS[number]), { pixelRatio: DENSITY })
   })
@@ -145,24 +217,25 @@ export const createMap = (
       if ("tiles" in source && source.tiles?.some(tile => tile.startsWith(`${PROTOCOL}://`)))
         map.refreshTiles(id)
   })
-  map.addControl(new AttributionControl({ compact: true }), "bottom-right")
+  map.addControl(foldedCredits(), "bottom-right")
   map.addControl(new NavigationControl({ visualizePitch: true }), "top-right")
   // Buses are only drawn once the map has loaded, but the location button is wanted right away
   let busPosition: (id: string) => Coordinates | undefined = () => undefined
-  const drawYou = showYou(map, panel, state, id => busPosition(id))
-
-  const show = framing(container, panel)
-  show(padding => map.jumpTo({ center: OPENING, padding }))
+  const { show, padding } = framing(container, panel, covering, () => viewOf(state.page.peek()))
+  const drawYou = showYou(map, padding, state, id => busPosition(id))
+  // Campus, centered in the map the sheet leaves in sight as the map opens there, and eased back there as the sheet
+  // moves until a page shows something else or the map's touched
+  show(padding => aimAt(map, padding, [OPENING], map.getZoom()))
   dropPins(map, state)
 
   map.on("load", () => {
     addLayers(map)
     listenForTaps(map, state, onTap)
-    drawLayers(map, state)
-    drawItinerary(map, state)
-    showFocus(map, state)
-    followPage(map, state, show)
-    showStatus(map, state, show)
+    drawLayers(map, state, styled)
+    drawItinerary(map, state, styled)
+    showFocus(map, state, styled)
+    followPage(map, state, show, id => busPosition(id))
+    showStatus(map, state, show, styled)
 
     busPosition = animateBuses(map, state.feed, state.drawn, state.focusedBuses)
     drawYou()

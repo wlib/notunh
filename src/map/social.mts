@@ -77,7 +77,7 @@ map.on("load", () => {
     shownRoutes:      r(new Set([route.id])),
     highlightedRoute: r(undefined),
     itinerary:        r(undefined)
-  })
+  }, r(true))
   // Larger than even a bus the app picks out, to be made out in a thumbnail
   map.getSource<GeoJSONSource>("vehicles")!.setData(collection([{
     type:       "Feature",

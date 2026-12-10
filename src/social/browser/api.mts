@@ -8,11 +8,13 @@
 // verified device is told their titles (worker/rooms.mts), and the finals, which only a verified device is told
 // (worker/finals.mts)
 
+import * as v from "valibot"
 import { Refused } from "bruh/rpc"
+import { Pin } from "../event.mts"
 import { Booked } from "../../courses/bookings.mts"
 import { Told } from "../../courses/finals.mts"
 import type { Day } from "../../shared/time.mts"
-import { device, deviceKept, recovered } from "../../reminders/browser/store.mts"
+import { device, deviceKept, fromCookie } from "../../reminders/browser/store.mts"
 import { readied, subscribe } from "../../reminders/browser/push.mts"
 import { readJson } from "../../shared/json.mts"
 import { bearerOf } from "../../../worker/session.mts"
@@ -24,8 +26,13 @@ const asDevice = async <T,>(call: () => Promise<T>) => {
   return call()
 }
 
+/** A pin, or none, as the Worker answers, or a failure where its answer isn't a pin a page can show */
 export const pin = (id: string) =>
-  api.pin(id)
+  api.pin(id).then(found => {
+    if (found && !v.is(Pin, found))
+      throw new Error("That event couldn't be read. Try again in a minute.")
+    return found
+  })
 
 /** A route of the Worker's own, asked as this device, if it has asked anything before, so the Worker knows who's reading */
 const asThis = async (path: string) => {
@@ -94,10 +101,11 @@ export const report = (id: string) =>
 
 /**
  * Who this device is to the Worker, as itself where its storage or else its cookie keeps it (store.mts); none for a
- * device that's asked nothing, so is no one yet, or one the Worker no longer knows
+ * device that's asked nothing, so is no one yet, or one the Worker no longer knows. Rejects where the Worker can't be
+ * reached, as it can't say then that the device is no one
  */
 export const me = async () => {
-  if (!(await deviceKept().catch(() => undefined) ?? await recovered()))
+  if (!(await deviceKept().catch(() => undefined) ?? await fromCookie()))
     return undefined
   return api.me().catch((error: unknown) => {
     if (error instanceof Refused && error.status === 401)

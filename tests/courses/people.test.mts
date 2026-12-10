@@ -2,7 +2,8 @@ import { test, expect } from "vitest"
 import fc from "fast-check"
 import { createPeople, nextTeaching, upcoming } from "../../src/courses/people.mts"
 import { createCourseSearch } from "../../src/courses/search.mts"
-import { activeTerms, occurrences, standing } from "../../src/courses/course.mts"
+import { activeTerms, meetingSpan, occurrences, standing } from "../../src/courses/course.mts"
+import { daysThrough } from "./generated.mts"
 import { addDays, atClock, localDay } from "../../src/shared/time.mts"
 import { aClock, aDay, calendar, fall, jterm, spring } from "./fixtures.mts"
 
@@ -27,7 +28,8 @@ test("a person's next class is the soonest start across every section they teach
     const now = atClock(day, time)
     const { current, next } = nextTeaching(person, calendar, now)
     const live = person.teaching.filter(({ term }) => activeTerms([term], now).length)
-    const all = live.flatMap(({ term, section }) => Array.from({ length: 21 }, (_, i) => occurrences(term, section, calendar, addDays(day, i))).flat())
+    // However far off, through each section's last meeting
+    const all = live.flatMap(({ term, section }) => daysThrough(day, meetingSpan(section).to).flatMap(on => occurrences(term, section, calendar, on)))
       .sort((a, b) => a.start - b.start || a.crn.localeCompare(b.crn))
     expect(next?.id).toBe(all.find(event => event.start > now)?.id)
     expect(current?.id).toBe(all.find(event => event.start <= now && now < event.end)?.id)

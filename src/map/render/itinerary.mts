@@ -17,10 +17,13 @@ export const drawItinerary = (
     feed:      Read<Feed>,
     itinerary: Read<Itinerary | undefined>,
     legPaths:  Read<LegPath[]>
-  }
+  },
+  styled: Read<boolean>
 ) => {
-  // Walks follow the streets and paths, and rides the route's shape
+  // Walks follow the streets and paths, and rides the route's shape, while the map has its style (drawLayers)
   watch(() => {
+    if (!styled.value)
+      return
     const itinerary = state.page.value?.kind === "directions" ? state.itinerary.value : undefined
     const paths = state.legPaths.value
     const source = map.getSource<GeoJSONSource>("itinerary")!

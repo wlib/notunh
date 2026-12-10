@@ -37,6 +37,7 @@ const Machines = ({ id }: { id: string }) =>
     const at = <ClockTime at={new Date(room.at)} />
     return (
       <>
+        {!machines.length && <p class="empty muted">No machines are listed for this room right now.</p>}
         {KINDS.filter(kind => summary[kind].total).map(kind => {
           const ofKind = machines.flatMap((machine, i) => machine.kind === kind ? [{ machine, assessment: assessed[i] }] : [])
           // With none free, the ones that'll free up come soonest first, out ones still last

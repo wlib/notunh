@@ -42,18 +42,18 @@ export const PhonesView = () => {
 
 /** Search's numbers for what's typed, each calling, and the page of them all */
 export const PhoneResults = ({ query }: { query: Read<string> }) =>
-  r(() => {
+  () => {
     const { isPage, phones } = phonesFor(query.value)
     return isPage &&
       <Group label="Phone numbers">
         {phones.slice(0, 3).map(phone => <PhoneRow phone={phone} />)}
         <Row what="All phone numbers" standing="›" onclick={() => state.go({ kind: "phones" })} />
       </Group>
-  })
+  }
 
 /** Directions' word on UNH Police's walking escort, where it's offered for the trip, which calls dispatch */
 export const Escort = () =>
-  r(() => {
+  () => {
     const [from, to, walk] = [state.from.value, state.to.value, state.walk.value]
     const campus = campusOf(state.gazetteer.value)
     return from && to && walk && offersEscort({ from, to, hasBus: state.ways.value.length > 0, meters: walk.meters, campus }) &&
@@ -61,4 +61,4 @@ export const Escort = () =>
         <p class="notice">{ESCORT}</p>
         <LinkLine href={`tel:${telOf(DISPATCH)}`}>Call for an escort · {DISPATCH.number}</LinkLine>
       </div>
-  })
+  }

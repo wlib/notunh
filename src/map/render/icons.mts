@@ -67,15 +67,19 @@ export const chevronIcon = (color: string) =>
     context.stroke()
   })
 
-// Glyphs on a 24 unit grid, after Tabler's wash machine, tools kitchen 2, building bank, and recycle, pared down to
-// read at a dozen pixels
+// Glyphs on a 24 unit grid, after Tabler's wash machine, tools kitchen 2, building bank, recycle, motorbike,
+// briefcase, code, and run, pared down to read at a dozen pixels
 const GLYPHS: Record<Building["kind"] | "columns" | typeof DRAWN_ICONS[number], string> = {
   columns:         "M4 9l8 -5l8 5z M4 20h16 M7 12v5 M12 12v5 M17 12v5",
   laundry:         "M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2z M16 14a4 4 0 1 1 -8 0a4 4 0 1 1 8 0 M8.5 6.5h.01 M11.5 6.5h.01",
   dining:          "M19 3v12h-5c-.02 -3.68 .18 -7.4 5 -12z M19 15v6 M8 3v18 M5 3v3a3 3 0 0 0 6 0v-3",
   bicycle_parking: "M9.5 15.5a3.5 3.5 0 1 1 -7 0a3.5 3.5 0 1 1 7 0 M21.5 15.5a3.5 3.5 0 1 1 -7 0a3.5 3.5 0 1 1 7 0 M6 15.5l4 -7h6.5l1.5 7 M6 15.5h6l4.5 -7 M10 8.5l2 7 M8.5 6.5h3 M16.5 8.5l-.75 -2.5h2",
   atm:             "M3 7a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2z M3 10h18 M7 15h3",
-  recycling:       "M12 17l-2 2l2 2 M10 19h9a2 2 0 0 0 1.75 -2.75l-.55 -1 M8.536 11l-.732 -2.732l-2.732 .732 M7.804 8.268l-4.5 7.794a2 2 0 0 0 1.506 2.89l1.141 .024 M15.464 11l2.732 .732l.732 -2.732 M18.196 11.732l-4.5 -7.794a2 2 0 0 0 -3.256 -.14l-.591 .976"
+  recycling:       "M12 17l-2 2l2 2 M10 19h9a2 2 0 0 0 1.75 -2.75l-.55 -1 M8.536 11l-.732 -2.732l-2.732 .732 M7.804 8.268l-4.5 7.794a2 2 0 0 0 1.506 2.89l1.141 .024 M15.464 11l2.732 .732l.732 -2.732 M18.196 11.732l-4.5 -7.794a2 2 0 0 0 -3.256 -.14l-.591 .976",
+  motorcycle_parking: "M8 16a3 3 0 1 1 -6 0a3 3 0 1 1 6 0 M22 16a3 3 0 1 1 -6 0a3 3 0 1 1 6 0 M5 16l4 -6h6l4 6 M9 10l3 6h4 M14 6h2l3 4",
+  office:          "M3 9a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v9a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2z M8 7v-2a2 2 0 0 1 2 -2h4a2 2 0 0 1 2 2v2 M3 13h18",
+  hackerspace:     "M7 8l-4 4l4 4 M17 8l4 4l-4 4 M14 4l-4 16",
+  running:         "M15 4a1 1 0 1 1 -2 0a1 1 0 1 1 2 0 M4 17l5 1l.75 -1.5 M15 21v-4l-4 -3l1 -6 M7 12v-3l5 -1l3 3l3 1"
 }
 
 type Disc = {
@@ -128,12 +132,17 @@ export const chapterIcon = (kind: Chapter["kind"]) =>
     ? { ring: "white", disc: GREEK[kind], ink: "white", ringWidth: 1.25, scale: 0.45, weight: 2.25, shadow: true }
     : { ring: GREEK[kind], disc: "white", ink: GREEK[kind], ringWidth: 1.75, scale: 0.45, weight: 2.25, shadow: true })
 
-// As Liberty's sprite draws points of interest, a colored glyph in a white disc ringed in grey, but for bicycle
-// parking, which is white on parking's blue
+// As Liberty's sprite draws points of interest, a colored glyph in a white disc ringed in grey, but for bicycle and
+// motorcycle parking, which are white on parking's blue
 const POI_ICON = { ring: "#bbb", disc: "white", ringWidth: 1, scale: 0.55, weight: 2.25 }
+const PARKING_ICON = { ...POI_ICON, ring: "white", disc: "#4898ff", ink: "white" }
 export const poiIcon = (name: typeof DRAWN_ICONS[number]) =>
   discIcon(21, name, {
-    bicycle_parking: { ...POI_ICON, ring: "white", disc: "#4898ff", ink: "white" },
-    atm:             { ...POI_ICON, ink: "#5d60be" },
-    recycling:       { ...POI_ICON, ink: "#76a723" }
+    bicycle_parking:    PARKING_ICON,
+    motorcycle_parking: PARKING_ICON,
+    atm:                { ...POI_ICON, ink: "#5d60be" },
+    recycling:          { ...POI_ICON, ink: "#76a723" },
+    office:             { ...POI_ICON, ink: "#666" },
+    hackerspace:        { ...POI_ICON, ink: "#666" },
+    running:            { ...POI_ICON, ink: "#76a723" }
   }[name])

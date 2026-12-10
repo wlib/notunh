@@ -1,8 +1,10 @@
 import { test, expect } from "vitest"
 import fc from "fast-check"
-import { type Permit, type Stay, type Who, fits, holds, inWinterSeason, options, paidStretches, segments, startOf, stateAt, walkFrom } from "../../src/parking/model.mts"
+import { type Permit, type Stay, type Who, fits, holds, inWinterSeason, options, paidStretches, reachOf, segments, startOf, stateAt, walkFrom } from "../../src/parking/model.mts"
+import { USNH_HOLIDAYS, holidaysOf } from "../../src/parking/holidays.mts"
 import { type Day, HOUR, addDays, atClock, dayStart, localDay, localMinutes, offsetAt, weekday } from "../../src/shared/time.mts"
 import { areas } from "./fixtures.mts"
+import { calendar } from "../courses/fixtures.mts"
 
 const today: Day = "2026-10-28"
 const clock = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`
@@ -198,7 +200,7 @@ test("segments name the moments the answer changes, so a row can say pay from 7 
 /** A destination on campus: Kingsbury Hall's door, more or less */
 const KINGSBURY = { lon: -70.9345, lat: 43.1336 }
 
-test("options rank by whether the stay fits, then by the walk, and a guessed point is only an estimate and never starts a route", () =>
+test("options rank by whether the stay fits, then by the walk, one that charges a few minutes further, and a guessed point is only an estimate and never starts a route", () =>
   fc.assert(fc.property(aWho, aStay, someHolidays, (who, stay, holidays) => {
     const starts: object[] = []
     const walks = { between: (from: { lon: number, lat: number }) => (starts.push(from), { meters: 100 + 1000 * Math.abs(from.lon - KINGSBURY.lon), coordinates: [], via: "network" as const }) }
@@ -208,7 +210,7 @@ test("options rank by whether the stay fits, then by the walk, and a guessed poi
     for (let i = 1; i < ranked.length; i++) {
       expect(RANK[ranked[i].fits]).toBeGreaterThanOrEqual(RANK[ranked[i - 1].fits])
       if (ranked[i].fits === ranked[i - 1].fits)
-        expect(ranked[i].walk!.meters).toBeGreaterThanOrEqual(ranked[i - 1].walk!.meters)
+        expect(reachOf(ranked[i])).toBeGreaterThanOrEqual(reachOf(ranked[i - 1]))
     }
     expect(starts).toHaveLength(areas.filter(area => !area.guessed).length)
     for (const option of ranked)
@@ -227,4 +229,96 @@ test("a guessed area has no start for a route, and without a walking network eve
   // With nowhere to go, options still rank by fit, then by cost
   const ranked = options(areas, {}, stay(next(1), "12:00", 2), NONE)
   expect(ranked.every(option => option.walk === undefined)).toBe(true)
+})
+
+/** A day and a minute of it from 7 on, when no winter ban applies whatever the season */
+const aDaytime = fc.tuple(aDay, fc.integer({ min: 7 * 60, max: 1439 }))
+
+test("[G-05] a UNH holiday is free of permits and meters whatever the weekday: a weekday lot is open to all and says why, and no zone charges", () =>
+  fc.assert(fc.property(anArea, aWho, aDaytime, someHolidays, (area, who, [day, minute], others) => {
+    const state = stateAt(area, who, atClock(day, clock(minute)), [...others, day])
+    expect(state.kind).not.toBe("pay")
+    expect(state.kind).not.toBe("unknown")
+    expect(state.why).not.toBe("Permit required")
+    if (holds(area, who.permit))
+      expect(state.kind).toBe("permit")
+    else if (area.zone)
+      expect(state).toEqual({ kind: "free", why: "Free: UNH holiday" })
+    else if (area.permits.length && !area.always)
+      expect(state).toEqual({ kind: "free", why: "Open to all: UNH holiday" })
+    // And a stay within the holiday's day costs nothing anywhere
+    const from = atClock(day, clock(minute))
+    expect(fits(area, who, { from, to: Math.min(from + 2 * HOUR, dayStart(addDays(day, 1))) }, [...others, day]).cost).toBe(0)
+  }), { numRuns: 300 })
+)
+
+test("a winter night is unknown only inside the ban's dates and hours, whatever the ban's dates are", () =>
+  fc.assert(fc.property(anArea, aWho, aStay, someHolidays, (area, who, stay, holidays) => {
+    for (const segment of segments(area, who, stay, holidays))
+      if (segment.kind === "unknown")
+        for (const at of [segment.from, segment.to - 1]) {
+          expect(inWinterSeason(localDay(at))).toBe(true)
+          expect(localMinutes(at)).toBeLessThan(7 * 60)
+        }
+  }), { numRuns: 300 })
+)
+
+test("the ban's season runs through 1 April and no later, every year", () =>
+  fc.assert(fc.property(fc.integer({ min: 2024, max: 2040 }), fc.integer({ min: 0, max: 90 }), fc.integer({ min: 1, max: 240 }), (year, into, after) => {
+    const within = addDays(`${year}-01-01`, into)
+    if (within <= `${year}-04-01`)
+      expect(inWinterSeason(within)).toBe(true)
+    const past = addDays(`${year}-04-01`, after)
+    if (past < `${year}-12-01`)
+      expect(inWinterSeason(past)).toBe(false)
+  }))
+)
+
+test.fails("[PARK-08] the ban starts on 1 January, as UNH's winter page and its policies say: no December night is under it", () =>
+  fc.assert(fc.property(fc.integer({ min: 2024, max: 2040 }), fc.integer({ min: 1, max: 31 }), fc.constantFrom(...areas.filter(area => !area.always && area.permits.length)), fc.integer({ min: 0, max: 7 * 60 - 1 }), (year, date, area, minute) => {
+    const day: Day = `${year}-12-${String(date).padStart(2, "0")}`
+    expect(inWinterSeason(`${year + 1}-01-01`)).toBe(true)
+    expect(inWinterSeason(day)).toBe(false)
+    // So a lot open to all at night says so, and not that the ban may apply
+    expect(stateAt(area, {}, atClock(day, clock(minute)), NONE).kind).toBe("free")
+  }))
+)
+
+/** A lot whose permits are checked on weekdays alone, and meters that charge on weekdays alone */
+const weekdayLot = areas.find(area => !area.always && !area.zone && area.permits.length > 0)!
+const weekdayMeters = areas.find(area => !area.permits.length && area.zone?.paid.every(({ days }) => days.length === 5))!
+
+/** What a weekday lot and weekday meters say at noon on a day, with UNH's holidays as the map gives them (holidaysOf) */
+const atNoon = (day: Day) =>
+  [weekdayLot, weekdayMeters].map(area => stateAt(area, {}, atClock(day, "12:00"), holidaysOf(calendar)))
+
+test("the holidays the academic calendar names are holidays to parking: at noon on one that's a weekday, a lot is open to all and meters are free", () => {
+  const named = calendar.holidays.filter(day => weekday(day) < 5)
+  expect(named.length).toBeGreaterThan(2)
+  for (const day of named)
+    expect(atNoon(day), day).toEqual([{ kind: "free", why: "Open to all: UNH holiday" }, { kind: "free", why: "Free: UNH holiday" }])
+  // And the weekday after one that isn't a holiday is an ordinary day
+  const ordinary = named.map(day => addDays(day, 1)).find(day => weekday(day) < 5 && !holidaysOf(calendar).includes(day))!
+  expect(atNoon(ordinary).map(({ kind }) => kind)).toEqual(["closed", "pay"])
+})
+
+test("[PARK-02] UNH's holidays the academic calendar leaves out are holidays to parking too: the Wednesday before Thanksgiving through the Friday after, Christmas, and the closure through New Year's Day", () => {
+  const year = +calendar.terms["202610"].start!.slice(0, 4)
+  // The fourth Thursday of November
+  const first = `${year}-11-01`
+  const thanksgiving = addDays(first, (3 - weekday(first) + 7) % 7 + 21)
+  const closure = Array.from({ length: 8 }, (_, i) => addDays(`${year}-12-25`, i))
+  for (const day of [addDays(thanksgiving, -1), thanksgiving, addDays(thanksgiving, 1), ...closure].filter(day => weekday(day) < 5))
+    expect(atNoon(day), day).toEqual([{ kind: "free", why: "Open to all: UNH holiday" }, { kind: "free", why: "Free: UNH holiday" }])
+})
+
+test("[PARK-02] parking's holidays are the academic calendar's and USNH's schedule, kept by hand with where it's from and when it was checked", () => {
+  expect(USNH_HOLIDAYS.source).toContain("https://www.unh.edu/hr/")
+  expect(USNH_HOLIDAYS.checked <= localDay(Date.now())).toBe(true)
+  const holidays = holidaysOf(calendar)
+  for (const day of [...calendar.holidays, ...Object.keys(USNH_HOLIDAYS.days)])
+    expect(holidays).toContain(day)
+  expect(holidays).toEqual([...new Set(holidays)].sort())
+  for (const day of ["2026-11-25", "2026-11-26", "2026-11-27", "2026-12-25", "2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31", "2027-01-01", "2027-01-18"])
+    expect(holidays).toContain(day)
 })

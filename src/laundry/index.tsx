@@ -15,12 +15,12 @@ import { RoomView } from "./ui/RoomView.tsx"
  * every page of its own has (PageHead)
  */
 const Head = () =>
-  r(() => openRoom.value && isFromList.value
+  () => openRoom.value && isFromList.value
     ? <header class="page-head">
         <a class="back" href="/laundry/" onclick={(event: MouseEvent) => { event.preventDefault(); history.back() }}><span aria-hidden="true">‹</span> All rooms</a>
         <AppTitle page="Laundry" />
       </header>
-    : <PageHead page="Laundry" sheet="/map/laundry" />)
+    : <PageHead page="Laundry" sheet="/map/laundry" />
 
 const App = () =>
   <main class="laundry">

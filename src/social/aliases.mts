@@ -62,6 +62,8 @@ export const ALIASES: Record<string, string> = {
   "Ritzman Labatory":            "Ritzman Laboratory",
   "Elliot Alumni Center":        "Elliott Alumni Center",
   "New Hampshire Public Television": "NHPBS Broadcast Center",
+  // As OpenStreetMap draws twice (MERGED in src/places/added.mts)
+  "Philbrook Dining Hall":       "Philbrook Hall",
   "A-Lot":                       "Lot S",
   "A Lot":                       "Lot S"
 }
@@ -71,11 +73,14 @@ export const ALIASES: Record<string, string> = {
  * cheesesteak: searched by, never read in a venue
  */
 export const NICKNAMES: Record<string, string> = {
-  "Philly":     "Philbrook Hall",
-  "Paul":       "Paul College",
-  "Whittemore": "Whittemore Center Arena",
-  "Whitt":      "Whittemore Center Arena",
-  "The Whitt":  "Whittemore Center Arena"
+  "Philly":         "Philbrook Hall",
+  "Paul":           "Paul College",
+  "Whittemore":     "Whittemore Center Arena",
+  "Whitt":          "Whittemore Center Arena",
+  "The Whitt":      "Whittemore Center Arena",
+  "Gym":            "Hamel Rec Center",
+  // The chain's name until 2019, as its signs and the stops named for them still say
+  "Dunkin' Donuts": "Dunkin'"
 }
 
 /** A hall or library by its first word, as "Morse" is Morse Hall and "Dimond" Dimond Library: each short name and the name it stands for */

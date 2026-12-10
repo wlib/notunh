@@ -9,22 +9,46 @@ import { type Space, type Standing, isFreeFor } from "./bookings.mts"
 import { roomKey } from "./rooms.mts"
 import { placeFinder, shortNames } from "../social/aliases.mts"
 import { fuzzySearch, latinize } from "../shared/fuzzy.mts"
-import { addDays, atClock, localDay, nextAt } from "../shared/time.mts"
+import { addDays, atClock, hhmm, localDay, nextAt } from "../shared/time.mts"
 
 /** How many rooms a search lists */
 const LIMIT = 8
 
-/** Whether a room as the registrar or a page writes it, "Kingsbury N343", is a space: its number, after its building as the first words or all of them */
-export const isSameRoom = (where: string, space: Pick<Space, "place" | "room">) => {
-  const words = where.trim().split(/\s+/)
-  const building = words.slice(0, -1).join(" ").toLowerCase()
-  const place = space.place.toLowerCase()
-  return words.at(-1)!.toUpperCase() === space.room.toUpperCase() && building !== "" && (place.startsWith(building) || building.startsWith(place))
+/**
+ * Whether a building as the registrar writes it is a space's: the first words of either, or word for word the start of
+ * each, as "Hamel Recreation Center" is "Hamel Rec Center"
+ */
+const isSameBuilding = (building: string, place: string) => {
+  const [a, b] = [building, place].map(name => name.toLowerCase().split(/\s+/))
+  return a.join(" ") !== "" && (b.join(" ").startsWith(a.join(" ")) || a.join(" ").startsWith(b.join(" ")) || (a.length === b.length && a.every((word, i) => word.startsWith(b[i]) || b[i].startsWith(word))))
 }
 
-/** The space a page's room is, by our name for it, else as the registrar writes it */
-export const spaceFor = (spaces: readonly Space[], where: string) =>
-  spaces.find(space => roomKey(space.where) === roomKey(where)) ?? spaces.find(space => isSameRoom(where, space))
+/** A space's number, where its name is one, or starts with one before what it is: "N343", "107C" of "107C Classroom" */
+const numberOf = (room: string) =>
+  room.match(/^([A-Z]?\d{2,4}[A-Z]?)(?:\s+\D.*)?$/i)?.[1].toUpperCase()
+
+/**
+ * Whether a room as the registrar or a page writes it, "Kingsbury N343", is a space: its number, after its building as
+ * the first words or all of them
+ */
+export const isSameRoom = (where: string, space: Pick<Space, "place" | "room">) => {
+  const words = where.trim().split(/\s+/)
+  return words.at(-1)!.toUpperCase() === space.room.toUpperCase() && isSameBuilding(words.slice(0, -1).join(" "), space.place)
+}
+
+/**
+ * The space a page's room is, by our name for it, else as the registrar writes it, else by its number alone where the
+ * space is the only one of its building named by it, as the registrar's "Hamel Recreation Center 107C" is Campus
+ * Rec's "107C Classroom"
+ */
+export const spaceFor = (spaces: readonly Space[], where: string) => {
+  const found = spaces.find(space => roomKey(space.where) === roomKey(where)) ?? spaces.find(space => isSameRoom(where, space))
+  if (found)
+    return found
+  const words = where.trim().split(/\s+/)
+  const numbered = spaces.filter(space => numberOf(space.room) === words.at(-1)!.toUpperCase() && isSameBuilding(words.slice(0, -1).join(" "), space.place))
+  return numbered.length === 1 ? numbered[0] : undefined
+}
 
 /** What a search asks of a room: free at an instant, room for some people, a study room, any room, and the rest of what's typed */
 export type Asked = { freeAt?: number, people?: number, isStudy?: boolean, isRoom?: boolean, words: string }
@@ -59,10 +83,13 @@ export const parseAsked = (query: string, now: number): Asked => {
   const study = take(STUDY)
   const room = take(ROOM)
   const clock = time && `${String(hour24(+(time[1] ?? time[4]), time[3] ?? time[6])).padStart(2, "0")}:${time[2] ?? time[5] ?? "00"}`
-  const freeAt = clock
+  const tomorrow = addDays(localDay(now), 1)
+  const freeAt =
     // A time this very minute is now's, not tomorrow's
-    ? isTomorrow ? atClock(addDays(localDay(now), 1), clock) : nextAt(clock, now - 60_000)
-    : isNow ? now : undefined
+    clock ? isTomorrow ? atClock(tomorrow, clock) : nextAt(clock, now - 60_000) :
+    // "Free tomorrow" is at this time of day tomorrow
+    isNow ? isTomorrow ? atClock(tomorrow, hhmm(now)) : now :
+            undefined
   return {
     ...freeAt !== undefined && { freeAt },
     ...people && { people: +(people[1] ?? people[2] ?? people[3]) },

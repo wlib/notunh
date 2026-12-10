@@ -10,8 +10,10 @@ import type { Result } from "../../social/event.mts"
 import { groupBy } from "../../shared/group.mts"
 import { daysBetween, localDay } from "../../shared/time.mts"
 import { ClockTime, Day, relativeDay } from "../../shell/intl.tsx"
-import { type GameEvent, againstOf, nextGames, results, scoreOf, sideOf, sportsFor } from "../sports.mts"
+import { type GameEvent, againstOf, gamesIn, nextGames, results, scoreOf, sideOf, sportsFor } from "../sports.mts"
 import { state } from "../state/map.mts"
+import { today } from "../../shell/lifecycle.mts"
+import { isSameList } from "../../shell/state.mts"
 import { nowMs } from "./common.tsx"
 import { Group } from "./Courses.tsx"
 import { DayName, Head, Row } from "./Pages.tsx"
@@ -45,22 +47,21 @@ const NextRow = ({ game }: { game: GameEvent }) =>
 
 /** A day results were on as its heading says it: "Today", "Yesterday", or "Sat, Nov 21" */
 const DayHeading = ({ day }: { day: string }) => {
-  const ago = daysBetween(day, localDay(nowMs()))
+  const ago = daysBetween(day, today.value)
   return ago >= 0 && ago < 2 ? <>{relativeDay(-ago)}</> : <Day of={day} weekday="short" month="short" day="numeric" />
 }
 
 /** The scores in the sheet: the next few games, then each day's results, newest first */
 export const SportsView = () => {
   state.focusAt({ kind: "sports" }, undefined)
-  return r(() => {
-    const { games } = state.events.value
-    const next = nextGames(games, nowMs())
-    const days = groupBy(results(games), game => localDay(game.start))
+  const next = r(() => nextGames(gamesIn(state.events.value), nowMs()), { isEqual: isSameList })
+  return () => {
+    const days = groupBy(results(gamesIn(state.events.value)), game => localDay(game.start))
     return <>
       <Head kind="Campus" title="Sports" />
-      {next.length > 0 && <>
+      {() => next.value.length > 0 && <>
         <h2 class="eyebrow">Next</h2>
-        <ul class="rows">{next.map(game => <NextRow game={game} />)}</ul>
+        <ul class="rows">{next.value.map(game => <NextRow game={game} />)}</ul>
       </>}
       {days.size
         ? [...days].map(([day, played]) => <>
@@ -70,7 +71,7 @@ export const SportsView = () => {
         : <p class="muted">No results yet.</p>}
       <p class="view-foot muted">Final scores from <a href="https://unhwildcats.com" target="_blank" rel="noopener">UNH Athletics</a>, updated nightly.</p>
     </>
-  })
+  }
 }
 
 /** A game's final score, on its page, in the type of its time: "W 3–1 · Final", or a meet's "8th place · Final" */
@@ -79,20 +80,20 @@ export const FinalScore = ({ result }: { result: Result }) =>
 
 /** Campus's line: the latest result, "W 3–1 vs Maine · Women's Ice Hockey", or "8th place at America East Championship · Women's Cross Country" */
 export const SportsFact = () =>
-  r(() => {
-    const [latest] = results(state.events.value.games)
+  () => {
+    const [latest] = results(gamesIn(state.events.value))
     return latest?.game.result
       ? <><Score result={latest.game.result} alone />{againstOf(latest.game) && ` ${againstOf(latest.game)}`} · {latest.game.sport}</>
       : "Scores across UNH's teams"
-  })
+  }
 
 /** Search's results of a sport for what's typed, the newest first, and the page of them all */
 export const SportResults = ({ query }: { query: Read<string> }) =>
-  r(() => {
-    const { isPage, found } = sportsFor(query.value, state.events.value.games)
+  () => {
+    const { isPage, found } = sportsFor(query.value, gamesIn(state.events.value))
     return isPage &&
       <Group label="Sports">
         {found.slice(0, 3).map(game => <ResultRow game={game} />)}
         <Row what="All scores" standing="›" onclick={() => state.go({ kind: "sports" })} />
       </Group>
-  })
+  }

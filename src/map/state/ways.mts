@@ -22,6 +22,15 @@ export const patternKey = (itinerary: Itinerary) =>
 export const byPattern = (itineraries: Itinerary[]) =>
   [...groupBy(itineraries, patternKey).values()]
 
-/** The departures of a way other than the one shown, soonest first */
-export const othersOf = (departures: Itinerary[], shown: Itinerary) =>
-  departures.filter(departure => departure !== shown).sort((a, b) => a.start - b.start)
+/**
+ * The departures of a way other than the one shown, soonest first, one a minute of the clock, as that's how they read:
+ * of two leaving in the same minute, the better ranked, and none in the shown one's minute
+ */
+export const othersOf = (departures: Itinerary[], shown: Itinerary) => {
+  const minuteOf = (departure: Itinerary) => Math.floor(departure.start / 60)
+  const byMinute = new Map<number, Itinerary>()
+  for (const departure of departures)
+    if (minuteOf(departure) !== minuteOf(shown) && !byMinute.has(minuteOf(departure)))
+      byMinute.set(minuteOf(departure), departure)
+  return [...byMinute.values()].sort((a, b) => a.start - b.start)
+}

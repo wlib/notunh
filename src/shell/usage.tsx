@@ -93,10 +93,20 @@ export const capture = (event: string, properties?: Properties) => {
 if (isSending)
   watch([choice], () => void start().then(follow))
 
-// Asked once, on whichever page someone opens first, without getting in the way of it
-document.body.append(
+/** The front door's own setting for usage stats, which asks the same as the prompt while it's open */
+const setting = document.querySelector<HTMLDetailsElement>("details#usage")
+const isSettingOpen = r(setting?.open ?? false)
+setting?.addEventListener("toggle", () => isSettingOpen.value = setting.open)
+
+/** Whether the prompt asks, until there's an answer, but not beside the setting, which is the question in full */
+const isAsking = r(() => !choice.value && !isPrivate && !isSettingOpen.value)
+
+// Asked once, on whichever page someone opens first, without getting in the way of it: laid over the page's foot, but
+// first in its order, so it's reached by keyboard before the page, and put away by Escape as No, as anything laid
+// over a page is, unless the key is a field's or a dialog's
+document.body.prepend(
   <div class="usage-prompt-slot">
-    {() => !choice.value && !isPrivate &&
+    {() => isAsking.value &&
       <aside class="usage-prompt" aria-label="Usage stats">
         <p>Let notunh collect non-identifying usage stats? <a href="/#usage">See details</a></p>
         <div class="actions">
@@ -107,3 +117,7 @@ document.body.append(
     }
   </div>
 )
+addEventListener("keydown", event => {
+  if (event.key === "Escape" && isAsking.peek() && !(event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable], dialog")))
+    choice.value = "no"
+})

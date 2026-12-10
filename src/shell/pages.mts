@@ -6,6 +6,13 @@ export { SITE } from "../shared/site.mts"
 
 export const NAME = "notunh"
 
+/**
+ * A page's title as a tab and search show it: what it's of, with what says it's of UNH unless that already does, and
+ * the site's name: "Morse Hall · UNH map · notunh"
+ */
+export const titled = (title: string, context?: string) =>
+  [title, context && !title.includes("UNH") ? context : "", NAME].filter(Boolean).join(" · ")
+
 /** IndexNow's key (scripts/indexnow.mts), public by design: served at /<key>.txt to show the site is ours to submit */
 export const INDEXNOW_KEY = "e83e399a2da2bed37da4f7df04e60177"
 

@@ -66,8 +66,12 @@ export type Seen = v.InferOutput<typeof Seen>
 export const KINDS = ["due", "update", "over"] as const
 export type Kind = typeof KINDS[number]
 
-/** What a push carries to the phone: its shape's version, the reminder, why, what the forecast says of its run, and when */
-export const Wake = v.object({ v: v.literal(WAKE_VERSION), reminder: v.string(), kind: v.picklist(KINDS), seen: Seen, at: v.number() })
+/**
+ * What a push carries to the phone: its shape's version, the reminder, why, what the forecast says of its run, when,
+ * and the watch it was for, by its `at`, which tells a class's visits apart under the one id (queue.mts); a push made
+ * before the Worker sent that has none
+ */
+export const Wake = v.object({ v: v.literal(WAKE_VERSION), reminder: v.string(), kind: v.picklist(KINDS), seen: Seen, at: v.number(), for: v.optional(v.number()) })
 export type Wake = v.InferOutput<typeof Wake>
 
 export type Watched = Watch & {

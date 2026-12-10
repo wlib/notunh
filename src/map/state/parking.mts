@@ -1,10 +1,12 @@
 // Parking on the map: UNH's parking areas (src/parking/), loaded with the page as its head names them
-// (state/data.mts), as small as the courses' index; UNH's holidays, from that index's calendar; and your permit,
-// synced with your other things (src/shell/sync.mts). Reactive values only, no DOM
+// (state/data.mts), as small as the courses' index; UNH's holidays, from that index's calendar and USNH's schedule
+// (src/parking/holidays.mts); and your permit, synced with your other things (src/shell/sync.mts). Reactive values
+// only, no DOM
 
 import * as v from "valibot"
 import { r } from "bruh/reactive"
 import { type Purpose, type Stay, Permit } from "../../parking/model.mts"
+import { holidaysOf } from "../../parking/holidays.mts"
 import type { Visit } from "../../shared/visit.mts"
 import { HOUR } from "../../shared/time.mts"
 import { synced } from "../../shell/sync.mts"
@@ -39,7 +41,7 @@ export const readPermit = (stored: unknown): Permit | undefined =>
 
 export const createParkingState = ({ coursesIndex }: Pick<MapData, "coursesIndex">) => {
   /** UNH's holidays, when its permits aren't checked and its meters are free */
-  const holidays = r(() => coursesIndex.value.calendar.holidays)
+  const holidays = r(() => holidaysOf(coursesIndex.value.calendar))
 
   /** Your permit, kept as the Permit it is, or null for none */
   const permit = synced<Permit | undefined>("parking-permit", readPermit, value => value ?? null)

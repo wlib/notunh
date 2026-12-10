@@ -54,16 +54,16 @@ export const Feed = () => {
     navigator.clipboard?.writeText(location.origin + path).then(() => standing.value = "Link copied.", () => {})
   return <>
     <div class="view-actions">
-      {r(() => state.feedPath.value
+      {() => state.feedPath.value
         ? <a class="button" href={webcal(state.feedPath.value)} onclick={() => capture("calendar_subscribed")}>Subscribe</a>
-        : <button type="button" class="button" onclick={made(path => location.assign(webcal(path)))}>Subscribe</button>)}
+        : <button type="button" class="button" onclick={made(path => location.assign(webcal(path)))}>Subscribe</button>}
       <button type="button" class="button" onclick={made(copy)}>Copy link</button>
     </div>
     <p class="muted">
       Your classes and events in your calendar app, kept up to date. Anyone with the link can read them.
-      {r(() => state.feedPath.value && <> <button type="button" class="go" onclick={() => void state.makeFeed().then(() => standing.value = "New link made; the old one no longer works.", failed)}>New link</button></>)}
+      {() => state.feedPath.value && <> <button type="button" class="go" onclick={() => void state.makeFeed().then(() => standing.value = "New link made; the old one no longer works.", failed)}>New link</button></>}
     </p>
-    {r(() => standing.value && <p class="notice" role="status">{standing.value}</p>)}
+    {() => standing.value && <p class="notice" role="status">{standing.value}</p>}
   </>
 }
 
@@ -96,8 +96,8 @@ export const MyCalendar = () => {
   void state.refreshCalendars()
   return (
     <section class="you-section">
-      <h3 class="eyebrow">My calendar</h3>
-      {r(() => state.calendars.value.length > 0 &&
+      <h2 class="eyebrow">My calendar</h2>
+      {() => state.calendars.value.length > 0 &&
         <ul class="rows" aria-label="Calendars">
           {state.calendars.value.map(({ id, name, at, events }) => {
             const classes = new Set(matched.value.flatMap(({ event, match }) => match.found && events.includes(event) ? [match.found.section] : []))
@@ -117,8 +117,7 @@ export const MyCalendar = () => {
               </li>
             )
           })}
-        </ul>
-      )}
+        </ul>}
       <p class="muted">Add yours from Canvas, Google or Outlook, by its link or an .ics file. It's kept on this device only.</p>
       <div class="field-row">
         {link}
@@ -126,7 +125,7 @@ export const MyCalendar = () => {
       </div>
       {file}
       <button type="button" class="button" disabled={isAdding} onclick={() => file.click()}>Choose a file</button>
-      {r(() => standing.value && <p class="notice" role="status">{standing.value}</p>)}
+      {() => standing.value && <p class="notice" role="status">{standing.value}</p>}
     </section>
   )
 }

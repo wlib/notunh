@@ -8,15 +8,18 @@
 // verifies the device that asked for it and the ones linked to it, and the Worker refuses it anywhere else, which is
 // offered a code of its own instead. Nothing here is required for anything else
 
-import { flush, r } from "bruh/reactive"
+import { type Read, flush, r, untrack } from "bruh/reactive"
+import { Refused } from "bruh/rpc"
 import * as api from "../../social/browser/api.mts"
-import { LINK_TTL, linkUrl, parseCode as parseLinkCode, shown } from "../../social/link.mts"
+import { ALPHABET, LENGTH, LINK_TTL, linkUrl, parseCode as parseLinkCode, shown } from "../../social/link.mts"
 import { type Verified, CODE_TTL, RESEND_AFTER, parseCode, parseVerify } from "../../social/email.mts"
 import { clockOf } from "../../shared/time.mts"
 import { remembered } from "../../shell/state.mts"
 import { encode, pathOf } from "../../social/qr.mts"
 import { capture } from "../../shell/usage.tsx"
-import { sync } from "../../shell/sync.mts"
+import { isForgetting, prefs, sync } from "../../shell/sync.mts"
+import { OFFLINE } from "../../shell/api.mts"
+import { isOnline } from "../../shell/observed.mts"
 import { state } from "../state/map.mts"
 import { MyCalendar } from "./Calendars.tsx"
 import { MyCourses } from "./Courses.tsx"
@@ -25,15 +28,21 @@ import { ActivityRow } from "./Explore.tsx"
 import { EventRow, Head } from "./Pages.tsx"
 import { Asks, YourReminders } from "./Reminders.tsx"
 
-/** The UNH address verified for this device's person, null for none, or undefined till the Worker's said */
-export const verified = r<string | null | undefined>(undefined)
+/** The UNH address the Worker last said is verified for this device's person, kept for while it can't be asked */
+const lastVerified = remembered<string | null>("verified-as", stored => typeof stored === "string" ? stored : null)
+
+/**
+ * The UNH address verified for this device's person, null for none, or undefined till the Worker's said; as it last
+ * said meanwhile, where it said there was one, so a device verified stays so while the Worker can't be asked
+ */
+export const verified = r<string | null | undefined>(lastVerified.peek() ?? undefined)
 
 /**
  * Takes the address the Worker says is verified: with one, asks for the finals only it's told, and with none, forgets
  * any kept here
  */
 const verifiedAs = (address: string | null) => {
-  verified.value = address
+  verified.value = lastVerified.value = address
   if (address)
     state.askFinals()
   else
@@ -43,9 +52,12 @@ const verifiedAs = (address: string | null) => {
 /** How often a device showing a code asks whether it's been approved */
 const POLL_MS = 2000
 
-/** What the page's fragment asked for: approving a code shown elsewhere, or verifying by an emailed code's link */
-const asked = (() => {
-  const hash = new URLSearchParams(location.hash.slice(1))
+/**
+ * What a page's fragment asks for: approving a code shown elsewhere, or verifying by an emailed code's link; taken
+ * out of its address, so it's asked once
+ */
+const askedBy = (fragment: string) => {
+  const hash = new URLSearchParams(fragment.slice(1))
   const link = hash.get("link")
   const verify = hash.get("verify")
   if (link || verify)
@@ -53,11 +65,28 @@ const asked = (() => {
   if (link)
     return { kind: "link" as const, code: parseLinkCode(link) }
   const opened = parseVerify(verify)
-  return opened && { kind: "verify" as const, ...opened }
-})()
+  return opened ? { kind: "verify" as const, ...opened } : undefined
+}
 
-/** What the page was opened for, taken once by what answers it, so going back to You doesn't ask or verify again */
+/** What the page was opened for */
+const asked = askedBy(location.hash)
+
+/** What the page was last asked for, taken once by what answers it, so going back to You doesn't ask or verify again */
 let unanswered = asked
+
+/** How many times a link opened into the page already open has asked it something, as You is made anew for each */
+const askedSince = r(0)
+
+// A link opened into a tab already on the map, as a mail app or the address bar does, changes only the fragment, and
+// asks as one opened cold does
+addEventListener("hashchange", () => {
+  const found = askedBy(location.hash)
+  if (!found)
+    return
+  unanswered = found
+  askedSince.value++
+  state.amend({ kind: "you" })
+})
 
 const take = <K extends NonNullable<typeof asked>["kind"],>(kind: K) => {
   const taken = unanswered?.kind === kind ? unanswered as Extract<NonNullable<typeof asked>, { kind: K }> : undefined
@@ -72,6 +101,17 @@ const take = <K extends NonNullable<typeof asked>["kind"],>(kind: K) => {
  */
 export const refreshVerified = () =>
   void api.me().then(me => verifiedAs(me?.verified ?? null), () => {})
+
+// Asked again on coming back to the page or online, as another linked device may have verified one meanwhile
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible")
+    refreshVerified()
+})
+addEventListener("online", refreshVerified)
+
+/** What a section says it stands at, but that it's offline once it's online again */
+const standingOf = (standing: Read<string | undefined>) =>
+  r(() => standing.value === OFFLINE && isOnline.value ? undefined : standing.value)
 
 /** Linking merges both devices' people, either way round, so either side takes the other's things and address */
 const takeMerged = () => {
@@ -120,12 +160,13 @@ const LinkAsked = () => {
     isBusy.value = true
     void approving(code!).then(said => standing.value = said, (error: Error) => standing.value = error.message).finally(() => isBusy.value = false)
   }
-  return r(() => isOpen.value && code && (
+  const said = standingOf(standing)
+  return () => isOpen.value && code && (
     <section class="you-section you-ask" aria-label="Link a device">
-      <h3 class="eyebrow">Link a device</h3>
-      {() => standing.value
+      <h2 class="eyebrow">Link a device</h2>
+      {() => said.value
         ? <>
-            <p class="notice" role="status">{standing.value}</p>
+            <p class="notice" role="status">{said.value}</p>
             <div class="field-row"><button type="button" class="button" onclick={() => isOpen.value = false}>Done</button></div>
           </>
         : <>
@@ -138,69 +179,101 @@ const LinkAsked = () => {
           </>
       }
     </section>
-  ))
+  )
+}
+
+/** The code this device shows, kept for its life, so a reload while it's waited on shows it again */
+const shownHere = remembered<string | null>("link-shown", stored => typeof stored === "string" && parseLinkCode(stored) === stored ? stored : null)
+
+/** Why something typed isn't a code: a code's letters and digits, of which there are eight, are never 0, O, 1, I, L, or U */
+const notACode = (typed: string) => {
+  const letters = typed.toUpperCase().replace(/[^0-9A-Z]/g, "")
+  return letters.length === LENGTH && [...letters].some(letter => !ALPHABET.includes(letter))
+    ? "A code never has 0, O, 1, I, L, or U."
+    : "A code is eight letters and digits."
+}
+
+let timer: ReturnType<typeof setInterval> | undefined
+/**
+ * Asks whether the code shown has been approved: every so often, and at once on coming back to this page, as from
+ * approving it on the other device. One for the page, however many times You is made, which stops the one before
+ */
+let check: (() => void) | undefined
+
+const stop = () => {
+  clearInterval(timer)
+  timer = undefined
+  if (check)
+    removeEventListener("focus", check)
+  check = undefined
 }
 
 /**
  * Linking this device: a new one shows a code, saying what to do on the other, and says so once it's approved, which
- * it asks every couple of seconds and at once on coming back to the page; a device you already use types a code
- * another shows, or scans its QR (LinkAsked)
+ * it asks every couple of seconds and at once on coming back to the page, or that it expired, as the Worker says by
+ * its own clock; a device you already use types a code another shows, or scans its QR (LinkAsked)
  */
 const Devices = () => {
   const code = r<string>()
   const standing = r<string>()
   const typed = r("")
-  let timer: ReturnType<typeof setInterval> | undefined
-  /** Asks whether the code shown has been approved: every so often, and at once on coming back to this page, as from approving it on the other device */
-  let check: (() => void) | undefined
 
-  const stop = () => {
-    clearInterval(timer)
-    timer = undefined
-    if (check)
-      removeEventListener("focus", check)
-    check = undefined
+  /** Done with the code shown, for whatever reason, here and after a reload */
+  const ended = () => {
+    stop()
+    code.value = undefined
+    shownHere.value = null
+  }
+
+  /** Shows a code, and asks after it till it's approved or expired */
+  const showing = (made: string) => {
+    code.value = shownHere.value = made
+    stop()
+    check = () => api.linked(made).then(answer => {
+      if (answer?.linked) {
+        ended()
+        standing.value = "Linked. Your courses, saves, and settings from your other device are here now."
+        capture("device_linked")
+        takeMerged()
+      }
+      else if (!answer || answer.expired) {
+        ended()
+        standing.value = "The code expired before it was approved. Show a new one."
+      }
+    }, (error: unknown) => {
+      // A device the Worker no longer knows has no code to wait on; anything else is asked again
+      if (error instanceof Refused && error.status === 401)
+        ended()
+    })
+    timer = setInterval(check, POLL_MS)
+    addEventListener("focus", check)
   }
 
   const show = () => {
     standing.value = undefined
-    api.linkCode().then(({ code: made, expires }) => {
-      code.value = made
-      stop()
-      check = () => api.linked(made).then(answer => {
-        if (answer?.linked) {
-          stop()
-          code.value = undefined
-          standing.value = "Linked. Your courses, saves, and settings from your other device are here now."
-          capture("device_linked")
-          takeMerged()
-        }
-        else if (!answer || Date.now() > expires) {
-          stop()
-          code.value = undefined
-          standing.value = "The code expired before it was approved. Show a new one."
-        }
-      }, () => {})
-      timer = setInterval(check, POLL_MS)
-      addEventListener("focus", check)
-    }, (error: Error) => standing.value = error.message)
+    api.linkCode().then(({ code: made }) => showing(made), (error: Error) => standing.value = error.message)
   }
 
-  const cancel = () => {
-    stop()
-    code.value = undefined
+  // A code shown before a reload is shown again, and asked after at once, as it may have been approved or expired
+  if (shownHere.peek()) {
+    showing(shownHere.peek()!)
+    check!()
   }
+
+  const cancel = ended
 
   const approve = (event: Event) => {
     event.preventDefault()
     const parsed = parseLinkCode(typed.peek())
     if (!parsed)
-      return standing.value = "A code is eight letters and digits."
+      return standing.value = notACode(typed.peek())
     void approving(parsed).then(said => {
       standing.value = said
       typed.value = input.value = ""
     }, (error: Error) => standing.value = error.message)
   }
+
+  const said = standingOf(standing)
 
   const input: HTMLInputElement = <input type="text" inputmode="text" autocapitalize="characters" autocomplete="off" spellcheck={false} enterkeyhint="go" placeholder="ABCD-EFGH" aria-label="Code from another device" oninput={() => {
     typed.value = input.value
@@ -209,7 +282,7 @@ const Devices = () => {
 
   return (
     <section class="you-section">
-      <h3 class="eyebrow">Devices</h3>
+      <h2 class="eyebrow">Devices</h2>
       {() => code.value
         ? <>
             <p><strong>On your other device:</strong> open notunh, go to You, and type this code under Devices, or scan it with the camera. It works for {LINK_TTL / 60_000} minutes.</p>
@@ -227,7 +300,7 @@ const Devices = () => {
             </form>
           </>
       }
-      {() => standing.value && <p class="notice" role="status">{standing.value}</p>}
+      {() => said.value && <p class="notice" role="status">{said.value}</p>}
     </section>
   )
 }
@@ -245,9 +318,16 @@ const sentAt = (address: string) => {
   return at !== undefined && at > Date.now() - CODE_TTL ? at : undefined
 }
 
-/** The address of the code this device last asked for, still good, if it's asked for one */
-const lastSent = (): string | undefined =>
-  Object.entries(sentHere.peek()).filter(([, at]) => at > Date.now() - CODE_TTL).sort(([, a], [, b]) => b - a)[0]?.[0]
+/** The address the code's step last showed, which a reload comes back to while its code is good */
+const shownTo = remembered<string | null>("email-shown", stored => typeof stored === "string" ? stored : null)
+
+/** The address of the code the page last showed it waits for, else of the code this device last asked for, still good, if any */
+const lastSent = (): string | undefined => {
+  const shown = shownTo.peek()
+  return shown !== null && sentAt(shown) !== undefined
+    ? shown
+    : Object.entries(sentHere.peek()).filter(([, at]) => at > Date.now() - CODE_TTL).sort(([, a], [, b]) => b - a)[0]?.[0]
+}
 
 /** A wrong code, with the guesses it has left */
 const wrongly = (refused: string, left?: number) =>
@@ -270,7 +350,25 @@ const Email = () => {
   /** Whether sending to the address shown again waits a little, as the Worker would refuse it */
   const isCooling = r(false)
   const standing = r<string>()
+  const said = standingOf(standing)
   let cooling: ReturnType<typeof setTimeout> | undefined
+
+  /** Waits to send again until `ms` from now */
+  const cool = (ms: number) => {
+    isCooling.value = ms > 0
+    clearTimeout(cooling)
+    cooling = setTimeout(() => isCooling.value = false, ms)
+  }
+
+  /** The code's step for an address, as shown, and kept as the one a reload comes back to */
+  const waitFor = (to: { address: string, at?: number, again: boolean }) => {
+    sentTo.value = to
+    shownTo.value = to.address
+  }
+
+  // The code's step come back to waits as long as it did, from when this device was sent it
+  if (resumed)
+    cool(sentAt(resumed)! + RESEND_AFTER - Date.now())
 
   const failed = (error: Error) =>
     standing.value = error.message
@@ -308,13 +406,11 @@ const Email = () => {
   // Sending takes the Worker a few seconds, so the button says so meanwhile rather than seeming to need another tap
   const send = (to: string, again: boolean) => busy(async () => {
     const { at, again: after } = await api.sendCode(to)
-    sentTo.value = { address: to.trim().toLowerCase(), at, again }
+    waitFor({ address: to.trim().toLowerCase(), at, again })
     sentHere.value = { ...sentHere.peek(), [to.trim().toLowerCase()]: Date.now() }
     code.value = ""
     codeInput.value = ""
-    isCooling.value = true
-    clearTimeout(cooling)
-    cooling = setTimeout(() => isCooling.value = false, after - at)
+    cool(after - at)
     flush()
     codeInput.focus()
   })
@@ -325,7 +421,8 @@ const Email = () => {
     const to = address.peek().trim().toLowerCase()
     const at = sentAt(to)
     if (at !== undefined && at > Date.now() - RESEND_AFTER) {
-      sentTo.value = { address: to, again: false }
+      waitFor({ address: to, again: false })
+      cool(at + RESEND_AFTER - Date.now())
       flush()
       return codeInput.focus()
     }
@@ -387,7 +484,7 @@ const Email = () => {
 
   return (
     <section class="you-section">
-      <h3 class="eyebrow">UNH email</h3>
+      <h2 class="eyebrow">UNH email</h2>
       {() => verified.value
         ? <p>Verified as <strong>{verified.value}</strong>.</p>
         : <p class="muted">To see your exam rooms or post events for everyone.</p>
@@ -413,14 +510,14 @@ const Email = () => {
           {" "}<button type="button" class="go" disabled={r(() => isBusy.value || isCooling.value)} onclick={() => send(sentTo.peek()!.address, true)}>Send again</button>
         </p>
       </div>
-      {() => standing.value && <p class="notice" role="status">{standing.value}</p>}
+      {() => said.value && <p class="notice" role="status">{said.value}</p>}
     </section>
   )
 }
 
 /** The sessions you've saved still to come, soonest first, and the activities you follow, when there are any */
 const Saved = () =>
-  r(() => {
+  () => {
     const saved = state.events.value.events.filter(event => state.isSessionSaved(event) && event.end > nowMs()).sort((a, b) => a.start - b.start)
     const followed = state.listings.value.filter(listing => state.isFollowing(listing.key))
     return <>
@@ -433,28 +530,41 @@ const Saved = () =>
         <ul class="rows">{followed.map(listing => <ActivityRow listing={listing} />)}</ul>
       </>}
     </>
-  })
+  }
+
+/**
+ * What's said where this browser loses your things between visits, as a Private window may (src/shell/sync.mts): they
+ * come back from the Worker once sent, so what's at risk is what isn't yet
+ */
+const forgettingSaid = (isPending: boolean) =>
+  `This browser isn't keeping your things between visits, as a Private window may not, so they're kept by notunh once sent.${isPending ? " Some changes aren't sent yet: keep this page open until you're online." : ""}`
 
 /**
  * You: this device, your reminders and asks, what you've saved, your courses, your calendars, your UNH email, and your
  * devices; a device's code or an email's link it was opened by first
  */
-export const YouView = () => {
-  const isVerifying = unanswered?.kind === "verify"
-  return <>
-    <Head title="You" />
-    <p class="view-facts">{() => verified.value ? <>This device · <strong>{verified.value}</strong></> : "This device · no account"}</p>
-    <LinkAsked />
-    {isVerifying && <Email />}
-    <YourReminders />
-    <Asks />
-    <Saved />
-    <MyCourses />
-    <MyCalendar />
-    {!isVerifying && <Email />}
-    <Devices />
-  </>
-}
+export const YouView = () =>
+  () => {
+    // Made anew for each link opened into the page, which asks again
+    void askedSince.value
+    return untrack(() => {
+      const isVerifying = unanswered?.kind === "verify"
+      return <>
+        <Head title="You" />
+        <p class="view-facts">{() => verified.value ? <>This device · <strong>{verified.value}</strong></> : verified.value === null ? "This device · no account" : "This device"}</p>
+        {() => isForgetting.value && <p class="notice" role="status">{forgettingSaid(prefs.pending.value)}</p>}
+        <LinkAsked />
+        {isVerifying && <Email />}
+        <YourReminders />
+        <Asks />
+        <Saved />
+        <MyCourses />
+        <MyCalendar />
+        {!isVerifying && <Email />}
+        <Devices />
+      </>
+    })
+  }
 
 /** Whether the page opened to approve or confirm something, which You should show at once */
 export const isAsked = asked !== undefined

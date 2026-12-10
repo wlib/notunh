@@ -20,7 +20,7 @@ import { HOST } from "../src/shared/site.mts"
 import { LIGHT, SURFACE } from "../src/shell/theme.mts"
 
 /** Bumped when the card's look changes, so every card's address changes with it */
-export const LOOK = 1
+export const LOOK = 2
 
 const FONTS = ([[latin500, 500], [latin600, 600], [latin800, 800], [extended500, 500], [extended600, 600], [extended800, 800]] as const)
   .map(([data, weight]) => ({ name: "Inter", data, weight, style: "normal" as const }))
@@ -42,9 +42,14 @@ const div = (style: Record<string, unknown>, ...children: Child[]): Node =>
 export const drawable = (text: string) =>
   text.replace(/[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\u200d\ufe0f]/gu, "").replace(/\s+/g, " ").trim().replace(/(\d) ([AP]M)\b/g, "$1\u00a0$2")
 
-/** The title's size, smaller the longer it is, so most fit in two lines and any in three */
-const titleSize = (title: string) =>
-  title.length <= 18 ? 92 : title.length <= 40 ? 76 : 62
+/**
+ * The title's size and most lines: smaller the longer it is, so most fit in two lines and any in three, or any in two
+ * under details of three lines, which would otherwise push the card's foot to its edge
+ */
+const titleStyle = (title: string, isCrowded: boolean) => ({
+  fontSize:  title.length <= 18 ? 92 : title.length <= (isCrowded ? 30 : 40) ? 76 : 62,
+  lineClamp: isCrowded ? 2 : 3
+})
 
 // A map pin, as the pin's own card has (scripts/pin-image.mts), beside the words
 const PIN = ["M60 0c-50 0-90 40-90 90 0 70 90 150 90 150s90-80 90-150c0-50-40-90-90-90z", "M88 90a28 28 0 1 1-56 0a28 28 0 1 1 56 0z"]
@@ -64,7 +69,7 @@ export const cardOf = ({ kind, title, lines: [first = "", ...rest] }: Preview): 
     ),
     div({ flexDirection: "column", flexGrow: 1, justifyContent: "center", width: 820, paddingBottom: 12 },
       div({ ...text, fontSize: 26, fontWeight: 600, letterSpacing: "0.06em", textTransform: "uppercase", color: LIGHT.muted, marginBottom: 14, lineClamp: 1 }, drawable(kind)),
-      div({ ...text, fontSize: titleSize(named), fontWeight: 800, letterSpacing: "-0.03em", lineHeight: 1.06, lineClamp: 3 }, named),
+      div({ ...text, ...titleStyle(named, Boolean(first && rest.length)), fontWeight: 800, letterSpacing: "-0.03em", lineHeight: 1.06 }, named),
       ...first ? [div({ ...text, marginTop: 24, fontSize: 40, fontWeight: 600, lineHeight: 1.2, lineClamp: 2 }, drawable(first))] : [],
       ...rest.length ? [div({ ...text, marginTop: 6, fontSize: 36, fontWeight: 500, color: LIGHT.muted, lineClamp: 1 }, drawable(rest.join(" · ")))] : []
     ),

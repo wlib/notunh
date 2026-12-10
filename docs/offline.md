@@ -46,6 +46,10 @@ Pages also check on coming back into view and every 15 minutes in view; after an
 
 The worker is bruh's shell (`bruh/sw`) under notunh's policy (`src/sw/worker.mts`: which page each address opens, what's a page, an icon, a hashed file or live, the home page offline, the quota's rungs, and the listeners). The shell keeps two contracts apart: **answering is best effort** about the cache (a failed put, full quota, or cache that won't open never fails a response), and **staging is strict** (anything that can't be kept, or answers as the wrong kind, keeps the release out). A write whose body stalls is abandoned at one minute, so neither holds up the other.
 
+**A first visit** is loaded before the worker controls it, so the worker saw none of it. Once it takes over, the page asks it to revalidate (which stages what the head names) and tells it every file of the origin it loaded before, as each finishes (a `PerformanceObserver` in `src/shell/build.mts`); the worker keeps each it would have kept had it answered it, from the HTTP cache. So the map's tiles, sprite and fonts, a day's menu, and a term's sections seen on a first visit are there offline after it.
+
+**Offline, a page not kept** is answered with the front door at its address, which says so there and reloads once the device is back online (`index.html.tsx`); it goes on to the map only from its own address. Images of the origin the worker doesn't keep (building photos through `/api/photo`) are fetched by the worker, through the HTTP cache, as WebKit loads a request a worker leaves alone past it.
+
 ## Retention
 
 One Cache Storage cache keeps the closure of every generation in use, and nothing else (bruh's shell):
@@ -54,7 +58,7 @@ One Cache Storage cache keeps the closure of every generation in use, and nothin
 - whatever open windows say they run, via a `MessageChannel` census with a second to answer;
 - what each generation's data asks for through `Retain = { required?, files?, folders? }`. The worker knows nothing else of the data.
 
-Writes and prunes share one queue, so nothing is kept mid-prune. Pruning runs after a newer page is kept, on activation, and when the quota is hit. There's no LRU or byte cap: the worker keeps only pages, `/assets/`, `/data/` and icons, about 14 MB with two generations per page, against a 1 GiB floor quota.
+Writes and prunes share one queue, so nothing is kept mid-prune. Pruning runs after a newer page is kept, on activation, and when the quota is hit. There's no LRU or byte cap: the worker keeps only pages, `/assets/`, `/data/`, icons, and the front door's picture, about 14 MB with two generations per page, against a 1 GiB floor quota.
 
 On `QuotaExceededError` a put climbs a ladder: prune, then the rungs `src/sw/worker.mts` names (`SURRENDERABLE`): drop all tiles, then the style's fonts and sprites, each rung once per storm (till a put succeeds or a page is taken in), past the top answering uncached. Pages, what they name, and the style JSON are never surrendered.
 

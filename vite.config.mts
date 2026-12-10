@@ -177,6 +177,10 @@ export default defineConfig({
   // code, which calls the Worker as a page does, through the browser's proxy, so a test answers its fetches
   test: {
     alias: { "#api": resolve(import.meta.dirname, "src/shell/api.mts") },
+    // No unit test asks anything of anywhere but this machine, whatever the code it tests would ask
+    setupFiles: ["tests/worker/guard.mts"],
+    // Properties that search hard take their time on a busy machine, and a timeout would pass for a known bug's failure
+    testTimeout: 30_000,
     server: { deps: { inline: [/\.(wasm|woff)$/], external: [/\/bruh\/packages\/bruh\/dist\//] } }
   }
 })

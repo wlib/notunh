@@ -2,11 +2,14 @@
 // with the required name, start and location with an address, and the recommended end, status, attendance mode,
 // description, image, and organizer where its calendar has one; an event made here, or placed nowhere in Durham, is
 // none; and every date is ISO 8601 on Durham's clock with its offset, to the second
-// (https://developers.google.com/search/docs/appearance/structured-data/event)
+// (https://developers.google.com/search/docs/appearance/structured-data/event). And each block of it in a page is one
+// thing with its context, as readers that take a block's "@context" as a string expect, not a list of things
 
 import { test, expect } from "vitest"
 import fc from "fast-check"
-import { breadcrumbsOf, eventDataOf } from "../../src/shell/structured.mts"
+import { breadcrumbsOf, eventDataOf, structuredDataOf, trailTo } from "../../src/shell/structured.mts"
+import { withHead } from "../../src/shell/served.tsx"
+import { PATHS } from "../../src/shell/pages.mts"
 import { type Event, SOURCES } from "../../src/social/event.mts"
 import { CHAPTERS, isPlaced } from "../../src/places/chapters.mts"
 import { isoOf } from "../../src/shared/time.mts"
@@ -105,3 +108,37 @@ test("breadcrumbs count from 1, each linking where it has an address", () => {
     ]
   })
 })
+
+//#region Each block as readers take it
+
+/** Every block of structured data in a page's head, each as it parses */
+const blocksOf = (html: string) =>
+  [...html.split("</head>")[0].matchAll(/<script type="application\/ld\+json">([^<]*)<\/script>/g)].map(([, json]) => JSON.parse(json) as unknown)
+
+/** Whether a block is one thing with its context, as a reader of `block["@context"]` takes it, not a list of them */
+const isOneThing = (block: unknown) =>
+  typeof block === "object" && block !== null && !Array.isArray(block) && typeof (block as Record<string, unknown>)["@context"] === "string"
+
+test("[SRV-06] every built page's structured data is one thing with its context per block, which a reader of its @context can read", async () => {
+  const pages = await Promise.all(PATHS.map(async path => (await import(new globalThis.URL(`../..${path}index.html.tsx`, import.meta.url).href)).default() as Promise<string>))
+  for (const html of pages) {
+    const blocks = blocksOf(html)
+    expect(blocks.length).toBeGreaterThan(0)
+    expect(blocks.filter(block => !isOneThing(block))).toEqual([])
+  }
+})
+
+test("[SRV-06] a served page's structured data, whatever things it holds, is one thing with its context per block", () =>
+  fc.assert(fc.property(event, place, fc.boolean(), (event, place, isHome) => {
+    const data = [
+      ...isHome ? structuredDataOf("/") : [breadcrumbsOf(trailTo("/map/", event.title, URL))],
+      ...[eventDataOf({ event: { ...event, source: "presence" }, place, url: URL, image: IMAGE, description: "" })].filter(thing => thing !== undefined)
+    ]
+    const html = withHead(`<html><head><title>x</title><script type="application/ld+json">[]</script></head><body></body></html>`, { title: "x", description: "x", url: URL, image: IMAGE, data, isListed: true })
+    const blocks = blocksOf(html)
+    expect(blocks.length).toBeGreaterThan(0)
+    expect(blocks.filter(block => !isOneThing(block))).toEqual([])
+  }))
+)
+
+//#endregion

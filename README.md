@@ -17,6 +17,7 @@ npm run worker        # the API on http://localhost:8787 with a local D1
 ## Docs
 
 - [Development](docs/development.md): layout, conventions, scripts, environment, data sources
+- [Testing](docs/testing.md): the suites and their tiers, the browser harness, known bugs, what will bite you
 - [Deploying](docs/deploying.md): pipeline, workflows, secrets, rollbacks, search
 - [Rollout](docs/rollout.md): the shared-state release beside pages of before, and when its old routes go
 - [Offline](docs/offline.md): the service worker and live updates

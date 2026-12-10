@@ -49,11 +49,11 @@ const sooner = (a: CourseEvent, b: CourseEvent) =>
  * one answer: the earlier start wins, and at a tie the lower CRN, so the answer doesn't depend on the order the
  * sections or their meetings arrived in
  */
-export const nextTeaching = (person: Person, calendar: Calendar, now: number, days = 21) => {
+export const nextTeaching = (person: Person, calendar: Calendar, now: number) => {
   let current: Teaching | undefined
   let next:    Teaching | undefined
   for (const { term, section } of live(person, now)) {
-    const found = standing(term, section, calendar, now, days)
+    const found = standing(term, section, calendar, now)
     if (found.current && (!current || sooner(found.current, current)))
       current = { ...found.current, section }
     if (found.next && (!next || sooner(found.next, next)))
@@ -63,8 +63,8 @@ export const nextTeaching = (person: Person, calendar: Calendar, now: number, da
 }
 
 /** The sections of a person's live teaching with a meeting under way or to come, soonest first: what a person's page lists */
-export const upcoming = (person: Person, calendar: Calendar, now: number, days = 21) =>
+export const upcoming = (person: Person, calendar: Calendar, now: number) =>
   live(person, now)
-    .map(({ term, section }) => ({ term, section, ...standing(term, section, calendar, now, days) }))
+    .map(({ term, section }) => ({ term, section, ...standing(term, section, calendar, now) }))
     .filter(({ current, next }) => current || next)
     .sort((a, b) => (a.current ?? a.next)!.start - (b.current ?? b.next)!.start || a.section.crn.localeCompare(b.section.crn))

@@ -3,7 +3,7 @@
 // (src/reminders/queue.mts) as a push of it comes or it's done with, and a push kept as the last shown of its reminder
 
 import type { Wake } from "../watch.mts"
-import { movedOn } from "../queue.mts"
+import { isGoneBy, movedOn } from "../queue.mts"
 import { type Reminders, reminders, set } from "./store.mts"
 
 /** A class reminder moved on from the visit it's for, as of epoch seconds `now`, unless it's cancelled or stays where it is */
@@ -29,8 +29,7 @@ export const pushed = (wake: Wake, now: number) =>
     const was = Object.hasOwn(doc.reminders, wake.reminder) ? doc.reminders[wake.reminder] : undefined
     if (!was)
       return doc
-    const isGoneBy = was.queue && wake.at <= was.queue.since
     const isOlder = was.last && wake.at < was.last.at
-    const shown = isGoneBy || isOlder ? doc : { ...doc, reminders: { ...doc.reminders, [was.id]: { ...was, last: wake } } }
+    const shown = isGoneBy(was, wake) || isOlder ? doc : { ...doc, reminders: { ...doc.reminders, [was.id]: { ...was, last: wake } } }
     return moved(shown, wake.reminder, now, wake)
   })

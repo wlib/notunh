@@ -118,11 +118,20 @@ const weekOf = (day: Day) =>
   addDays(day, -weekday(day))
 
 /**
- * Whether a series' sessions make it recur: a club's meeting always does, as its page says it's weekly; anything else
- * once it's on in two weeks or more, so two days of one fair aren't a series to browse
+ * A session on a Campus Rec program's calendar, as its weekly classes are scheduled, told by its appointment's id and
+ * start (`fromRecInstances`, src/social/sources.mts), where a trip or a course offered once is its offering's id alone
  */
-export const recurs = (kind: Kind, sessions: readonly Pick<Event, "start">[]) =>
-  kind === "club" || new Set(sessions.map(({ start }) => weekOf(localDay(start)))).size > 1
+const CALENDARED = /^rec:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}-\d{12}$/
+
+/**
+ * Whether a series' sessions make it recur, by its source's own word where it gives one, however few sessions a term's
+ * last week has left: a club's meeting, as its page says it's weekly, a curated series, by its rule, and a Campus Rec
+ * program on Fusion's calendar always do; anything else, a trip offered on two days among them, once it's on in two
+ * weeks or more, so two days of one fair aren't a series to browse
+ */
+export const recurs = (kind: Kind, sessions: readonly Pick<Event, "id" | "start">[]) =>
+  kind === "club" || kind === "curated" || kind === "rec" && sessions.some(({ id }) => CALENDARED.test(id)) ||
+  new Set(sessions.map(({ start }) => weekOf(localDay(start)))).size > 1
 
 /**
  * Every activity, by name: each series that recurs with sessions to come, and every other club Wildcat Link lists,
@@ -130,6 +139,10 @@ export const recurs = (kind: Kind, sessions: readonly Pick<Event, "start">[]) =>
  */
 export const directory = (events: readonly Event[], orgs: readonly Org[], now: number): Listing[] => {
   const byKey = new Map(orgs.map(org => [org.key, org]))
+  const byName = new Map(orgs.map(org => [org.name.toLocaleLowerCase("en"), org]))
+  /** A series' club on Wildcat Link: its meetings' own, or a sport club's of the same name, whose practices are its meetings */
+  const orgOf = ({ key, kind, name }: SeriesOf) =>
+    byKey.get(key) ?? (kind === "practice" ? byName.get(name.toLocaleLowerCase("en")) : undefined)
   const listed = [...groupBy(events.flatMap(event => {
     const series = seriesOf(event)
     return series ? [{ series, event }] : []
@@ -138,17 +151,19 @@ export const directory = (events: readonly Event[], orgs: readonly Org[], now: n
       const [{ series }] = group
       const all = group.map(({ event }) => event)
       const sessions = all.filter(event => event.end > now).sort((a, b) => a.start - b.start)
-      if (!sessions.length || !recurs(series.kind, all))
+      const org = orgOf(series)
+      // A club Wildcat Link lists meets again, as its page says, however few of its practices DSE Rec has listed yet
+      if (!sessions.length || !org && !recurs(series.kind, all))
         return []
       const [first] = sessions
-      const org = byKey.get(series.key)
       return [{
         ...series, ...org && { name: org.name },
         interest: interestOf(series, org?.categories), join: joinOf(series.kind, sessions), host: HOSTS[series.kind], url: org?.url ?? first.url,
         place: first.place, where: first.where, ...patternOf(sessions), sessions
       }]
     })
-  const keys = new Set(listed.map(({ key }) => key))
+  // A club told by its practices isn't listed again as one that's posted no meeting
+  const keys = new Set(listed.flatMap(listing => [listing.key, orgOf(listing)?.key]))
   const unposted = orgs.filter(org => !keys.has(org.key)).map((org): Listing => {
     const series: SeriesOf = { key: org.key, kind: "club", name: org.name }
     return { ...series, interest: interestOf(series, org.categories), join: "ask", host: HOSTS.club, url: org.url, where: org.where ?? "", days: [], times: 0, sessions: [], ...org.meets && { meets: org.meets } }

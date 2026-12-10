@@ -39,10 +39,13 @@ export const checked = async <T,>(by: By<T>, value: unknown, from: string | URL)
   return (result as { value: T }).value
 }
 
-/** A response's JSON, as its schema or format makes it if it has one, or an error saying what it answered instead */
+/**
+ * A response's JSON, as its schema or format makes it if it has one, or an error saying what it answered instead,
+ * caused by the response where it wasn't ok, for its status and headers
+ */
 export const readJson = async <T = unknown,>(response: Response, by?: By<T>, from: string | URL = response.url): Promise<T> => {
   if (!response.ok)
-    throw new Error(`${response.status} from ${from}`)
+    throw new Error(`${response.status} from ${from}`, { cause: response })
   const body: unknown = await response.json()
   return by ? checked(by, body, from) : body as T
 }

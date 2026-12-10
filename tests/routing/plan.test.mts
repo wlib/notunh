@@ -6,7 +6,7 @@ import { type StopPredictions, forecastOf } from "../../src/transit/observations
 import { BOARDING, type Run, buildRuns as runsOf, lateness, slack, spread, uncertainty } from "../../src/transit/models/forecast.mts"
 import {
   ALTERNATIVES, HORIZON, LEEWAY, STICKINESS, WALK_RELUCTANCE,
-  buildConnections, cost, dominates, itineraryKey, plan, planBy, rides, scan, walkOnly,
+  buildConnections, cost, dominates, isNoHelp, itineraryKey, plan, planBy, rides, scan, walkOnly,
   type Itinerary, type RideLeg
 } from "../../src/routing/plan.mts"
 import type { Place } from "../../src/places/search.mts"
@@ -252,7 +252,7 @@ const expectOptions = (feed: Feed, options: Itinerary[], from: Place, to: Place,
 const savesWalking = (feed: Feed, itinerary: Itinerary, from: Place, to: Place) =>
   itinerary.legs.reduce((meters, leg) => meters + (leg.kind === "walk" ? leg.meters : 0), 0) < walksOf(feed).between(from, to).meters
 
-test("plan suggests valid ways, each once, none beating another on every count, best first, and however long walking is, the way that feels soonest is among them or beaten, give or take the leeway, where it saves walking at all", () =>
+test("plan suggests valid ways, each once, none beating another on every count, best first, and however long walking is, the way that feels soonest is among them or beaten, give or take the leeway, where it's any help against walking", () =>
   fc.assert(fc.property(scenario, ({ feed, from, to, start }) => {
     const runs = buildRuns(feed, TODAY, [])
     const options = plan(feed, walksOf(feed), runs, from, to, start)
@@ -260,7 +260,7 @@ test("plan suggests valid ways, each once, none beating another on every count, 
     for (const option of options)
       expect(savesWalking(feed, option, from, to)).toBe(true)
     const quickest = scan(feed, walksOf(feed), runs, buildConnections(runs, start), from, to, start, { now: start })
-    if (quickest && savesWalking(feed, quickest, from, to))
+    if (quickest && savesWalking(feed, quickest, from, to) && !isNoHelp(quickest, walksOf(feed).between(from, to).meters))
       expect(options.some(option => itineraryKey(option) === itineraryKey(quickest) || dominates(option, quickest, LEEWAY) || cost(option, start) <= cost(quickest, start))).toBe(true)
   }), { numRuns: HEAVY })
 )
@@ -507,14 +507,14 @@ test("a stop where buses turn out to wait for their time is held at", () => {
 const busesOf = (itinerary: Itinerary) =>
   itinerary.legs.flatMap(leg => leg.kind === "ride" ? [leg.run.trip.id] : []).join(" ")
 
-/** Over scans a minute apart to be there by `by`, as far ahead as planBy looks: the latest leaving of any that gets there in time saving walking, and on one bus */
+/** Over scans a minute apart to be there by `by`, as far ahead as planBy looks: the latest leaving of any that gets there in time and is any help against walking, and on one bus */
 const scansBy = (feed: Feed, runs: Run[], from: Place, to: Place, by: number, now: number) => {
   const connections = buildConnections(runs, now, Math.max(now + HORIZON, by))
   let [latest, latestDirect]: (Itinerary | undefined)[] = [undefined, undefined]
   for (let start = now; start <= by; start += 60)
     for (const direct of [false, true]) {
       const found = scan(feed, walksOf(feed), runs, connections, from, to, start, { now, direct, by })
-      if (!found || found.end > by || !savesWalking(feed, found, from, to))
+      if (!found || found.end > by || !savesWalking(feed, found, from, to) || isNoHelp(found, walksOf(feed).between(from, to).meters))
         continue
       if (found.start > (latest?.start ?? -Infinity))
         latest = found
@@ -710,4 +710,86 @@ test("planBy finds nothing when no bus arrives in time, and by the first of plan
     if (inTime.length < ALTERNATIVES)
       expect(Math.max(...inTime.map(option => option.start))).toBeGreaterThanOrEqual(best.start)
   }), { numRuns: HEAVY })
+)
+
+/** Meters walked over an itinerary */
+const walkedOver = (itinerary: Itinerary) =>
+  itinerary.legs.reduce((meters, leg) => meters + (leg.kind === "walk" ? leg.meters : 0), 0)
+
+/**
+ * A timetable the property below found the bug in, kept as its first example, as a random search finds one in about
+ * a third of its runs: from beside Stop 1 to beside Stop 0, under half a kilometer apart
+ */
+const RIDES_AWAY = {
+  feed: withIndexes({
+    version: "test",
+    start:   "2000-01-01",
+    end:     "2099-12-31",
+    routes:  [{ id: "R", name: "R", long: "Route", color: "#000000", text: "#FFFFFF" }],
+    stops:   [
+      { lat: 43.17454, lon: -70.88345, name: "Stop 0", id: "0" },
+      { lat: 43.18083, lon: -70.881224, name: "Stop 1", id: "1" },
+      { lat: 43.21465, lon: -70.966246, name: "Stop 2", id: "2" },
+      { lat: 43.2094, lon: -70.93749, name: "Stop 3", id: "3" }
+    ],
+    services: { daily: { days: 127, start: "2000-01-01", end: "2099-12-31", added: [], removed: [] } },
+    trips:    [
+      { id: "T0", route: "R", service: "daily", headsign: "", shape: "", stops: [2, 1], times: [28941, 29242], arrivals: [28941, 29173], noDropOff: [1], timepoints: [] },
+      { id: "T1", route: "R", service: "daily", headsign: "", shape: "", stops: [3, 1, 1, 2, 1, 0], times: [35465, 35517, 35868, 36227, 36567, 36892], arrivals: [35465, 35479, 35816, 36144, 36491, 36854], noPickup: [3], timepoints: [5] },
+      { id: "T2", route: "R", service: "daily", headsign: "", shape: "", stops: [3, 3, 2], times: [31122, 31268, 31599], arrivals: [31122, 31255, 31511], timepoints: [2] },
+      { id: "T3", route: "R", service: "daily", headsign: "", shape: "", stops: [1, 3, 0, 0, 2, 0], times: [26973, 27333, 27641, 27841, 28141, 28332], arrivals: [26973, 27245, 27630, 27799, 28125, 28301], timepoints: [] },
+      { id: "T4", route: "R", service: "daily", headsign: "", shape: "", stops: [2, 3, 2, 2, 0], times: [39453, 39564, 39666, 39821, 39948], arrivals: [39453, 39538, 39628, 39754, 39873], noPickup: [3], noDropOff: [2, 4], timepoints: [0, 2] },
+      { id: "T5", route: "R", service: "daily", headsign: "", shape: "", stops: [1, 0, 0], times: [31184, 31217, 31303], arrivals: [31184, 31184, 31273], timepoints: [] },
+      { id: "T6", route: "R", service: "daily", headsign: "", shape: "", stops: [1, 2, 0, 1, 0, 2], times: [34526, 34896, 35125, 35270, 35399, 35565], arrivals: [34526, 34826, 35075, 35260, 35352, 35560], noPickup: [1, 2], noDropOff: [5], timepoints: [4, 5] },
+      { id: "T7", route: "R", service: "daily", headsign: "", shape: "", stops: [0, 3, 1, 0], times: [28700, 28882, 29019, 29220], arrivals: [28700, 28872, 29006, 29188], noPickup: [1, 2], noDropOff: [2], timepoints: [] }
+    ],
+    shapes: {}
+  }),
+  from:  { lat: 43.18083, lon: -70.881896, name: "" },
+  to:    { lat: 43.17456, lon: -70.888056, name: "" },
+  start: BASE + 25883
+}
+
+test("[TRIP-03] no way by bus is offered that takes over half again as long as walking the whole way while walking most of it besides", () =>
+  fc.assert(fc.property(scenario, ({ feed, from, to, start }) => {
+    const walks = walksOf(feed)
+    const { meters } = walks.between(from, to)
+    for (const option of plan(feed, walks, buildRuns(feed, TODAY, []), from, to, start))
+      expect(option.end - option.start <= 1.5 * walkSeconds(meters) || walkedOver(option) <= meters / 2).toBe(true)
+  }), { numRuns: HEAVY, examples: [[RIDES_AWAY]] })
+)
+
+/** How long before the time asked a way there may arrive and still be one for that time, and not for a part of the day before it */
+const BEFORE = 2 * 3600
+
+/**
+ * A timetable of one route running all day between two stops a few kilometers apart, a bus every so many minutes
+ * from 6 AM to 11 PM, taking ten minutes
+ */
+const allDay = (every: number) =>
+  withIndexes({
+    version: "test",
+    start: "2000-01-01",
+    end: "2099-12-31",
+    routes: [{ id: "R", name: "R", long: "Route", color: "#000000", text: "#FFFFFF" }],
+    stops: [{ ...CENTER, id: "0", name: "Stop 0" }, { lat: CENTER.lat + 0.03, lon: CENTER.lon, id: "1", name: "Stop 1" }],
+    services: { daily: { days: 127, start: "2000-01-01", end: "2099-12-31", added: [], removed: [] } },
+    trips: Array.from({ length: Math.floor(17 * 60 / every) + 1 }, (_, i) => ({
+      id: `T${i}`, route: "R", service: "daily", headsign: "", shape: "", timepoints: [],
+      stops: [0, 1], times: [6 * 3600 + i * every * 60, 6 * 3600 + i * every * 60 + 600]
+    })),
+    shapes: {}
+  })
+
+test("[TRIP-05] to be there by a time hours ahead on a route running all day, every way offered gets there within two hours of it, none a part of the day earlier", () =>
+  fc.assert(fc.property(fc.integer({ min: 10, max: 60 }), fc.integer({ min: 5 * 3600, max: 9 * 3600 }), fc.integer({ min: 6 * 3600, max: 12 * 3600 }), (every, at, ahead) => {
+    const feed = allDay(every)
+    const [from, to] = feed.stops.map(stop => ({ ...stop, name: "" }))
+    const [now, by] = [BASE + at, BASE + at + ahead]
+    const options = planBy(feed, walksOf(feed), buildRuns(feed, TODAY, []), from, to, by, now)
+    // Buses run right up to the time asked, so there's always one within the window
+    expect(options.length).toBeGreaterThan(0)
+    for (const option of options)
+      expect(option.end).toBeGreaterThanOrEqual(by - BEFORE)
+  }), { numRuns: 50 })
 )

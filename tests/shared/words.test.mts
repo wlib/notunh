@@ -1,6 +1,8 @@
 import { test, expect } from "vitest"
 import fc from "fast-check"
 import { foundBy, wordsOf } from "../../src/shared/words.mts"
+import { sportsFor } from "../../src/map/sports.mts"
+import { phonesFor } from "../../src/map/phones.mts"
 
 const aWord = fc.stringMatching(/^[a-z]{3,8}$/).filter(word => word !== "and")
 const aName = fc.array(aWord, { minLength: 1, maxLength: 4 }).map(words => words.join(" "))
@@ -18,6 +20,8 @@ test("a thing is found by the start of any of its words, in any case, with the p
     const name = all[i % all.length]
     const words = name.split(" ")
     const typed = words[j % words.length].slice(0, length)
+    // A word that starts "and", as "andover", typed as far as "and" alone, is the and that's never searched for
+    fc.pre(typed !== "and")
     const { isPage, found } = foundBy(isUpper ? typed.toUpperCase() : typed, all, same, [])
     expect(found).toContain(name)
     expect(isPage).toBe(true)
@@ -46,3 +50,31 @@ test("fewer than three letters find nothing, nor does an and, which a name with 
   expect(foundBy("and", ["track and field", "anderson"], same, ["and"])).toEqual({ isPage: false, found: [] })
   expect(foundBy("Track and Field", ["track and field", "field hockey"], same, []).found).toEqual(["track and field"])
 })
+
+//#region The pages search finds by a word of their own: Sports and Phone numbers
+
+/** What a person types asking something else, each with a short word that starts one of a page's own, as "at" starts "athletics" */
+const ELSE = ["free at 3pm", "open at 3:30 tomorrow"]
+
+for (const typed of ELSE) {
+  test(`[SRCH-11] "${typed}" doesn't find the Sports page`, () => {
+    expect(sportsFor("scores", []).isPage).toBe(true)
+    expect(sportsFor(typed, []).isPage).toBe(false)
+  })
+
+  test(`"${typed}" doesn't find the Phone numbers page`, () => {
+    expect(phonesFor("phone").isPage).toBe(true)
+    expect(phonesFor(typed).isPage).toBe(false)
+  })
+}
+
+test("[SRCH-11] a page isn't found by a word of two letters among words that start nothing of it", () =>
+  fc.assert(fc.property(fc.constantFrom("scores", "results", "sports", "games", "athletics", "wildcats", "teams"), aWord, aWord, (pageWord, before, after) => {
+    const short = pageWord.slice(0, 2)
+    fc.pre(![before, after].some(word => ["scores", "results", "sports", "games", "athletics", "wildcats", "teams"].some(own => own.startsWith(word))))
+    expect(foundBy(pageWord, [], same, [pageWord]).isPage).toBe(true)
+    expect(foundBy(`${before} ${short} ${after}`, [], same, [pageWord]).isPage).toBe(false)
+  }))
+)
+
+//#endregion

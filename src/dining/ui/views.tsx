@@ -3,12 +3,13 @@
 // A meal's menu by station, or every upcoming food matching a search
 
 import { passes, type FoodSummary } from "../menus.mts"
-import { spansOn } from "../hours.mts"
+import { menuDays, spansOn } from "../hours.mts"
 import { index, hall, day, dayMeals, menu, query, filters, searchable, hasFailed, searchFailed, goToFood, hallName } from "../state.mts"
 import { today } from "../../shell/lifecycle.mts"
 import { Count, Counted } from "../../shell/intl.tsx"
 import { FoodItem } from "./Food.tsx"
-import { DayName, mealName } from "./common.tsx"
+import { DayOrDate, mealName } from "./common.tsx"
+import { notLoaded } from "../../shell/observed.mts"
 import { capture } from "../../shell/usage.tsx"
 
 const MAX_RESULTS = 60
@@ -16,7 +17,7 @@ const MAX_RESULTS = 60
 const MAX_SERVINGS = 6
 
 const Failed = () =>
-  <p class="empty muted">Couldn't load the menus yet. Trying again…</p>
+  <p class="empty muted">{() => notLoaded(["the menus"])}</p>
 
 export const MenuView = () =>
   () => {
@@ -30,7 +31,7 @@ export const MenuView = () =>
     if (!current)
       return (
         <p class="empty muted">
-          {hours && !spansOn(hours, day.value).length
+          {hours && spansOn(hours, day.value, menuDays(index.value, hall.value))?.length === 0
             ? `${hallName(hall.value)} is closed that day.`
             : `${hallName(hall.value)} hasn't posted a menu for that day yet.`
           }
@@ -105,7 +106,7 @@ export const SearchView = () =>
                       capture("dining_result_opened")
                     }}
                   >
-                    <DayName of={serving.day} /> · {hallName(serving.hall).split(" ")[0]} · {mealName(serving.meal)}
+                    <DayOrDate of={serving.day} /> · {hallName(serving.hall).split(" ")[0]} · {mealName(serving.meal)}
                   </button>
                 )}
               </span>

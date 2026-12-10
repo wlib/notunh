@@ -14,6 +14,10 @@ const test = base.extend<{ fixture: Fixture }>({
 
 const CACHE = "app-v2"
 
+/** The worker's own caches, each version's, apart from the one your things are kept in, which every version leaves alone */
+const appCaches = (page: Page) =>
+  page.evaluate(() => caches.keys()).then(names => names.filter(name => name.startsWith("app-")))
+
 /** Opens a page and waits until the worker is in charge of it */
 const open = async (context: BrowserContext, url: string) => {
   const page = await context.newPage()
@@ -133,7 +137,7 @@ test("a release whose code and data both differ has its data shown in an open ta
   await expect.poll(() => page.evaluate(() => [...document.scripts].some(script => script.src.includes("index-BBBBBBBB"))).catch(() => false)).toBe(true)
 })
 
-test("a release whose data means something newer, as its version says, is kept for an open tab but not shown by the code it has, which reads it once and waits for its reload", async ({ context, fixture }) => {
+test("[G-11] a release whose data means something newer, as its version says, is kept for an open tab but not shown by the code it has, which reads it once and waits for its reload", async ({ context, fixture }) => {
   const page = await open(context, `${fixture.origin}/dining/`)
   await cachedFrom(page, "/dining/", RELEASE.A)
   await page.evaluate(() => void ((window as unknown as { marker: boolean }).marker = true))
@@ -168,7 +172,7 @@ test("a release with a new worker takes over an open tab without losing its file
   await fixture.publish("D")
   await page.evaluate(() => navigator.serviceWorker.getRegistration().then(registration => registration!.update()))
   // The new worker installs, takes over the tab, which asks it to check its page, and keeps D whole
-  await expect.poll(() => page.evaluate(() => caches.keys()), { timeout: 15_000 }).toEqual([CACHE])
+  await expect.poll(() => appCaches(page), { timeout: 15_000 }).toEqual([CACHE])
   await cachedFrom(page, "/dining/", RELEASE.D)
   // The first worker's page can't say what it needs, so it isn't served without its data, but fetched afresh
   const kept = (path: string) => page.evaluate(([cache, path]) => caches.open(cache).then(c => c.match(path)).then(copy => copy?.text()), [CACHE, path])
@@ -234,7 +238,7 @@ test("a newer page that names a file the network can't serve is never kept, so t
   await expect(again.locator("main.dining")).toBeVisible()
 })
 
-test("a tab on the release production served before, under that release's own worker, upgrades to this one: it's opened afresh once its files are gone, and a page opens whole offline once visited again", async ({ context, fixture }) => {
+test("[G-14] a tab on the release production served before, under that release's own worker, upgrades to this one: it's opened afresh once its files are gone, and a page opens whole offline once visited again", async ({ context, fixture }) => {
   await fixture.publish("H")
   const old = await open(context, `${fixture.origin}/dining/`)
   // That worker kept a page once it served it
@@ -245,7 +249,7 @@ test("a tab on the release production served before, under that release's own wo
 
   await fixture.publish("A")
   await old.evaluate(() => navigator.serviceWorker.getRegistration().then(registration => registration!.update()))
-  await expect.poll(() => old.evaluate(() => caches.keys()), { timeout: 15_000 }).toEqual([CACHE])
+  await expect.poll(() => appCaches(old), { timeout: 15_000 }).toEqual([CACHE])
   // The old worker's pages can't say what they need, so none is kept: offline, the page opens as one never visited
   await expect(old.locator("main")).toBeVisible()
   await fixture.setOffline(true)

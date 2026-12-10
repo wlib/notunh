@@ -1,9 +1,10 @@
 // The trip being planned, from and to where, its itineraries, and you along it: reactive values only, no DOM
 
-import { r, watch } from "bruh/reactive"
+import { r, untrack, watch } from "bruh/reactive"
 import { ridePath } from "../../transit/shapes.mts"
 import { type Progress, type Walk, type Walks, isOffPath, walkOn, walkSeconds } from "../../routing/walks.mts"
-import { type Itinerary, type WalkLeg, HORIZON, STICKINESS, cost, isSameItinerary, isWalkOffered, plan, planBy, walkBy, walkOnly, wayKey } from "../../routing/plan.mts"
+import { type Itinerary, type WalkLeg, HORIZON, STICKINESS, TOO_FAR, WALK_FARTHEST, busesOf, cost, firstBus, isSameItinerary, isWalkOffered, plan, planBy, walkBy, walkMinutes, walkOnly, wayKey } from "../../routing/plan.mts"
+import { buildRuns } from "../../transit/models/forecast.mts"
 import type { Place } from "../../places/search.mts"
 import { buildingAt } from "../../places/buildings.mts"
 import { placeOf } from "../../social/event.mts"
@@ -12,14 +13,15 @@ import { bestOf } from "../../reminders/reminder.mts"
 import { type Line, sliceLine, toLine } from "../../geo/lines.mts"
 import { distance } from "../../geo/projection.mts"
 import type { MapData } from "./data.mts"
-import type { createLocation } from "./location.mts"
+import { type createLocation, DENIED } from "./location.mts"
 import type { createLive } from "./live.mts"
 import type { createRiding } from "./riding.mts"
 import { isNewVisit, today } from "../../shell/lifecycle.mts"
-import { store, stored } from "../../shell/state.mts"
+import { isSameList, store, stored } from "../../shell/state.mts"
 import { synced } from "../../shell/sync.mts"
-import { byPattern } from "./ways.mts"
-import { hhmm, nextAt } from "../../shared/time.mts"
+import { byPattern, patternKey } from "./ways.mts"
+import { addDays, hhmm, localDay, nextAt } from "../../shared/time.mts"
+import { fromField } from "../link.mts"
 
 const isPlace = (value: unknown): value is Place => {
   const { lat, lon, name }: { lat?: unknown, lon?: unknown, name?: unknown } = Object(value)
@@ -38,6 +40,7 @@ const isGoal = (value: unknown): value is Goal =>
 // it's kept at all, planned or not, is how the home page knows this device has had the map (index.html.tsx)
 const TRIP = "map-trip"
 const REPLAN_M = 50 // m moved before a trip from or to you is planned again
+const RETAGGED = 120 // s apart a departure of the way chosen may be and still be the bus chosen, as a live bus is tagged anew
 
 /** A leg's way as the map draws it: a ride's shape, or a walk, which may be a straight line's estimate */
 export type LegPath = Pick<Walk, "coordinates" | "via">
@@ -51,7 +54,7 @@ export const createTrip = (
   { feed, walks, buildings, gazetteer, now, runs, riding, location, currentLocation, locationProblem, permission }:
     MapData & ReturnType<typeof createLocation> & ReturnType<typeof createLive> & ReturnType<typeof createRiding>
 ) => {
-  const trip: { day?: unknown, from?: unknown, to?: unknown, by?: unknown, selected?: unknown } = isNewVisit ? {} : Object(stored(TRIP))
+  const trip: { day?: unknown, from?: unknown, to?: unknown, by?: unknown, at?: unknown, selected?: unknown } = isNewVisit ? {} : Object(stored(TRIP))
   const isTripToday = trip.day === today.peek()
 
   const from = r(isTripToday && isPlace(trip.from) ? trip.from : undefined)
@@ -70,28 +73,75 @@ export const createTrip = (
   const startsFromYou = r(() => isFromYou.value && permission.value !== "denied")
   /** Epoch seconds to get there by, or undefined to leave now and get there soonest. One kept that's already past is no time to plan for */
   const by = r(isTripToday && typeof trip.by === "number" && trip.by > now.peek() ? trip.by : undefined)
-  /** The wayKey of the chosen itinerary, which stays chosen as its times change and as you walk, or "walk" */
-  const selected = r(isTripToday && typeof trip.selected === "string" ? trip.selected : undefined)
-  watch(() => {
-    store(TRIP, { day: today.peek(), from: from.value, to: to.value, by: by.value, selected: selected.value })
-  })
+  /** Epoch seconds to leave at, or undefined to leave now, as a time to be there by does. One kept that's already past is now */
+  const at = r(isTripToday && typeof trip.at === "number" && trip.at > now.peek() && by.peek() === undefined ? trip.at : undefined)
 
+  /** What a way there is chosen for: the trip's ends, a start or destination of you being you wherever you are, and when */
+  const ends = r(() =>
+    [from.value, to.value].map(place => !place ? "" : place.isYou ? "you" : `${place.lat},${place.lon}`).join(">") + ` ${by.value ?? ""} ${at.value ?? ""}`
+  )
+  /** The way chosen, by its wayKey or "walk", and what for, which it's no longer chosen once the trip's ends or time change */
+  const choice = r(isTripToday && typeof trip.selected === "string" ? { key: trip.selected, ends: ends.peek() } : undefined)
+  /** The wayKey of the chosen itinerary, which stays chosen as its times change and as you walk, or "walk" */
+  const selected = r(() => choice.value?.ends === ends.value ? choice.value.key : undefined)
   /**
-   * The ways there by bus from a place to another, as of now: the best leaving now, or with a time to get there by,
-   * the best that make it, else, as none does, the best leaving now. Those `shown` last time keep their place while
-   * they hold up
+   * The way chosen that could no longer be caught, and the next departure of that way chosen in its place, if any, to
+   * be said rather than drawn over unsaid, until another way is chosen or the trip changes
    */
-  const plansFor = (from: Place, to: Place, by: number | undefined, shown: Itinerary[] = []): Itinerary[] => {
-    const inTime = by === undefined ? [] : planBy(feed.value, walks.value, runs.value, from, to, by, now.value, shown)
-    return inTime.length ? inTime : plan(feed.value, walks.value, runs.value, from, to, now.value, shown)
+  const lost = r<{ was?: Itinerary, next?: Itinerary }>()
+  watch([ends], () => lost.value = undefined, { skipFirst: true })
+
+  /** Chooses a way there by its wayKey, or walking, or none for the best */
+  const choose = (key: string | undefined) => {
+    lost.value = undefined
+    choice.value = key === undefined ? undefined : { key, ends: ends.peek() }
   }
 
-  /** Walking the whole way, leaving now, or with a time to get there by, so as to be there then, its allowance left */
-  const walkingTo = (from: Place, to: Place, by: number | undefined) =>
-    by === undefined ? walkOnly(walks.value, from, to, now.peek()) : walkBy(walks.value, from, to, by)
+  watch(() => {
+    store(TRIP, { day: today.peek(), from: from.value, to: to.value, by: by.value, at: at.value, selected: selected.value })
+  })
+
+  /** The timetable's runs about a day after tomorrow, which the day's runs don't reach, as they were last made */
+  let timetabled: { feed: unknown, day: string, runs: ReturnType<typeof buildRuns> } | undefined
+  /**
+   * The runs to plan with about a time: the day's, as forecast, through tomorrow, and further ahead, the timetable's
+   * for that day
+   */
+  const runsAbout = (time: number) => {
+    const day = localDay(time * 1000)
+    if (day <= addDays(today.value, 1))
+      return runs.value
+    if (timetabled?.feed !== feed.value || timetabled.day !== day)
+      timetabled = { feed: feed.value, day, runs: buildRuns(feed.value, day) }
+    return timetabled.runs
+  }
+
+  /**
+   * The ways there by bus from a place to another: the best leaving now, or at the time to leave at; or with a time to
+   * get there by, the best that make it, else, as none does, the best leaving from HORIZON before it, or now. Those
+   * `shown` last time keep their place while they hold up, and the one `chosen` while it can be caught
+   */
+  const plansFor = (from: Place, to: Place, by: number | undefined, shown: Itinerary[] = [], chosen?: Itinerary, leave?: number): Itinerary[] => {
+    const start = Math.max(now.value, by === undefined ? leave ?? 0 : by - HORIZON)
+    const days = runsAbout(by ?? start)
+    const inTime = by === undefined ? [] : planBy(feed.value, walks.value, days, from, to, by, now.value, shown, chosen)
+    return inTime.length ? inTime : plan(feed.value, walks.value, days, from, to, start, shown, chosen)
+  }
+
+  /**
+   * Walking the whole way, leaving now or at the time to leave at, or with a time to get there by, so as to be there
+   * then, its allowance left
+   */
+  const walkingTo = (from: Place, to: Place, by: number | undefined, leave?: number) =>
+    by === undefined ? walkOnly(walks.value, from, to, Math.max(now.peek(), leave ?? 0)) : walkBy(walks.value, from, to, by)
+
+  /** When the trip leaves at the soonest: now, or the time to leave at */
+  const leaving = r(() => Math.max(now.value, at.value ?? 0))
 
   /** The options last planned, and for which trip, which stay shown while they hold up as the forecast shifts, and whether the walk led them */
-  let shown: { from?: Place, to?: Place, by?: number, options: Itinerary[], isWalkFirst?: boolean } = { options: [] }
+  let shown: { from?: Place, to?: Place, by?: number, at?: number, options: Itinerary[], isWalkFirst?: boolean } = { options: [] }
+  /** The itinerary of the way chosen as last planned, planned again with each replan until it can't be caught */
+  let held: Itinerary | undefined
 
   // Cards only rerender when something they show changes: the trips, their times to the minute, or how live they are.
   // A newer timetable's runs are new objects, so its itineraries come through though they read the same
@@ -99,12 +149,13 @@ export const createTrip = (
     (): Itinerary[] => {
       if (!from.value || !to.value)
         return []
-      const isSameTrip = shown.from === from.value && shown.to === to.value && shown.by === by.value
-      const options = plansFor(from.value, to.value, by.value, isSameTrip ? shown.options : [])
-      shown = { from: from.value, to: to.value, by: by.value, options, isWalkFirst: isSameTrip ? shown.isWalkFirst : undefined }
+      const isSameTrip = shown.from === from.value && shown.to === to.value && shown.by === by.value && shown.at === at.value
+      const chosen = selected.value !== undefined && held && wayKey(held) === selected.value ? held : undefined
+      const options = plansFor(from.value, to.value, by.value, isSameTrip ? shown.options : [], chosen, at.value)
+      shown = { from: from.value, to: to.value, by: by.value, at: at.value, options, isWalkFirst: isSameTrip ? shown.isWalkFirst : undefined }
       return options
     },
-    { isEqual: (a, b) => a.length === b.length && a.every((itinerary, i) => isSameItinerary(itinerary, b[i])) }
+    { isEqual: (a, b) => isSameList(a, b, isSameItinerary) }
   )
 
   /** The itineraries by the way they go, one card each, its other departures a line under it */
@@ -113,7 +164,10 @@ export const createTrip = (
   /** Whether the ways shown get there by the time asked, which with none asked they do */
   const makesIt = r(() => by.value === undefined || itineraries.value.some(itinerary => itinerary.end <= by.value!))
 
-  /** Minutes and meters to walk the whole way, if worth suggesting, and whether it feels better than the best bus, to go first */
+  /**
+   * Minutes and meters to walk the whole way, if worth suggesting, whether it feels better than the best bus, to go
+   * first, and whether it's too far to be a way there in itself. Never past WALK_FARTHEST
+   */
   const walk = r(() => {
     if (!from.value || !to.value)
       return
@@ -121,27 +175,82 @@ export const createTrip = (
     const { meters } = walks.value.between(from.value, to.value)
     const seconds = walkSeconds(meters)
     const [best] = itineraries.value
-    // Short walks, walks not much longer than the bus, or the only option
+    // Short walks, walks not much longer than the bus, or the only option, short of a day's walk
     const isWorthIt =
-      !best ||
-      isWalkOffered(seconds) ||
-      seconds <= 1.5 * (best.end - best.start)
+      seconds <= WALK_FARTHEST &&
+      (!best || isWalkOffered(seconds) || seconds <= 1.5 * (best.end - best.start))
     if (!isWorthIt)
       return
     // Leading while it feels better than the best bus, and once leading or not, until that changes by STICKINESS
-    const walking = cost(walkingTo(from.value, to.value, by.value), now.value, by.value)
-    const isFirst = !best || walking + (shown.isWalkFirst === undefined ? 0 : shown.isWalkFirst ? -STICKINESS : STICKINESS) < cost(best, now.value, by.value)
+    const walking = cost(walkingTo(from.value, to.value, by.value, at.value), leaving.value, by.value)
+    const isFirst = !best || walking + (shown.isWalkFirst === undefined ? 0 : shown.isWalkFirst ? -STICKINESS : STICKINESS) < cost(best, leaving.value, by.value)
     shown.isWalkFirst = isFirst
-    return { minutes: Math.max(1, Math.round(seconds / 60)), meters, isFirst }
+    return { minutes: walkMinutes(meters), meters, isFirst, isTooFar: seconds > TOO_FAR }
   })
 
+  /** The itinerary of the way chosen, once you're on a bus, which is caught, though no longer planned to be */
+  const ridden = (key: string) =>
+    riding.value !== undefined && held && wayKey(held) === key ? held : undefined
+
+  /**
+   * The itinerary drawn: the way chosen, kept as it's ridden, and with none, walking where it leads and isn't too far,
+   * else the best bus. Nothing while the way chosen is being found again, so another is never drawn in its place
+   */
   const itinerary = r((): Itinerary | undefined => {
-    if (selected.value === "walk" && from.value && to.value)
-      return walkingTo(from.value, to.value, by.value)
+    if (!from.value || !to.value)
+      return
+    const key = selected.value
+    const isWalking = key === "walk" || key === undefined && walk.value?.isFirst === true && !walk.value.isTooFar
+    if (isWalking)
+      return walkingTo(from.value, to.value, by.value, at.value)
+    return key === undefined ? itineraries.value[0] : itineraries.value.find(itinerary => wayKey(itinerary) === key) ?? ridden(key)
+  })
+
+  /**
+   * Where the way chosen is gone from the ways planned, the same bus as it's planned anew, or once its run is gone, as
+   * a live bus tagged anew, the way's departure at about its time
+   */
+  const refind = (was: Itinerary, options: Itinerary[]) => {
+    const isRunGone = was.legs.some(leg => leg.kind === "ride" && !runs.peek().some(run => run.trip.id === leg.run.trip.id && run.base === leg.run.base))
     return (
-      itineraries.value.find(itinerary => wayKey(itinerary) === selected.value) ??
-      itineraries.value[0]
+      options.find(option => busesOf(option) === busesOf(was)) ??
+      (isRunGone ? options.find(option => patternKey(option) === patternKey(was) && Math.abs(option.start - was.start) <= RETAGGED) : undefined)
     )
+  }
+
+  // The way chosen stays chosen as it's planned anew: by its wayKey, else as the same bus, tagged anew or caught at
+  // another stop. Once it can't be caught, the way's next departure is chosen in its place, or with none, nothing is,
+  // and either is said. On a bus, it's the one being ridden
+  watch([itineraries, selected], () => {
+    const key = selected.value
+    const options = itineraries.value
+    if (key === undefined || key === "walk" || !from.peek() || !to.peek() || untrack(() => ridden(key)))
+      return
+    const exact = options.find(option => wayKey(option) === key)
+    const was = held && wayKey(held) === key ? held : undefined
+    const found = exact ?? (was && refind(was, options))
+    if (found) {
+      held = found
+      if (!exact)
+        choice.value = { key: wayKey(found), ends: ends.peek() }
+      return
+    }
+    const next = was && options
+      .filter(option => patternKey(option) === patternKey(was) && option.start > was.start)
+      .sort((a, b) => a.start - b.start)[0]
+    held = next
+    choice.value = next && { key: wayKey(next), ends: ends.peek() }
+    lost.value = { was, next }
+  })
+
+  /**
+   * The first bus there from when the trip's planned from, however far ahead, and whether it's in the hours planned
+   * for, for where no way by bus is listed: read only then, as it scans the runs through tomorrow
+   */
+  const nextBus = r(() => {
+    const start = Math.max(leaving.value, by.value === undefined ? 0 : by.value - HORIZON)
+    const first = from.value && to.value ? firstBus(feed.value, walks.value, runsAbout(start), from.value, to.value, start) : undefined
+    return first && { first, isSoon: first.start - start <= HORIZON }
   })
 
   // The walk from you last measured out, kept while its ends are the same places along the same network, so following
@@ -255,6 +364,18 @@ export const createTrip = (
   const forgetGoal = (goal: Goal) =>
     void goals.edit(goals => goals.filter(other => !isSameGoal(other, goal)))
 
+  /** Leaves now, with no time to leave at or be there by */
+  const leaveNow = () =>
+    void ([by.value, at.value] = [undefined, undefined])
+
+  /** Gets there by a time, in epoch seconds, leaving when that takes, or with none, leaves now */
+  const arriveBy = (seconds: number | undefined) =>
+    void ([by.value, at.value] = [seconds, undefined])
+
+  /** Leaves at a time, in epoch seconds, getting there soonest from then */
+  const leaveAt = (seconds: number) =>
+    void ([by.value, at.value] = [undefined, seconds])
+
   /** Starts the trip from you again, where you were last found until you're found afresh */
   const fromYou = () => {
     from.value = you.peek()
@@ -298,7 +419,7 @@ export const createTrip = (
   /** Plans a saved trip again: from where you are, there by its time as it next comes */
   const openGoal = (goal: Goal) => {
     fromYou()
-    by.value = nextAt(goal.by, Date.now()) / 1000
+    arriveBy(nextAt(goal.by, Date.now()) / 1000)
     void directTo({ lat: goal.lat, lon: goal.lon, name: goal.name })
   }
 
@@ -306,7 +427,7 @@ export const createTrip = (
   const directTo = (place: Place) => {
     visiting.value = undefined
     to.value = place
-    selected.value = undefined
+    choose(undefined)
     return locateStart()
   }
 
@@ -324,7 +445,7 @@ export const createTrip = (
     if (!place)
       return false
     fromYou()
-    by.value = queryOf(visit, now.peek() * 1000).by
+    arriveBy(queryOf(visit, now.peek() * 1000).by)
     void directTo(place)
     visiting.value = visit
     return true
@@ -340,30 +461,79 @@ export const createTrip = (
     walkBy(walks.peek(), from, to, by)
   ]
 
-  /** The way a visit's reminder is set for: the best there by its time from where you are, or none while that's unknown or the time has come */
+  /**
+   * The way a visit's reminder is set for: the best there by its time from where you are, or none while that's unknown
+   * or the time has come. Where you are is read where it's tracked, so a reminder offered before it was known is
+   * planned again once it is
+   */
   const wayToVisit = (visit: Visit) => {
     const place = placeOfVisit(visit)
-    const here = you.peek()
+    const here = you.value
     const { by } = queryOf(visit, now.peek() * 1000)
     return place && here && by !== undefined ? bestOf(waysBy(here, place, by), now.peek(), by) : undefined
   }
 
-  // A link from the laundry or dining pages, like /map/?to=laundry/stoke-hall-g05, gives directions from where you are
-  // to the building, replacing any trip kept from earlier. The link is then dropped from the URL, so a reload keeps the
-  // trip as you've changed it since. Links to anywhere unknown are ignored
-  const link = new URLSearchParams(globalThis.location.search).get("to")
-  const linked = link === null ? undefined : buildingAt(buildings.peek(), link)
+  /**
+   * The place a link's `to` names: a dining hall's or laundry building's id, a place the map knows by name, whatever
+   * its case, a stop by name, or a spot as "lat,lon", a pin dropped there
+   */
+  const placeLinked = (link: string): Place | undefined => {
+    const building = buildingAt(buildings.peek(), link)
+    if (building)
+      return { lat: building.lat, lon: building.lon, name: building.name }
+    const name = link.trim().toLowerCase()
+    const named = gazetteer.peek().find(place => place.name.toLowerCase() === name)
+    if (named)
+      return placeOf(gazetteer.peek(), named.name)
+    const other = [...buildings.peek(), ...feed.peek().stops].find(place => place.name.toLowerCase() === name)
+    if (other)
+      return { lat: other.lat, lon: other.lon, name: other.name }
+    const [lat, lon] = link.split(",").map(Number)
+    if (/^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/.test(link) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180)
+      return { lat, lon, name: "Dropped pin" }
+  }
+
+  /** How a link names a place: by its name, where that names it back, else where it is */
+  const linkOf = (place: Place) => {
+    const named = placeLinked(place.name)
+    return named && distance(named, place) < 1 ? place.name : `${+place.lat.toFixed(5)},${+place.lon.toFixed(5)}`
+  }
+
+  /** The trip as a link to its directions: where to, and when to be there by, from wherever it's opened */
+  const tripPage = r(() =>
+    to.value && !to.value.isYou ? { kind: "directions" as const, to: linkOf(to.value), ...by.value !== undefined && { by: by.value } } : undefined
+  )
+
+  // A link from the laundry or dining pages, like /map/?to=laundry/stoke-hall-g05, or a trip shared, like
+  // /map/directions?to=Kingsbury+Hall&by=2026-12-09T09:00, gives directions from where you are there, by the time
+  // asked, replacing any trip kept from earlier. The link is then dropped from the URL, so a reload keeps the trip as
+  // you've changed it since. Links to anywhere unknown are ignored
+  const query = new URLSearchParams(globalThis.location.search)
+  const link = query.get("to")
+  const linked = link === null ? undefined : placeLinked(link)
+  const linkedBy = fromField(query.get("by"))
   if (link !== null)
     history.replaceState(history.state, "", globalThis.location.pathname)
   if (linked) {
     fromYou()
-    void directTo({ lat: linked.lat, lon: linked.lon, name: linked.name })
+    arriveBy(linkedBy !== undefined && linkedBy / 1000 > now.peek() ? linkedBy / 1000 : undefined)
+    void directTo(linked)
   }
 
   // A trip to elsewhere is no longer for the visit
   watch([to], () => {
     if (visiting.peek() && to.value?.name !== visiting.peek()!.destination.place)
       visiting.value = undefined
+  })
+
+  // A trip from you where you've refused the page your location starts empty, and says why, once there's somewhere to
+  // go; a start chosen, or allowing it, takes the sentence away
+  watch([permission, isFromYou, from, to], () => {
+    const isRefused = permission.value === "denied" && isFromYou.value && !from.value && to.value !== undefined
+    if (isRefused)
+      locationProblem.value = DENIED
+    else if (locationProblem.peek() === DENIED)
+      locationProblem.value = undefined
   })
 
   // Start from the current location if the user already allowed it. Otherwise don't keep a trip from or to where you
@@ -385,5 +555,5 @@ export const createTrip = (
     })
     .catch(() => {})
 
-  return { from, to, by, isFromYou, startsFromYou, fromYou, swap, visiting, selected, itineraries, ways, makesIt, walk, itinerary, progress, legPaths, isLocating, located, linked: linked !== undefined, useCurrentLocation, directTo, planVisit, placeOfVisit, wayToVisit, waysBy, plansFor, walkingTo, goals, isGoalSaved, saveGoal, forgetGoal, openGoal }
+  return { from, to, by, at, leaving, leaveNow, arriveBy, leaveAt, isFromYou, startsFromYou, fromYou, swap, visiting, selected, choose, lost, nextBus, tripPage, itineraries, ways, makesIt, walk, itinerary, progress, legPaths, isLocating, located, linked: linked !== undefined, useCurrentLocation, directTo, planVisit, placeOfVisit, wayToVisit, waysBy, plansFor, walkingTo, goals, isGoalSaved, saveGoal, forgetGoal, openGoal }
 }

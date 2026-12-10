@@ -9,7 +9,7 @@
 import { type Read, type Write, Scope, getScope, r, runIn, watch } from "bruh/reactive"
 import { resource } from "bruh/time"
 import { type Booked, type Known, type RoomsData, type Space, type Span, UNKNOWN, bookingsOf, learned, standingAt } from "../../courses/bookings.mts"
-import { createSpaceSearch, isSameRoom } from "../../courses/spaces.mts"
+import { createSpaceSearch, spaceFor } from "../../courses/spaces.mts"
 import type { Courses } from "../../courses/browser/terms.mts"
 import { bookedOn } from "../../social/browser/api.mts"
 import { type Day, localDay } from "../../shared/time.mts"
@@ -90,7 +90,8 @@ export const createRooms = ({ rooms, courses }: { rooms: Read<RoomsData>, course
   const registrarRooms = r(() => {
     const schedule = courses.value?.schedule
     return new Map(schedule ? spaces.value.flatMap(space => {
-      const where = schedule.roomsIn(space.place).find(where => isSameRoom(where, space))
+      // The registrar's room that's this space as a page finds it, "Hamel Recreation Center 107C" for "107C Classroom"
+      const where = schedule.roomsIn(space.place).find(where => spaceFor(spaces.value, where) === space)
       return where ? [[space.id, where] as const] : []
     }) : [])
   })

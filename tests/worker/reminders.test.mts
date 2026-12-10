@@ -437,7 +437,7 @@ test("a watch kept from before watches had a time is dropped when the object nex
   expect(device().state.alarm()).toBeGreaterThan(NOW)
 })
 
-test("a watch on no run is set with its time alone, checked once more at its wake, and pushed at its time less its lead with nothing forecast or read", async () => {
+test("a watch on no run is set with its time alone, checked once more at its wake, and pushed at its time less its lead, naming the watch, with nothing forecast or read", async () => {
   const fixed: Watch = { at: NOW / 1000 + 1800, lead: 300 }
   expect(await setReminder(ID, fixed)).toBe(204)
   expect(watched()).toEqual([{ id: ID, ...fixed, pushes: 0, next: NOW / 1000 }])
@@ -450,7 +450,7 @@ test("a watch on no run is set with its time alone, checked once more at its wak
     checks.push(await fire())
   expect(checks).toEqual([NOW, (fixed.at - fixed.lead) * 1000])
   expect(reads).toBe(0)
-  expect(wakes()).toEqual([{ v: 1, reminder: ID, kind: "due", seen: { time: fixed.at, band: 0, isLive: false, status: "coming" }, at: fixed.at - fixed.lead }])
+  expect(wakes()).toEqual([{ v: 1, reminder: ID, kind: "due", seen: { time: fixed.at, band: 0, isLive: false, status: "coming" }, at: fixed.at - fixed.lead, for: fixed.at }])
   expect(watched()).toEqual([])
 })
 

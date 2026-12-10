@@ -1,26 +1,29 @@
 // Your things, kept for you by the Worker as well as here (src/shared/sync.mts, docs/storage.md): one document in
 // Cache Storage (bruh/kept), which every tab of the browser shares, edits under one lock, and hears the others'
-// commits of. It holds a device's copy of last-write-wins registers (bruh/merge): each key's latest entry, and the
-// keys written here since the Worker last took them, and it's a replica of what the Worker keeps (bruh/replica). A
-// write is stamped by this browser, never earlier than what it replaces, shown at once, and sent a moment after the
-// last of a few writes. Exchanges with the Worker's `state` procedure go one at a time, with writes made meanwhile in
-// the next, as this device, by the id and secret it keeps (src/reminders/browser/store.mts). Where storage lost
+// commits of. It holds a device's copy of your things (bruh/merge, as src/shared/sync.mts merges them): each key's
+// latest entry, a list's with each item's mark, and the keys written here since the Worker last took them, and it's a
+// replica of what the Worker keeps (bruh/replica). A write is stamped by this browser, never earlier than what it
+// replaces, a list's items it changed marked later than every mark heard here, shown at once, and sent a moment after
+// the last of a few writes. Exchanges with the Worker's `state` procedure go one at a time, with writes made meanwhile
+// in the next, as this device, by the id and secret it keeps (src/reminders/browser/store.mts). Where storage lost
 // them, they're taken back from the cookie the Worker keeps them in, and a device that has neither and nothing to send
 // makes nothing on the Worker. Every page syncs as it loads, on coming back online, and on coming back to the page.
 // Offline, or with the Worker down, everything is still read and written here, and sent again on a backoff while
 // online, and the next time. Where storage itself fails, writes still show for as long as the page lasts (the
 // document is relaxed: what merges loses nothing by having been apart), and are sent and stored once it works again,
-// as the device they're sent as is only ever what's stored (strict, in store.mts). What a browser kept before its
+// as the device they're sent as is only ever what's stored (strict, in store.mts). Where it loses them without a word,
+// as Safari's does for a store that isn't kept with no service worker active, the page goes on from what it last
+// stored, so the same holds, and says the browser isn't keeping them (`isForgetting`). What a browser kept before its
 // things were one document, a key each in localStorage and a stamp of each in `sync`, is made the document the first
 // time it's read. Each value says its format's version (src/shared/format.mts) and is kept as it came, so what newer
 // code wrote is held whole here without being read, and never written over by a page whose code is older
 
 import { type Read, r } from "bruh/reactive"
-import { inCache, kept } from "bruh/kept"
+import { type Store, inCache, kept } from "bruh/kept"
 import { withOptions } from "bruh/rpc"
-import { type Device as Things, merging, written } from "bruh/merge"
+import { type Device as Things, merging } from "bruh/merge"
 import { replica } from "bruh/replica"
-import { type Entries, type Key, SYNCED, absorbedByVersion, isSynced, takenByVersion } from "../shared/sync.mts"
+import { type Entries, type Key, SYNCED, absorbedByVersion, isSynced, takenByVersion, written } from "../shared/sync.mts"
 import { type Format, format, read, readKept, versionOf } from "../shared/format.mts"
 import { randomBase64Url } from "../shared/base64url.mts"
 import { CACHE, device, deviceKept, recovered } from "../reminders/browser/store.mts"
@@ -87,8 +90,39 @@ export const olderWrites = (things: Things, storage: Pick<Storage, "getItem">): 
   return changed.length ? { ...things, entries, unsent: [...new Set([...things.unsent, ...changed])] } : things
 }
 
+/** Whether this browser has lost your things it was given to keep, and so keeps them only while the page lasts */
+const forgetting = r(false)
+export const isForgetting: Read<boolean> = forgetting
+
+/**
+ * A store read as this page last read or wrote it where it then finds nothing, as Safari's Cache Storage does for a
+ * store that isn't kept with no service worker active: a write resolves, and the next read finds nothing. Nothing
+ * found after something was is a loss, never a first time, so it isn't made anew from what was kept before (bruh's
+ * `kept` would, undoing every write since the page loaded), and it's said once
+ */
+const remembering = (store: Store): Store => {
+  let last: unknown
+  return {
+    ...store,
+    read: async () => {
+      const stored = await store.read()
+      if (stored !== undefined)
+        return last = stored
+      if (last !== undefined && !forgetting.peek()) {
+        forgetting.value = true
+        console.warn("This browser lost your things it was given to keep, so they're kept only while the page lasts")
+      }
+      return last
+    },
+    write: async stored => {
+      await store.write(stored)
+      last = stored
+    }
+  }
+}
+
 /** Your things as this browser has them: each key's entry, and the keys still to send */
-export const things = kept<Things>(inCache({ cache: CACHE, key: PREFS }), { version: 1, initial: () => fromBefore(localStorage), durability: "relaxed" })
+export const things = kept<Things>(remembering(inCache({ cache: CACHE, key: PREFS })), { version: 1, initial: () => fromBefore(localStorage), durability: "relaxed" })
 
 /**
  * Your things as the Worker keeps them, with what's written here and not yet taken over them. Each exchange sends what

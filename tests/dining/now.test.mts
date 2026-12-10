@@ -1,12 +1,15 @@
 import { test, expect } from "vitest"
 import fc from "fast-check"
-import { MINUTES_A_DAY, status, wallDate, type WallTime } from "../../src/dining/hours.mts"
-import { SOON_MINUTES, diningNow, mealHour, minutesBetween } from "../../src/dining/now.mts"
+import { type HasMenu, MINUTES_A_DAY, status, wallDate, type WallTime } from "../../src/dining/hours.mts"
+import { SOON_MINUTES, diningNow, mealAt, mealFor, mealTime, minutesBetween } from "../../src/dining/now.mts"
 import { addDays, type Day } from "../../src/shared/time.mts"
 import type { Hours, Span } from "../../src/dining/menus.mts"
 
 // A Monday, from which any day of a few weeks is drawn
 const MONDAY: Day = "2026-10-05"
+
+/** Menus every day, so a hall's usual hours hold every day */
+const EVERY_DAY: HasMenu = () => true
 
 // A day's spans in quarter hours: none, or one, which may run past midnight
 const daySpans: fc.Arbitrary<Span[]> = fc.oneof(
@@ -23,7 +26,7 @@ const wallTime: fc.Arbitrary<WallTime> = fc.record({
 
 /** Halls with hours, or some without, as they'd be at a minute */
 const hallsAt = (all: (Hours | undefined)[], now: WallTime) =>
-  all.map((hours, i) => ({ id: `hall-${i}`, standing: hours && status(hours, now) }))
+  all.map((hours, i) => ({ id: `hall-${i}`, standing: hours && status(hours, now, EVERY_DAY) }))
 
 test("the halls open are every hall open, in their order, and those about to are within the hour", () =>
   fc.assert(fc.property(fc.array(fc.option(hours, { nil: undefined }), { maxLength: 4 }), wallTime, (all, now) => {
@@ -60,7 +63,7 @@ test("a hall about to open is only so in its last hour, and open from the minute
     const week: Span[][] = Array.from({ length: 7 }, () => [[open * 15, (open + length) * 15]])
     const at = (minute: number) => {
       const now = { day: addDays(MONDAY, offset), minute }
-      return diningNow([{ standing: status({ week }, now) }], now)
+      return diningNow([{ standing: status({ week }, now, EVERY_DAY) }], now)
     }
     if (open * 15 - SOON_MINUTES - 1 >= 0)
       expect(at(open * 15 - SOON_MINUTES - 1).serving).toHaveLength(0)
@@ -75,7 +78,7 @@ const HOLLOWAY: Hours = { week: [...Array(5).fill([[435, 1260]]), [[480, 1260]],
 const PHILBROOK: Hours = { week: [...Array(5).fill([[435, 1260]]), [], []] }
 
 const campusAt = (now: WallTime, holloway = HOLLOWAY, philbrook = PHILBROOK) =>
-  diningNow([{ name: "Holloway Commons", standing: status(holloway, now) }, { name: "Philbrook Hall", standing: status(philbrook, now) }], now)
+  diningNow([{ name: "Holloway Commons", standing: status(holloway, now, EVERY_DAY) }, { name: "Philbrook Hall", standing: status(philbrook, now, EVERY_DAY) }], now)
 
 const names = (halls: { name: string }[]) =>
   halls.map(({ name }) => name)
@@ -112,10 +115,45 @@ test("a weekend, with Philbrook closed, and a break that closes both for days", 
   expect(campusAt({ day: monday, minute: 12 * 60 }, shut, shut)).toEqual({ open: [], serving: [] })
 })
 
-test("a hall's meal is now's while it's open, its opening's later today, and now's when it opens another day", () => {
+test("a hall's meal is today's for now's hour while it's open, its opening's later today, and now's where its hours aren't known", () => {
   const day = addDays(MONDAY, 2)
-  expect(mealHour({ isOpen: true, closes: { day, minute: 1260 } }, { day, minute: 12 * 60 + 30 })).toBe(12)
-  expect(mealHour({ isOpen: false, opens: { day, minute: 17 * 60 } }, { day, minute: 15 * 60 + 30 })).toBe(17)
-  expect(mealHour({ isOpen: false, opens: { day: addDays(day, 1), minute: 435 } }, { day, minute: 22 * 60 })).toBe(22)
-  expect(mealHour(undefined, { day, minute: 9 * 60 })).toBe(9)
+  expect(mealTime({ isOpen: true, closes: { day, minute: 1260 } }, { day, minute: 12 * 60 + 30 })).toEqual({ day, meal: "lunch" })
+  expect(mealTime({ isOpen: false, opens: { day, minute: 17 * 60 } }, { day, minute: 15 * 60 + 30 })).toEqual({ day, meal: "dinner" })
+  expect(mealTime(undefined, { day, minute: 9 * 60 })).toEqual({ day, meal: "breakfast" })
 })
+
+test("[DINE-02] once a hall has closed till another day, its meal is that day's first, the one it opens with, not the one the clock's hour is for", () =>
+  fc.assert(fc.property(hours, wallTime, (hours, now) => {
+    const standing = status(hours, now, EVERY_DAY)
+    const opens = standing?.isOpen === false ? standing.opens : undefined
+    // Nothing more is served today, so the meal to show is whichever the hall opens with
+    fc.pre(opens !== undefined && opens.day !== now.day)
+    expect(mealTime(standing, now)).toEqual({ day: opens!.day })
+  }))
+)
+
+test("a hall's meal is the hour's while it's open, and its opening's while it's closed till later the same day", () =>
+  fc.assert(fc.property(hours, wallTime, (hours, now) => {
+    const standing = status(hours, now, EVERY_DAY)!
+    fc.pre(standing.isOpen || standing.opens?.day === now.day)
+    expect(mealTime(standing, now)).toEqual({ day: now.day, meal: mealAt(Math.floor((standing.isOpen ? now.minute : standing.opens!.minute) / 60)) })
+  }))
+)
+
+const MEALS = ["breakfast", "brunch", "lunch", "dinner"]
+
+test("of a day's meals, the one shown is the one wanted, or brunch for breakfast or lunch, or the latest before it, or the first", () =>
+  fc.assert(fc.property(fc.subarray(MEALS, { minLength: 1 }), fc.option(fc.constantFrom(...MEALS), { nil: undefined }), (served, wanted) => {
+    const meals = served.map(meal => ({ meal }))
+    const shown = mealFor(meals, wanted)!.meal
+    expect(served).toContain(shown)
+    if (wanted === undefined)
+      expect(shown).toBe(served[0])
+    else if (served.includes(wanted))
+      expect(shown).toBe(wanted)
+    else if (wanted !== "dinner" && served.includes("brunch"))
+      expect(shown).toBe("brunch")
+    else
+      expect(shown).toBe(served.findLast(meal => MEALS.indexOf(meal) < MEALS.indexOf(wanted)) ?? served[0])
+  }))
+)

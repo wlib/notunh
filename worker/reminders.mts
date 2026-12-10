@@ -279,7 +279,7 @@ export class Reminders implements DurableObject {
   /** A due reminder checked against what's foretold of its run, and saved as it goes on, owing a push if the check made one */
   private evaluate = (row: Row, seen: Seen | undefined, at: number): Row => {
     const { watched, push } = check(row.watched, seen, at)
-    const wake: Wake | undefined = push && { v: WAKE_VERSION, reminder: row.id, kind: push, seen: seen ?? scheduledOnly(row.watched, at), at }
+    const wake: Wake | undefined = push && { v: WAKE_VERSION, reminder: row.id, kind: push, seen: seen ?? scheduledOnly(row.watched, at), at, for: row.watched.at }
     const checked = { ...row, watched: { ...watched, owed: wake && { wake, tries: 0, at } } }
     this.save(checked)
     return checked

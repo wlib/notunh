@@ -36,6 +36,12 @@ const Week = ({ now }: { now: number }) => {
   </>
 }
 
+// The page as built is the home's, titled and summarized as the map. Where it's served for another of the map's pages,
+// as the service worker serves it for every one, and the Worker for one it has nothing to say of (worker/preview.mts),
+// that title and summary aren't the page's, so they're out of sight until the app shows the page itself
+// (src/map/index.css). A page the Worker summarizes has a title and summary of its own (src/shell/served.tsx)
+const ELSEWHERE = `if (location.pathname !== "/map/") document.documentElement.dataset.elsewhere = ""`
+
 export default () =>
   new MetaDocument(
     <html lang="en-US">
@@ -60,9 +66,11 @@ export default () =>
         }}
       />
       <body>
+        <script>{ELSEWHERE}</script>
         {/* What the app replaces once it's loaded, laid out as it is: the map, the panel's header, and its shell,
-            which the Worker replaces in turn on a page of the map with what the page is of (worker/preview.mts) */}
-        <div id="app">
+            which the Worker replaces in turn on a page of the map with what the page is of (worker/preview.mts). The
+            whole of it is the page's main landmark, the panel a complementary one within it */}
+        <main id="app">
           <div class="map" />
           <aside class="panel">
             <div class="grabber" />
@@ -74,7 +82,7 @@ export default () =>
               <Week now={Date.now()} />
             </section>
           </aside>
-        </div>
+        </main>
       </body>
     </html>
   ).toStringPromise()

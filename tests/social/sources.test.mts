@@ -574,3 +574,15 @@ test("classes meet within a term that's begun, before its last day where one's n
   })))
 
 //#endregion
+
+test.fails("[HOME-14] a sport club's game whose name says it's at another school isn't kept as on campus, whatever DSE Rec's location says", () =>
+  fc.assert(fc.property(fc.constantFrom("UMass Amherst", "Dartmouth College", "Keene State", "Bates"), fc.constantFrom("game", "event", "tournament"), (school, type) => {
+    const away = row({ id: 7, name: `Game at ${school}`, club_id: 31, club_name: "Men's Ice Hockey - DII", type, field: "", location: "collage" })
+    expect(clubsOf([away])).toEqual([])
+  }))
+)
+
+test("a sport club's home game against another school, and one at a field on campus, are kept", () => {
+  expect(clubsOf([row({ id: 8, name: "UMass Amherst", type: "game", field: "Whittemore Center Arena" })])).toHaveLength(1)
+  expect(clubsOf([row({ id: 9, name: "Game at Memorial Field", type: "game", field: "Memorial Field" })])).toHaveLength(1)
+})

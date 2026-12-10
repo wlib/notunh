@@ -4,7 +4,8 @@
 import { type Read, r, runIn, watch } from "bruh/reactive"
 import { type Observed, poll } from "bruh/time"
 import { STARRED, pathOf, readStarred, roomAtPath, roomName } from "./rooms.mts"
-import { KINDS, assessRoom, type Kind, type RoomLive, type RoomSummary, type Summaries } from "./infer.mts"
+import { COUNTS_POLL, askCounts } from "./counts.mts"
+import { KINDS, assessRoom, type Kind, type RoomLive, type RoomSummary } from "./infer.mts"
 import { Usual, emptyUsual, slotOf, unpack, type UsualWeek } from "./model.mts"
 import { getJson } from "../shared/json.mts"
 import { LIVE, reported } from "../shell/observed.mts"
@@ -14,10 +15,8 @@ import { toggled } from "../shell/state.mts"
 import { synced } from "../shell/sync.mts"
 import { capture } from "../shell/usage.tsx"
 
-// Each room answers from a 30 s cache, so polling the open one faster would only show the same answer, and every
-// room's counts from a 5 minute one
+// Each room answers from a 30 s cache, so polling the open one faster would only show the same answer
 const ROOM_POLL_MS = 30_000
-const SUMMARIES_POLL_MS = 5 * 60_000
 /**
  * Counts older than this say when they were made, even while asking succeeds. The collector polls every 5 minutes
  * (15 overnight) and its answer is cached for 5, so counts only get this old once something has fallen behind
@@ -67,7 +66,7 @@ watch([openRoom], () => {
 //#region Live
 
 /** Every room's counts as the collector last saw them, as last answered while the page is in view, and how asking for them is going */
-export const counted = poll(r(), reported((_, signal) => getJson<Summaries>("/api/laundry/rooms", { signal })), { active: isVisible, every: SUMMARIES_POLL_MS, ...LIVE })
+export const counted = poll(r(), askCounts, { active: isVisible, ...COUNTS_POLL })
 /** Every room's counts, by id; empty until the first answer */
 export const summaries = r(() => counted.last.value?.value.rooms ?? {})
 
@@ -80,7 +79,7 @@ export const rooms = r<Record<string, Observed<RoomLive>>>({})
 watch([openRoom], () => {
   const id = openRoom.value
   if (id && !rooms.peek()[id]) {
-    const room = runIn(undefined, () => poll(r(id), reported((id, signal) => getJson<RoomLive>(`/api/laundry/rooms/${encodeURIComponent(id)}`, { signal })), {
+    const room = runIn(undefined, () => poll(r(id), reported((id, signal) => getJson<RoomLive>(`/api/laundry/rooms/${encodeURIComponent(id)}`, { signal, cache: "no-store" })), {
       active: r(() => isVisible.value && openRoom.value === id),
       every:  ROOM_POLL_MS,
       ...LIVE
@@ -113,18 +112,22 @@ export const usual = r(() => Object.fromEntries(Object.entries(bundled.value.roo
   })
 ) as Partial<Record<Kind, UsualWeek>>])))
 
-// Any free this share of the hour or more is usually quiet, and this or less usually busy
-const QUIET = 0.8
-const BUSY = 0.4
+// A room whose tightest kind usually has this share of its machines free in an hour or more is usually quiet then,
+// and one with this share or less usually busy. Rooms are seldom full, so the chance that any one machine is free
+// hardly moves (never under 0.65 in a term's model) and can't tell a busy hour from a quiet one; the share free does.
+// Across the rooms' week in the model through Dec 6, about half the hours are quiet by this, and a few busy
+const QUIET = 0.65
+const BUSY = 0.35
 
 /** "quiet" or "busy" when a room usually is in an hour of the week, going by whichever kind is tighter */
 export const usually = (id: string, slot: number) => {
-  const chances = KINDS
-    .map(kind => usual.value[id]?.[kind]?.hours[slot].any)
-    .filter(any => any !== undefined)
-  if (!chances.length)
+  const shares = KINDS.flatMap(kind => {
+    const week = usual.value[id]?.[kind]
+    return week?.total ? [week.hours[slot].free / week.total] : []
+  })
+  if (!shares.length)
     return undefined
-  const tightest = Math.min(...chances)
+  const tightest = Math.min(...shares)
   return tightest >= QUIET ? "quiet" : tightest <= BUSY ? "busy" : undefined
 }
 

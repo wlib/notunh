@@ -89,8 +89,13 @@ export const remembered = <T,>(key: string, by: Format<T> | ((stored: unknown) =
 
 //#endregion
 
-export const isSameList = <T,>(a: readonly T[], b: readonly T[]) =>
-  a.length === b.length && a.every((item, i) => item === b[i])
+/** Whether two lists are the same, each item the very one in its place, or the same as `isSame` tells two made anew */
+export const isSameList = <T,>(a: readonly T[], b: readonly T[], isSame: (a: T, b: T) => boolean = (a, b) => a === b) =>
+  a.length === b.length && a.every((item, i) => isSame(item, b[i]))
+
+/** Whether two values say the same as JSON, as what's read again from the Worker mostly does, though made anew */
+export const isSameJson = <T,>(a: T, b: T) =>
+  JSON.stringify(a) === JSON.stringify(b)
 
 export const isSameSet = <T,>(a: ReadonlySet<T>, b: ReadonlySet<T>) =>
   a.size === b.size && [...a].every(item => b.has(item))

@@ -55,8 +55,9 @@ export const pageOf = (pathname: string) =>
 const isPage = (pathname: string) =>
   pathname.endsWith("/")
 
+/** Files of a fixed name, kept and fetched fresh: the icons, the web manifest, and the front door's picture */
 export const isBrandAsset = (pathname: string) =>
-  pathname === "/manifest.webmanifest" || /^\/icon(-\d+(-maskable)?)?\.(svg|png)$/.test(pathname)
+  pathname === "/manifest.webmanifest" || /^\/icon(-\d+(-maskable)?)?\.(svg|png)$/.test(pathname) || pathname.startsWith("/home/")
 
 /** Where the build puts files named by their content hash or their data version, so a URL's bytes never change */
 export const isHashed = (pathname: string) =>
@@ -68,6 +69,12 @@ const SURRENDERABLE = [
   (pathname: string) => pathname.startsWith(TILES_FOLDER),
   (pathname: string) => pathname.startsWith(STYLE_ROOT) && !pathname.endsWith("/style.json")
 ]
+
+/** How a file of the origin is kept, if it is: fetched fresh and kept, as a brand asset is, or kept as it is, as a hashed one */
+const keptAs = (pathname: string) =>
+  isBrandAsset(pathname) ? "brand" :
+  isHashed(pathname)     ? "hashed" :
+                           undefined
 
 export const start = (scope: Scope) => {
   const { origin } = scope.location
@@ -93,30 +100,48 @@ export const start = (scope: Scope) => {
     )
   })
 
+  // A first visit's page loaded what it did before the worker controlled it, so the worker never answered it, and it
+  // tells the worker each file once it does (build.mts). Each the worker would have kept is kept now, as it would have
+  // been, found in the HTTP cache where the page just downloaded it
+  const adopt = async (path: string) => {
+    const url = new URL(path, origin)
+    if (url.origin !== origin || !keptAs(url.pathname) || await (await open()).match(url.href))
+      return
+    await sw.store(new Request(url.href), await sw.download(url.href))
+  }
+
   // A page asks for its copy to be revalidated, as on coming back into view, since a window that never navigates
   // would otherwise never learn of a newer build. The copy is fetched at once, as a navigation's is, and taken in
   // when the queue reaches it
   scope.addEventListener("message", event => {
-    const { revalidate: path } = Object(event.data) as { revalidate?: unknown }
+    const { revalidate: path, keep } = Object(event.data) as { revalidate?: unknown, keep?: unknown }
     if (typeof path === "string")
       event.waitUntil(sw.revalidate(pageOf(new URL(path, origin).pathname)).catch(() => {}))
+    if (Array.isArray(keep))
+      event.waitUntil(Promise.all(keep.filter(path => typeof path === "string").map(path => adopt(path).catch(() => {}))))
   })
 
-  scope.addEventListener("fetch", sw.fetchHandler({
-    // The API is live, so it's never cached. Every navigation is a page's: an address opened is answered with its
-    // page, never the address itself, as a pin's, or one of the map's pages, is the page with that link's preview in
-    // its head (worker/preview.mts), which isn't the page to keep. The icons and the web manifest keep fixed names, so
-    // they're fetched fresh. Hashed files are code, data, the map's style and tiles, and the dining, course and
-    // prerequisites files. Nothing else on the origin is answered or kept
-    classify: request => {
-      const url = new URL(request.url)
-      return request.method !== "GET" || url.origin !== origin || url.pathname.startsWith("/api/") ? "live" :
-             request.mode === "navigate"                                                           ? "page" :
-             isBrandAsset(url.pathname)                                                            ? "brand" :
-             isHashed(url.pathname)                                                                ? "hashed" :
-                                                                                                     "live"
-    },
-    // Offline, a page not visited yet is the home page
-    home: "/"
-  }))
+  // The API is live, so it's never cached. Every navigation is a page's: an address opened is answered with its page,
+  // never the address itself, as a pin's, or one of the map's pages, is the page with that link's preview in its head
+  // (worker/preview.mts), which isn't the page to keep. The icons, the web manifest, and the front door's picture keep
+  // fixed names, so they're fetched fresh. Hashed files are code, data, the map's style and tiles, and the dining,
+  // course and prerequisites files. Nothing else on the origin is kept
+  const classify = (request: Request) => {
+    const url = new URL(request.url)
+    return request.method !== "GET" || url.origin !== origin || url.pathname.startsWith("/api/") ? "live" :
+           request.mode === "navigate"                                                           ? "page" :
+                                                                                                   keptAs(url.pathname) ?? "live"
+  }
+  // Offline, a page not visited yet is the home page, which says so (index.html.tsx)
+  const handle = sw.fetchHandler({ classify, home: "/" })
+  // A request the worker leaves alone, WebKit loads from a page it controls past the HTTP cache, so an image of the
+  // origin that isn't kept, like a building's photo, would download whole on every launch. The worker fetches it
+  // instead, through the HTTP cache
+  scope.addEventListener("fetch", event => {
+    const { request } = event
+    if (request.destination === "image" && new URL(request.url).origin === origin && classify(request) === "live")
+      event.respondWith(scope.fetch(request))
+    else
+      handle(event)
+  })
 }

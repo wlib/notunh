@@ -98,6 +98,17 @@ test("an event with no code in the room a class meets in, when it meets, is that
   }))
 })
 
+test("[CAL-04] an event titled with its course's code at a time none of the course's meetings start is of its section, but is no class of it", () =>
+  fc.assert(fc.property(meeting, inTerm, fc.constantFrom("Office hours", "Exam review"), ({ section, meeting }, from, words) => {
+    const rule = sessionOf(meeting, calendar).rule
+    // At a minute no section of the course starts near
+    const minutes = [...Array(24).keys()].map(hour => hour * 60).find(minutes => !timed.some(other => courseOf(other) === courseOf(section) && other.meetings.some(({ start }) => Math.abs(start - minutes) <= 15)))!
+    fc.pre(importedOn([event(words, "", rule, clock(minutes))], from, 28).length > 0)
+    const match = matchOf(event(`${words} [${section.subject}${section.number}.${section.section}-FA26]`, "", rule, clock(minutes)), from)
+    expect(match.found && courseOf(match.found.section)).toBe(courseOf(section))
+    expect(match.meeting).toBeUndefined()
+  }), { numRuns: 100 }))
+
 test("an imported class is one told already when it's that section's, or one's cross-listed with it, within a quarter of an hour of its start", () => {
   const pair = fall.sections.find(section => section.crossListed.some(crn => fall.sections.some(other => other.crn === crn)))!
   const twin = fall.sections.find(({ crn }) => pair.crossListed.includes(crn))!
@@ -117,9 +128,10 @@ test("the feeds' own classes are found: Google's by code and time, the lab by it
     return matchOf(found, "2026-10-27")
   }
   const cs518 = fall.sections.find(section => courseOf(section) === "CS 518")!
-  expect(await of("google.ics", "CS 518")).toEqual({ found: { term: fall, section: cs518 }, place: "Kingsbury Hall" })
-  expect(await of("google.ics", "CS 518 lab")).toEqual({ found: { term: fall, section: cs518 }, place: "Kingsbury Hall" })
-  expect(await of("canvas.ics", "Lecture [CS518.01-FA26]")).toEqual({ found: { term: fall, section: cs518 }, place: "Kingsbury Hall" })
+  const [lecture, lab] = ["TR", "F"].map(days => cs518.meetings.find(meeting => meeting.days === days)!)
+  expect(await of("google.ics", "CS 518")).toEqual({ found: { term: fall, section: cs518 }, meeting: lecture, place: "Kingsbury Hall" })
+  expect(await of("google.ics", "CS 518 lab")).toEqual({ found: { term: fall, section: cs518 }, meeting: lab, place: "Kingsbury Hall" })
+  expect(await of("canvas.ics", "Lecture [CS518.01-FA26]")).toEqual({ found: { term: fall, section: cs518 }, meeting: lecture, place: "Kingsbury Hall" })
   expect(await of("google.ics", "AI Club")).toEqual({ place: "Memorial Union Building" })
   expect(await of("google.ics", "Call home")).toEqual({})
   const psyc = await of("outlook.ics", "PSYC 401")

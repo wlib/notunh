@@ -7,6 +7,7 @@ import { holds } from "../../src/geo/boxes.mts"
 import { DISPATCH, PHONES, offersEscort, phonesFor, telOf } from "../../src/map/phones.mts"
 import { Gazetteer, campusOf } from "../../src/places/gazetteer.mts"
 import { placeOf } from "../../src/social/event.mts"
+import { walkSeconds } from "../../src/routing/walks.mts"
 
 const ALL = PHONES.flatMap(({ phones }) => phones)
 
@@ -22,8 +23,16 @@ const offCampus = fc.tuple(onCampus, fc.constantFrom("west", "south", "east", "n
   side === "south" ? { lon, lat: south - by } :
                      { lon, lat: north + by }
 )
-const aWalk = fc.integer({ min: 800, max: 4000 })
-const aShortWalk = fc.integer({ min: 0, max: 799 })
+/** Whole minutes in some seconds, at least one, as the page shows a walk's (minutes in src/map/ui/common.tsx) */
+const shownMinutes = (seconds: number) =>
+  Math.max(1, Math.round(seconds / 60))
+
+/** The shortest walk the page shows as ten minutes, which a random search rarely lands on */
+const TEN_MINUTES = Array.from({ length: 4001 }, (_, meters) => meters).find(meters => shownMinutes(walkSeconds(meters)) >= 10)!
+
+/** Walks the page shows as ten minutes or more, and as less */
+const aWalk = fc.integer({ min: TEN_MINUTES, max: 4000 })
+const aShortWalk = fc.integer({ min: 0, max: TEN_MINUTES - 1 })
 
 test("every number is from a unh.edu page, dials as written, and names no one", () => {
   for (const phone of ALL) {
@@ -94,4 +103,22 @@ test("the escort is never offered to or from anywhere off campus", () =>
     const [from, to] = isOut ? [here, away] : [away, here]
     expect(offersEscort({ from, to, hasBus: false, meters, campus })).toBe(false)
   }))
+)
+
+
+test("[G-74] the escort is offered for a walk of 1.3 km with no bus, and not with one", () =>
+  fc.assert(fc.property(onCampus, onCampus, (from, to) => {
+    expect(offersEscort({ from, to, hasBus: false, meters: 1300, campus })).toBe(true)
+    expect(offersEscort({ from, to, hasBus: true, meters: 1300, campus })).toBe(false)
+  }))
+)
+
+/** The middle of campus */
+const MIDDLE = { lon: (west + east) / 2, lat: (south + north) / 2 }
+
+test("[TRIP-18] the escort is offered for every walk on campus the page shows as ten minutes or more, with no bus", () =>
+  fc.assert(fc.property(onCampus, onCampus, fc.integer({ min: 0, max: 4000 }), (from, to, meters) => {
+    fc.pre(shownMinutes(walkSeconds(meters)) >= 10)
+    expect(offersEscort({ from, to, hasBus: false, meters, campus })).toBe(true)
+  }), { examples: [[MIDDLE, MIDDLE, TEN_MINUTES]] })
 )

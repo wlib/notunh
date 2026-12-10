@@ -1,6 +1,6 @@
 import { test, expect } from "vitest"
 import fc from "fast-check"
-import { type Season, LETTERS, fromLive25, letters, meetingRule, termCode, termName } from "../../src/courses/calendar.mts"
+import { type Season, LETTERS, fromLive25, lastDay, letters, meetingRule, termCode, termName } from "../../src/courses/calendar.mts"
 import { occurs } from "../../src/shared/recur.mts"
 import { day } from "../shared/rules.mts"
 import { calendar, live25 } from "./fixtures.mts"
@@ -66,4 +66,52 @@ test("classes on some weekdays meet on those, and on a day swapped to one of the
 test("a registrar's days read as the letters in them", () => {
   expect(letters("MWF")).toEqual(["M", "W", "F"])
   expect(letters("")).toEqual([])
+})
+
+/** An all-day entry of 25Live's academic calendar on a day */
+const entry = (day: string, title: string, eventID: number) =>
+  ({ eventID, title, startDateTime: `${day}T00:00:00`, endDateTime: `${day}T23:59:00`, startTimeZoneOffset: "-0500", endTimeZoneOffset: "-0500", allDay: true, canceled: false, categoryCalendar: "University of New Hampshire Events|Academic Calendar" })
+
+const aTerm = fc.record({
+  season: fc.constantFrom<Season>("Fall", "Spring"),
+  year:   fc.integer({ min: 2024, max: 2040 }),
+  start:  day,
+  weeks:  fc.integer({ min: 6, max: 16 }),
+  finals: fc.integer({ min: 1, max: 7 })
+}).map(({ season, year, start, weeks, finals }) => {
+  const end = start.add({ weeks })
+  return { name: `${season} ${year}`, code: termCode(season, year), start: start.toString(), end: end.toString(), begin: end.add({ days: 2 }).toString(), last: end.add({ days: 2 + finals }).toString() }
+})
+
+test("a term's finals run from the day they begin to the day they end, where the calendar was read as far as both", () =>
+  fc.assert(fc.property(aTerm, fc.boolean(), ({ name, code, start, end, begin, last }, isReversed) => {
+    const entries = [entry(start, `${name} Classes Begin`, 1), entry(end, `${name} Last Day of Classes`, 2), entry(begin, `${name} Final Exams begin`, 3), entry(last, `${name} Final Exams End`, 4)]
+    const { terms } = fromLive25(isReversed ? entries.toReversed() : entries, 0)
+    expect(terms[code]).toEqual({ name, start, end, finals: [begin, last], reading: [] })
+    expect(lastDay(terms[code])).toBe(last)
+  }))
+)
+
+test.fails("[CRS-18] a term whose finals' end falls past what was read of the calendar has no last day of finals, not the day they begin", () =>
+  fc.assert(fc.property(aTerm, ({ name, code, start, end, begin }) => {
+    const { terms } = fromLive25([entry(start, `${name} Classes Begin`, 1), entry(end, `${name} Last Day of Classes`, 2), entry(begin, `${name} Final Exams begin`, 3)], 0)
+    // What was read is kept as ever
+    expect(terms[code]).toMatchObject({ name, start, end })
+    // Finals of more than a day don't end the day they begin, so the term's last day is past it or not known
+    expect(terms[code].finals?.[1]).not.toBe(begin)
+    expect(lastDay(terms[code])).not.toBe(begin)
+  }))
+)
+
+test("[G-77] registration's windows say who they open for, with the term and the hour after, each standing's once a term, first-years' last", () => {
+  const windows = calendar.dates.filter(({ kind, audience, title }) => kind === "registration" && audience && title.endsWith("opens"))
+  const terms = new Set(windows.map(({ detail }) => detail!.split(" · ")[0]))
+  expect(terms.size).toBeGreaterThan(0)
+  for (const term of terms) {
+    const ofTerm = windows.filter(({ detail }) => detail!.startsWith(term))
+    expect(ofTerm.map(({ audience }) => audience), term).toEqual(["senior", "junior", "sophomore", "first-year"])
+    expect(ofTerm.at(-1), term).toMatchObject({ title: "First-years · registration opens", detail: expect.stringMatching(/ · \d{1,2}(:\d\d)?[ap]m$/) })
+  }
+  // And a day's own words are kept where it names two things
+  expect(calendar.dates.find(({ day }) => day === calendar.terms["202610"].reading[0])?.title).toContain("6:00pm Final Exams Begin")
 })

@@ -321,8 +321,15 @@ export const fold = (line: string) => {
   return out.join("\r\n ")
 }
 
+/**
+ * Text as a TEXT value: its backslashes, semicolons, and commas escaped, each line end of any kind (CRLF, LF, or a CR
+ * alone) an escaped newline, and the other control characters, which TEXT can't hold (3.3.11), left out
+ */
 const escape = (text: string) =>
-  text.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n")
+  text
+    .replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,")
+    .replace(/\r\n?|\n/g, "\\n")
+    .replace(/[\x00-\x08\x0B-\x1F\x7F]/g, "")
 
 /** An instant as a UTC date-time, "20261215T045959Z" */
 export const utc = (ms: number) =>

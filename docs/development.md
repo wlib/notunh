@@ -49,8 +49,11 @@ shared ← transit/observations ┴─ ← transit/inference ← transit/models 
 
 ## Scripts
 
+How the tests are organized, their tiers, and what a new one is built on: [testing.md](testing.md).
+
 ```sh
 npm run test:browser  # Chromium and WebKit (once: npx playwright install chromium webkit); NOTUNH_DIST names a build to reuse
+                      # (test:browser:full for the tests tagged @slow too; test:ios for Mobile Safari in the iOS Simulator)
 npm run worker        # then fire a cron: curl "localhost:8787/cdn-cgi/handler/scheduled?cron=*+*+*+*+*"
 npm run fresh         # the whole pipeline locally into ./inputs: acquire, learn, build
                       # (node scripts/data.mts acquire|learn for one stage; -- --store to store what's learned)

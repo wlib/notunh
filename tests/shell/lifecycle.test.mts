@@ -201,3 +201,42 @@ test("a page reloaded out of view within a visit, as for newer code, has been aw
     expect(page.reload.mock.calls.length).toBe(isLongAway ? 1 : 0)
   }), { numRuns: 50 })
 })
+
+/** What a page might carry over a reload, by key */
+const carriedValues = fc.dictionary(fc.string({ minLength: 1 }), fc.oneof(fc.string(), fc.integer(), fc.boolean(), fc.dictionary(fc.string(), fc.string())), { maxKeys: 5 })
+
+test("[SHELL-01] what's carried is handed on at a reload for newer code, as it is then, and taken up once by the page that loads", async () => {
+  await fc.assert(fc.asyncProperty(carriedValues, carriedValues, async (loaded, left) => {
+    const page = await load(Date.UTC(2026, 9, 7, 16))
+    const { receive } = await import("../../src/shell/build.mts")
+    const now = new Map(Object.entries(loaded))
+    for (const key of Object.keys(loaded))
+      expect(page.carried(key, () => now.get(key))).toBeUndefined()
+    for (const [key, value] of Object.entries(left))
+      if (now.has(key))
+        now.set(key, value)
+    receive(headOf({}, ["/assets/index-BBBBBBBB.js"]))
+    page.setVisibility("hidden")
+    await vi.advanceTimersByTimeAsync(0)
+    expect(page.reload).toHaveBeenCalledOnce()
+    const session = Object.fromEntries(page.sessionStorage)
+    leavePage()
+
+    const next = await load(Date.UTC(2026, 9, 7, 16, 1), "hidden", session, "reload")
+    for (const [key, value] of now) {
+      expect(next.carried(key, () => undefined)).toEqual(value)
+      expect(next.carried(key, () => undefined)).toBeUndefined()
+    }
+    expect(next.sessionStorage.has("carried")).toBe(false)
+  }), { numRuns: 30 })
+})
+
+test("a reload for a fresh start, after long away, carries nothing over", async () => {
+  const page = await load(Date.UTC(2026, 9, 7, 16))
+  page.carried("search", () => "Kingsb")
+  page.setVisibility("hidden")
+  vi.advanceTimersByTime(2 * HOUR)
+  page.setVisibility("visible")
+  expect(page.reload).toHaveBeenCalledOnce()
+  expect(page.sessionStorage.has("carried")).toBe(false)
+})

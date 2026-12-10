@@ -7,7 +7,7 @@ import type { GeoJSONSource, IControl, Map as MapLibre } from "maplibre-gl"
 import { MIN_SPEED, reckon, type Fix } from "../../geo/fixes.mts"
 import type { MapState } from "../state/map.mts"
 import type { Coordinates } from "../../geo/projection.mts"
-import { coveredPadding, metersPerPixel } from "./camera.mts"
+import { type Padding, metersPerPixel } from "./camera.mts"
 import { capture } from "../../shell/usage.tsx"
 
 const BLEND_MS    = 1000   // to ease from where the dot was drawn to where a new fix puts it
@@ -39,7 +39,8 @@ const headingIcon = () => {
 
 export const showYou = (
   map: MapLibre,
-  panel: HTMLElement,
+  /** What keeps the camera clear of the panel, where it's headed */
+  padding: () => Padding,
   /** Where you are, and the bus you're on, which you're drawn as instead */
   { location, locationProblem, currentLocation, riding }: Pick<MapState, "location" | "locationProblem" | "currentLocation" | "riding">,
   busPosition: (id: string) => Coordinates | undefined
@@ -85,23 +86,32 @@ export const showYou = (
     const point = here(now)
     if (!point)
       return
-    const padding = coveredPadding(map.getContainer().getBoundingClientRect(), panel.getBoundingClientRect())
+    if (!isFirst && map.isMoving())
+      return
+    // Set as the map's own, as maplibre's ease to a padding far from the map's can leave it NaN, stuck moving
+    map.setPadding(padding())
     if (isFirst)
-      map.easeTo({ center: point, zoom: Math.max(map.getZoom(), FOLLOW_ZOOM), padding })
-    else if (!map.isMoving())
-      map.jumpTo({ center: point, padding })
+      map.easeTo({ center: point, zoom: Math.max(map.getZoom(), FOLLOW_ZOOM) })
+    else
+      map.jumpTo({ center: point })
   }
 
+  // The dot is drawn only as it changes: while it eases into a new fix, while it's carried along at your speed, while
+  // you're followed or on a bus, and once as its fix goes stale. Otherwise the loop stops, so a still map isn't drawn
+  // again for a dot that hasn't moved, until a new fix, a bus, or following wakes it
   let lastFrame = 0
-  let wasShown = false
+  let drawnKey = ""
+  let drawnTo: GeoJSONSource | undefined
+  let isLooping = false
+  let staling: ReturnType<typeof setTimeout> | undefined
   const render = (now: number) => {
-    requestAnimationFrame(render)
     if (!isFollowing && now - lastFrame < FRAME_MS)
-      return
+      return void requestAnimationFrame(render)
     lastFrame = now
 
     const point = drawn(now)
-    const isOnBus = riding.peek() !== undefined && busPosition(riding.peek()!) !== undefined
+    const isRiding = riding.peek() !== undefined
+    const isOnBus = isRiding && busPosition(riding.peek()!) !== undefined
     const features: GeoJSON.Feature[] = !fix || !point || isOnBus ? [] : [{
       type: "Feature",
       properties: {
@@ -111,12 +121,33 @@ export const showYou = (
       },
       geometry: { type: "Point", coordinates: point }
     }]
-    if (features.length || wasShown)
-      map.getSource<GeoJSONSource>("you")!.setData({ type: "FeatureCollection", features })
-    wasShown = features.length > 0
+    // A source made afresh, as a newer style's is, has nothing until it's set
+    const source = map.getSource<GeoJSONSource>("you")
+    const key = JSON.stringify(features)
+    const isChanged = key !== drawnKey || source !== drawnTo
+    if (isChanged)
+      source?.setData({ type: "FeatureCollection", features })
+    drawnKey = key
+    drawnTo = source
     if (isFollowing)
       follow(now)
+    isLooping = isChanged || isFollowing || isRiding || now - correctedAt < BLEND_MS
+    if (isLooping)
+      requestAnimationFrame(render)
   }
+  /** Starts drawing the dot again, if it's stopped, and again once its fix goes stale */
+  const wake = () => {
+    clearTimeout(staling)
+    if (fix && Date.now() - fix.at <= STALE_MS)
+      staling = setTimeout(wake, fix.at + STALE_MS - Date.now() + FRAME_MS)
+    if (isLooping || !map.getSource("you"))
+      return
+    isLooping = true
+    requestAnimationFrame(render)
+  }
+  watch([location, riding], wake)
+  // A newer style loaded whole has its sources afresh, empty until drawn again
+  map.on("style.load", wake)
   /** Draws you over everything else, once the map's style has loaded and its other layers are in */
   const draw = () => {
     map.addImage("you-heading", headingIcon(), { pixelRatio: 2 })
@@ -158,7 +189,7 @@ export const showYou = (
         "circle-stroke-opacity": ["get", "opacity"]
       }
     })
-    requestAnimationFrame(render)
+    wake()
   }
 
   const button = document.createElement("button")
@@ -187,6 +218,7 @@ export const showYou = (
   const setFollowing = (value: boolean) => {
     isFollowing = value
     paint()
+    wake()
   }
 
   button.addEventListener("click", async () => {
@@ -201,6 +233,7 @@ export const showYou = (
       await currentLocation({ fresh: Infinity })
       isFollowing = true
       follow(performance.now(), true)
+      wake()
     }
     catch (problem) {
       hasFailed = true

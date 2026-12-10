@@ -5,32 +5,32 @@
 // Screenshots go to NOTUNH_SHOTS when it's set
 
 import { readFileSync } from "node:fs"
-import { test as base, expect, devices, type Page } from "@playwright/test"
-import { type Fixture, type Worker, open, shoot, startFixture, startWorker } from "./fixture.mts"
+import { expect, devices, type Page } from "@playwright/test"
+import { open, shoot, synced } from "./fixture.mts"
+import { test as harness } from "./support/contexts.mts"
 import { readEvents } from "../../src/shared/ics.mts"
+import { hhmm, localDay, weekday } from "../../src/shared/time.mts"
+import { calendarPath } from "../../src/social/calendar.mts"
+import { slugIn } from "../../src/social/curated.mts"
+import type { EventsData } from "../../src/social/event.mts"
+import { named } from "./support/data.mts"
 
-let worker: Worker | undefined
-
-const test = base.extend<{ fixture: Fixture }>({
-  fixture: async ({}, use) => {
-    worker ??= await startWorker(process.env.NOTUNH_DIST!)
-    const fixture = await startFixture(process.env.NOTUNH_DIST!, { worker: worker!.origin })
-    await use(fixture)
-    await fixture.close()
-  }
-})
-
-test.afterAll(() => {
-  worker?.process.kill()
-  worker = undefined
-})
+// A phone whose storage is kept across loads, as a throwaway WebKit context's isn't, since a page here writes your
+// things as it loads and the next reads them
+const test = harness.extend({ context: async ({ persistentContext }, use) => use(persistentContext) })
 
 const { defaultBrowserType, ...phone } = devices["iPhone 13"]
-test.use({ ...phone, proxy: { server: "http://127.0.0.1:9", bypass: "127.0.0.1" }, timezoneId: "America/New_York", serviceWorkers: "block" })
+test.use({ ...phone, proxy: { server: "http://127.0.0.1:9", bypass: "127.0.0.1" }, timezoneId: "America/New_York", serviceWorkers: "block", hasWorker: true })
 
 /** A Tuesday morning of the fixtures' fall term, when CS 518 (01), CRN 12496, next meets at 2:10 PM in Kingsbury N343 */
 const TUESDAY = new Date("2026-10-27T10:00:00-04:00")
 const SECTION = "/map/section/202610/12496"
+
+/** The build's first curated event, a session of a weekly series kept by hand (src/social/curated.json) */
+const curated = named<EventsData>("events")?.events.find(event => event.source === "curated")
+
+/** Weekdays as a rule names them, Monday first */
+const CODES = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
 
 const calendar = (name: string) =>
   readFileSync(new URL(`../fixtures/calendars/${name}`, import.meta.url), "utf8")
@@ -60,21 +60,25 @@ test("a section's page adds its meetings to a calendar, as a file the Worker ser
   await raise(page)
   await shoot(page, "calendar-section")
 
-  await page.goto(`${fixture.origin}/map/event/curated:russian-conversation-hour-2026-10-30-1400`)
-  expect(await links.evaluateAll(all => all.map(link => link.getAttribute("href")))).toEqual([
-    "/api/calendar/event/curated%3Arussian-conversation-hour-2026-10-30-1400.ics",
-    `webcal://${new URL(fixture.origin).host}/api/calendar/series/russian-conversation-hour.ics`
-  ])
-  const series = await (await page.request.get(`${fixture.origin}/api/calendar/series/russian-conversation-hour.ics`)).text()
-  expect(series).toMatch(/RRULE:FREQ=WEEKLY;BYDAY=FR;UNTIL=\d{8}T\d{6}Z/)
-  const [one] = readEvents(await (await page.request.get(`${fixture.origin}/api/calendar/event/curated%3Arussian-conversation-hour-2026-10-30-1400.ics`)).text())
-  expect(one).toMatchObject({ title: "Russian Conversation Hour", day: "2026-10-30", session: { start: "14:00", end: "15:00" } })
+  // The build's first curated event, whichever session of its series the night or the fixtures have
+  test.skip(!curated, "the build has no curated event")
+  const { id, title, start, end } = curated!
+  const one = calendarPath("event", id)
+  const all = calendarPath("series", slugIn(id)!)
+  await page.goto(`${fixture.origin}/map/event/${id}`)
+  expect(await links.evaluateAll(all => all.map(link => link.getAttribute("href")))).toEqual([one, `webcal://${new URL(fixture.origin).host}${all}`])
+  const series = await (await page.request.get(fixture.origin + all)).text()
+  expect(series).toMatch(new RegExp(`RRULE:FREQ=WEEKLY;BYDAY=${CODES[weekday(localDay(start))]};UNTIL=\\d{8}T\\d{6}Z`))
+  const [session] = readEvents(await (await page.request.get(fixture.origin + one)).text())
+  expect(session).toMatchObject({ title, day: localDay(start), session: { start: hhmm(start), end: hhmm(end) } })
 })
 
 test("your saved sections are a feed of your own: Copy link makes its address, which a calendar app reads, and a new link ends the old", async ({ page, fixture }) => {
   await page.clock.setFixedTime(TUESDAY)
   await open(page, fixture.origin, SECTION)
   await page.getByRole("button", { name: "Save", exact: true }).click()
+  // Kept before the next load, as a tap a moment before leaving would be
+  await expect.poll(() => synced(page, "courses-saved")).toHaveLength(1)
   await page.goto(`${fixture.origin}/map/you`)
   await page.getByRole("button", { name: "Copy link" }).click()
   const subscribe = page.getByRole("link", { name: "Subscribe" })
@@ -105,6 +109,8 @@ test("a calendar imported from a file or a link stays on the phone, and shows in
   await page.route("https://calendar.example.org/feed.ics", route => route.fulfill({ body: calendar("outlook.ics"), contentType: "text/calendar", headers: { "access-control-allow-origin": "*" } }))
   await open(page, fixture.origin, SECTION)
   await page.getByRole("button", { name: "Save", exact: true }).click()
+  // Kept before the next load, as a tap a moment before leaving would be
+  await expect.poll(() => synced(page, "courses-saved")).toHaveLength(1)
   await page.goto(`${fixture.origin}/map/you`)
   await page.locator("input[type=file]").setInputFiles({ name: "classes.ics", mimeType: "text/calendar", buffer: Buffer.from(calendar("google.ics")) })
   const calendars = page.getByRole("list", { name: "Calendars" }).getByRole("listitem")
@@ -116,10 +122,11 @@ test("a calendar imported from a file or a link stays on the phone, and shows in
   expect(sent).toEqual([])
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("calendars")!).map(({ url }: { url?: string }) => url ?? null))).toEqual([null, "https://calendar.example.org/feed.ics"])
 
-  // Tuesday's CS 518 is saved and in the calendar too, and told once; the moved Thursday class is the calendar's alone
+  // Tuesday's CS 518 is saved and in the calendar too, and told once; the moved Thursday class is the calendar's alone,
+  // by its own title, as it's at no time the class meets (CAL-04)
   const week = page.getByLabel("Your week")
   await expect(week.locator(".week-day").nth(1)).toHaveText(/^Tue12:00 PMCall home2:10 PMCS 518N343$/)
-  await expect(week.locator(".week-day").nth(3)).toHaveText(/^Thu2:10 PMCS 518N3434:00 PMCS 518N113$/)
+  await expect(week.locator(".week-day").nth(3)).toHaveText(/^Thu2:10 PMCS 518N3434:00 PMCS 518 \(moved\)N113$/)
   await expect(week.locator(".week-day").nth(0)).toHaveText(/^Mon1:00 PMPSYC 401210$/)
   await raise(page)
   await week.scrollIntoViewIfNeeded()
@@ -164,8 +171,8 @@ test("a browser with no Temporal of its own loads the polyfill, once, and reads 
   })
   await page.reload()
   await expect(week.locator(".week-day").nth(1)).toHaveText(/^Tue12:00 PMCall home2:00 PMCS 518N343$/)
-  // The Thursday class moved two hours later is told then, and not at its usual time
-  await expect(week.locator(".week-day").nth(3)).toHaveText(/^Thu4:00 PMCS 518N113$/)
+  // The Thursday class moved two hours later is told then, by its own title, and not at its usual time
+  await expect(week.locator(".week-day").nth(3)).toHaveText(/^Thu4:00 PMCS 518 \(moved\)N113$/)
   expect(await page.evaluate(() => "Temporal" in globalThis)).toBe(false)
   expect(polyfills()).toHaveLength(1)
   expect(await page.locator("link[rel=polyfill]").getAttribute("href")).toBe(polyfills()[0])

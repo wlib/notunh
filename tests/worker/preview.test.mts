@@ -5,6 +5,7 @@
 // read the page as built, without an error; instructors and pins are kept out of search; cards are PNGs, kept only
 // under their current version; and heads and bodies stay well-formed whatever they're given
 
+import { inflateSync } from "node:zlib"
 import { test, expect, vi, beforeAll, afterAll } from "vitest"
 import fc from "fast-check"
 import { app } from "../../worker/api.mts"
@@ -12,12 +13,14 @@ import type { Env } from "../../worker/env.mts"
 import { jsx } from "bruh/server"
 import { versionOf } from "../../worker/preview.mts"
 import { type Head, headOf, withHead } from "../../src/shell/served.tsx"
-import { cardOf, drawable } from "../../worker/card.mts"
+import { cardOf, drawable, render } from "../../worker/card.mts"
 import type { Section } from "../../src/courses/course.mts"
 import { emptyCalendar } from "../../src/courses/calendar.mts"
 import { hide, reveal } from "../../src/courses/email.mts"
 import { HOUR, addDays, dayStart, localDay } from "../../src/shared/time.mts"
 import { segmentOf } from "../../src/map/link.mts"
+import { OF_SOMETHING } from "../../src/map/site.mts"
+import { type Preview, sectionPreview } from "../../src/social/preview.mts"
 import { ROOMS, pathOf } from "../../src/laundry/rooms.mts"
 import { d1 } from "./d1.mts"
 
@@ -51,6 +54,7 @@ const FILES: Record<string, unknown> = {
   "/data/programs/list.json": { fetched: 0, programs: [{ slug: "computer-science-minor", title: "Computer Science Minor", kind: "minor", file: "/data/programs/cs.json" }], courses: {} },
   "/data/programs/cs.json": { slug: "computer-science-minor", title: "Computer Science Minor", kind: "minor", url: "", year: "2026-2027", courses: ["CS 415", "CS 416", "CS 518"], titles: {} },
   "/assets/profiles-x.json": { ranked: 0, profiles: {} },
+  "/assets/rooms-x.json": { fetched: NOW, spaces: [], days: [] },
   "/assets/parking-x.json": { sources: { zones: 0, parkMobile: 0, osm: 0 }, built: 0, areas: [{ id: "B", name: "B Lot", permits: ["faculty"], always: false, osm: [], at: [-70.93, 43.13], spaces: 573 }] },
   "/assets/gtfs-x.json": {
     version: "x", start: TODAY, end: TODAY, services: {}, shapes: {},
@@ -60,7 +64,7 @@ const FILES: Record<string, unknown> = {
   }
 }
 
-const NAMES = ["events", "gazetteer", "places", "courses", "prereqs", "parking", "gtfs", "profiles"]
+const NAMES = ["events", "gazetteer", "places", "courses", "prereqs", "parking", "gtfs", "profiles", "rooms"]
 
 const head = (release: string, names: Record<string, string>) => `<head><meta charset="UTF-8"><title>UNH Campus Map · notunh</title><meta name="description" content="Every bus live"><meta name="release" content="${release}"><meta property="og:title" content="UNH Campus Map · notunh"><meta property="og:description" content="Every bus live"><meta property="og:url" content="https://notunh.app/map/"><meta property="og:image" content="https://notunh.app/social/map.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="notunh: Buses &amp; directions"><meta name="twitter:title" content="UNH Campus Map · notunh"><meta name="twitter:description" content="Every bus live"><meta name="twitter:image" content="https://notunh.app/social/map.png"><meta name="twitter:image:alt" content="notunh: Buses &amp; directions"><link rel="canonical" href="https://notunh.app/map/"><script type="application/ld+json">[{"@type":"BreadcrumbList"}]</script>${Object.entries(names).map(([name, href]) => `<link rel="data" href="${href}" data-name="${name}">`).join("")}</head>`
 
@@ -68,7 +72,8 @@ const head = (release: string, names: Record<string, string>) => `<head><meta ch
 const SHELL = `<header class="panel-header"><h1 class="app-title"><a href="/">notunh</a> Map</h1></header><section class="shell"><p class="muted">Every bus live</p></section>`
 const BODY = `<body><svg><title>Not the page's</title></svg><meta name="description" content="Not the page's either">${SHELL}</body>`
 const MAP = `<!doctype html><html lang="en-US">${head("2026-10-27T08:00:00.000Z", Object.fromEntries(NAMES.map(name => [name, `/assets/${name}-x.json`])))}${BODY}</html>`
-const PIN_PAGE = `<!doctype html><html>${head("2026-10-27T08:00:00.000Z", {}).replace("UNH Campus Map", "An event")}<body><div id="app"></div></body></html>`
+// Kept out of search as it's built, as p/index.html.tsx is
+const PIN_PAGE = `<!doctype html><html>${head("2026-10-27T08:00:00.000Z", {}).replace("UNH Campus Map", "An event").replace("</head>", `<meta name="robots" content="noindex"></head>`)}<body><main class="page pin" id="app"><section class="shell"><p class="muted">Loading the pin…</p></section></main></body></html>`
 const LAUNDRY = `<!doctype html><html>${head("2026-10-27T08:00:00.000Z", {}).replaceAll("https://notunh.app/map/", "https://notunh.app/laundry/")}<body><div id="app"><main class="laundry"><header><h1 class="app-title">notunh / Laundry</h1></header><section class="shell"><p class="muted">Free washers</p></section><ul class="rooms"></ul></main></div></body></html>`
 
 /** A Worker with a fresh database, the built site as its assets, which keeps every request it's asked */
@@ -105,6 +110,10 @@ afterAll(() => {
 /** Words as bruh escaped them, read back */
 const unescaped = (text: string) =>
   text.replaceAll("&lt;", "<").replaceAll("&quot;", "\"").replaceAll("&amp;", "&")
+
+/** Each block of structured data in a page's head, as it parses */
+const blocksIn = (head: string) =>
+  [...head.matchAll(/<script type="application\/ld\+json">([^<]*)<\/script>/g)].map(([, json]) => JSON.parse(json))
 
 /** Each meta's content in a page's head, and its title, as they read */
 const headIn = async (response: Response) => {
@@ -195,7 +204,7 @@ test("each page of something is its own canonical address, in its body as its on
     expect(response.headers.get("x-robots-tag"), path).toBeNull()
     expect(body.match(/<h1>/g), path).toHaveLength(1)
     expect(body, path).toContain(`<section class="shell summary">`)
-    const data = JSON.parse(head.match(/<script type="application\/ld\+json">([^<]*)<\/script>/)![1])
+    const data = blocksIn(head)
     expect(data.at(-1).itemListElement.map(({ name }: { name: string }) => name), path).toEqual(["notunh", "Map", body.match(/<h1>([^<]*)<\/h1>/)![1]])
   }
 })
@@ -216,7 +225,7 @@ test("a stop's body says its next buses by the timetable", async () => {
 test("an official event placed in Durham has structured data Google reads as an event, and its trail", async () => {
   const { get } = worker()
   const [head] = (await (await get("/map/event/25live:1")).text()).split("</head>")
-  const [event, trail] = JSON.parse(head.match(/<script type="application\/ld\+json">([^<]*)<\/script>/)![1])
+  const [event, trail] = blocksIn(head)
   expect(event).toMatchObject({
     "@type":             "Event",
     name:                "Honors Drop In Advising",
@@ -295,7 +304,7 @@ test("a laundry room's own address is the laundry page as the room: its own titl
   expect((await get("/laundry/nowhere-hall/")).status).toBe(404)
 })
 
-test("a card is a 1200 by 630 PNG, kept for good only under the version its page names, else briefly, and the map's own for a page of nothing", async () => {
+test("a card is a 1200 by 630 PNG, kept for good only under the version its page names, else by no browser, and the map's own for a page of nothing", async () => {
   const { get } = worker()
   const { meta } = await headIn(await get("/map/event/25live:1"))
   const url = new URL(meta["og:image"])
@@ -308,7 +317,7 @@ test("a card is a 1200 by 630 PNG, kept for good only under the version its page
   expect([png.getUint32(16), png.getUint32(20)]).toEqual([1200, 630])
 
   url.searchParams.set("v", "000000000000")
-  expect((await get(url.pathname + url.search)).headers.get("cache-control")).toBe("public, max-age=600")
+  expect((await get(url.pathname + url.search)).headers.get("cache-control")).toBe("no-store")
   const nothing = await get("/map/card/event/nope")
   expect(nothing.status).toBe(302)
   expect(nothing.headers.get("location")).toBe("/social/map.png")
@@ -360,3 +369,189 @@ test("a card draws text the font has, without emoji or the spaces they leave", (
   }))
   expect(JSON.stringify(cardOf({ kind: "Event", title: "Tennis 🎾", lines: ["Today 3:00 – 4:00 PM", "Field House"] }))).not.toContain("🎾")
 })
+
+//#region Kept out of search, dated, and text whatever it says
+
+/** A page of each kind that's of something, of something there isn't */
+const OF_NOTHING: Record<string, string> = {
+  event:   "/map/event/nope",
+  place:   "/map/place/Nowhere+Hall",
+  section: "/map/section/202610/99999",
+  course:  "/map/course/ZZ+999",
+  person:  `/map/person/${segmentOf(hide("nobody.at.all@unh.edu"))}`,
+  room:    "/map/room/Nowhere+Hall+1",
+  program: "/map/program/no-such-program",
+  parking: "/map/parking/Nowhere+Hall",
+  area:    "/map/area/ZZ",
+  stop:    "/map/stop/0"
+}
+
+test("[G-29] every kind of page that's of something answers 404 for something there isn't, kept out of search by its header and its head, and by no browser", async () => {
+  const { get } = worker()
+  expect(Object.keys(OF_NOTHING).toSorted(), "a kind of page with no made-up address here").toEqual([...OF_SOMETHING].toSorted())
+  for (const kind of OF_SOMETHING) {
+    const response = await get(OF_NOTHING[kind])
+    expect(response.status, kind).toBe(404)
+    expect(response.headers.get("x-robots-tag"), kind).toBe("noindex")
+    expect(response.headers.get("cache-control"), kind).toBe("no-store")
+    expect((await response.text()).split("</head>")[0], kind).toContain(`<meta name="robots" content="noindex">`)
+  }
+})
+
+test("[G-30] an event's structured data says when by Durham's clock with its offset, five hours behind in winter and four in summer", async () => {
+  for (const [day, offset, release] of [["2027-01-15", "-05:00", "2026-11-01T08:00:00.000Z"], ["2027-06-15", "-04:00", "2026-11-02T08:00:00.000Z"]]) {
+    const start = dayStart(day) + 13.5 * HOUR
+    const files = { ...FILES, "/assets/events-x.json": { fetched: NOW, events: [{ id: "25live:1", title: "Honors Drop In Advising", start, end: start + HOUR, place: "Huddleston Hall", where: "", source: "25live", url: "https://example.com" }] } }
+    const { get } = worker(files, MAP.replace("2026-10-27T08:00:00.000Z", release))
+    const response = await get("/map/event/25live:1")
+    expect(response.headers.get("cache-control")).toBe("no-store")
+    const [head] = (await response.text()).split("</head>")
+    const [event] = blocksIn(head)
+    expect(event.startDate, day).toBe(`${day}T13:30:00${offset}`)
+    expect(event.endDate, day).toBe(`${day}T14:30:00${offset}`)
+    expect(event.eventStatus, day).toBe("https://schema.org/EventScheduled")
+    expect(event.location.name, day).toBe("Huddleston Hall")
+  }
+})
+
+/** Text that would be an element, a script, or a way out of where it's written, were it not written as text */
+const HOSTILE = ["<img src=x onerror=alert(1)>", "\"><script>alert(1)</script>", "</title><script>alert(1)</script>", "]]><b>bold</b>", "{{7*7}} ${7*7}", "javascript:alert(1)", "</script><script>alert(1)</script>", "' onmouseover='alert(1)"]
+
+/** Posts an event made here, as its host, and gives the Worker's answer */
+const makePin = (env: Env, id: string, title: string, where = "") =>
+  app.fetch(new Request("https://notunh.app/api/makePin", {
+    method:  "POST",
+    headers: { authorization: `Bearer ${"ana".padEnd(16, "_")}.secret-of-ana-the-host`, "content-type": "application/json" },
+    body:    JSON.stringify([{ id, title, description: "", place: "Memorial Union Building", where, times: [{ start: at(16), end: at(17) }], visibility: "link" }])
+  }), env)
+
+test("[G-28] hostile text in an event's title and room is text in the served head, at its own page and on the map, and makes no element", async () => {
+  const { env, get } = worker()
+  for (const [i, payload] of HOSTILE.entries()) {
+    const id = `pin-hostile-${String(i).padStart(6, "0")}`
+    expect((await makePin(env, id, payload, payload)).status, payload).toBe(200)
+    for (const path of [`/p/${id}`, `/map/event/${id}`]) {
+      const { html, title, meta } = await headIn(await get(path))
+      expect(title, path).toBe(`${payload} · UNH event · notunh`)
+      expect(meta["og:title"], path).toBe(title)
+      expect(meta["og:description"], path).toContain(payload)
+      // Nothing the payload could have made: every script, image, and bold of the page is the page's own
+      const own = path.startsWith("/p/") ? PIN_PAGE : MAP
+      // An attribute's value is text up to its closing quote, which no payload holds unescaped, so what's left is the tags
+      const tags = html.replace(/ content="[^"]*"/g, "")
+      for (const tag of ["<script", "<img", "<b>", "</title>"])
+        expect(tags.split(tag).length, `${tag} at ${path}`).toBeLessThanOrEqual(own.split(tag).length)
+    }
+  }
+})
+
+//#endregion
+
+//#region Known bugs
+
+test("[SRV-03] an event made here is served at its own page with its one heading and that page's canonical address", async () => {
+  const { env, get } = worker()
+  // The pin page as it's built, which has no canonical address of its own to replace
+  const asBuilt = PIN_PAGE.replace(/<link rel="canonical"[^>]*>/, "")
+  const assets = env.ASSETS
+  env.ASSETS = { ...assets, fetch: async (input: RequestInfo | URL) => new URL(new Request(input).url).pathname === "/p/" ? new Response(asBuilt, { headers: { "content-type": "text/html" } }) : assets.fetch(input) } as Env["ASSETS"]
+  const id = "pin-served-0000000"
+  expect((await makePin(env, id, "Tea")).status).toBe(200)
+  const response = await get(`/p/${id}`)
+  // What already holds: the page is the pin's, by its title and its address as shared
+  expect(response.status).toBe(200)
+  const { html, title, meta } = await headIn(response)
+  expect(title).toBe("Tea · UNH event · notunh")
+  expect(meta["og:url"]).toBe(`https://notunh.app/p/${id}`)
+  expect(html.split("</head>")[0]).toContain(`<link rel="canonical" href="https://notunh.app/p/${id}">`)
+  expect(html.split("</head>")[1].match(/<h1[ >]/g)).toHaveLength(1)
+})
+
+test("[SRV-03] an event that's gone answers 404 kept out of search by its header, as every other page of nothing is", async () => {
+  const { get } = worker()
+  const gone = await get("/p/pin-gone-00000000000")
+  expect(gone.status).toBe(404)
+  expect(await gone.text()).toBe(PIN_PAGE)
+  expect(gone.headers.get("x-robots-tag")).toBe("noindex")
+})
+
+test("[SRV-04] a room anyone can book that classes meet in is named in its link's preview as its page heads it, by our name for it", async () => {
+  const space = { id: "532", source: "25live", where: "Kingsbury Hall N343", place: "Kingsbury Hall", room: "N343", isStudy: false }
+  const files = { ...FILES, "/assets/rooms-x.json": { fetched: NOW, spaces: [space], days: [] } }
+  const { get } = worker(files, MAP.replace("2026-10-27T08:00:00.000Z", "2026-11-03T08:00:00.000Z"))
+  const response = await get("/map/room/Kingsbury+N343")
+  // What already holds: the room is found as the registrar writes it, with its classes
+  expect(response.status).toBe(200)
+  const { html, title, meta } = await headIn(response)
+  expect(meta["description"]).toBe("Classes: CS 518")
+  // The page (src/map/ui/Rooms.tsx) heads a room that's a space by the space's name
+  expect(title).toBe(`${space.where} · UNH classroom · notunh`)
+  expect(html.split("</head>")[1]).toContain(`<h1>${space.where}</h1>`)
+})
+
+/** A PNG's pixels, a row at a time, each pixel its channels: eight bits a channel, not interlaced, as resvg writes them */
+const pixelsOf = (png: Uint8Array) => {
+  const view = new DataView(png.buffer, png.byteOffset, png.byteLength)
+  const [width, height, depth, type] = [view.getUint32(16), view.getUint32(20), png[24], png[25]]
+  expect([depth, [2, 6].includes(type), png[28]]).toEqual([8, true, 0])
+  const channels = type === 6 ? 4 : 3
+  const data: Uint8Array[] = []
+  for (let offset = 8; offset < png.length;) {
+    const length = view.getUint32(offset)
+    if (String.fromCharCode(...png.subarray(offset + 4, offset + 8)) === "IDAT")
+      data.push(png.subarray(offset + 8, offset + 8 + length))
+    offset += length + 12
+  }
+  const raw = inflateSync(Buffer.concat(data))
+  const stride = width * channels
+  const rows: Uint8Array[] = []
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)]
+    const row = new Uint8Array(raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1)))
+    const above = rows[y - 1]
+    for (let x = 0; x < stride; x++) {
+      const a = x >= channels ? row[x - channels] : 0
+      const b = above?.[x] ?? 0
+      const c = x >= channels ? above?.[x - channels] ?? 0 : 0
+      const p = a + b - c
+      const paeth = Math.abs(p - a) <= Math.abs(p - b) && Math.abs(p - a) <= Math.abs(p - c) ? a : Math.abs(p - b) <= Math.abs(p - c) ? b : c
+      row[x] += [0, a, b, (a + b) >> 1, paeth][filter]
+    }
+    rows.push(row)
+  }
+  return { width, height, channels, rows }
+}
+
+/** How many px at the bottom of a card are bare background, as its corner is */
+const clearBelow = async (preview: Preview) => {
+  const { rows, channels, height } = pixelsOf(await render(preview))
+  const background = rows[0].subarray(0, channels)
+  const isBare = (row: Uint8Array) => row.every((value, i) => Math.abs(value - background[i % channels]) <= 2)
+  return height - 1 - rows.findLastIndex(row => !isBare(row))
+}
+
+test("[SRV-02] a card for a section with many meetings leaves its foot as clear of the bottom as any card's", async () => {
+  // VTEC 435 as the registrar had it one fall: three weekly patterns in two rooms, and three one-off meetings after them
+  const meeting = (days: string, start: number, end: number, place: string, where: string, on?: string) =>
+    ({ days, start, end, from: on ?? SECTION.from, to: on ?? SECTION.to, place, where })
+  const many: Section = {
+    ...SECTION, subject: "VTEC", number: "435", title: "Animal Health and Laboratory Diagnostics", kind: "CLL",
+    meetings: [
+      meeting("MW", 490, 540, "Cole Hall", "Cole (Barton Annex) C219"),
+      meeting("W", 610, 660, "Cole Hall", "Cole (Barton Annex) C219"),
+      meeting("F", 670, 780, "Barton Hall", "Barton B210"),
+      meeting("W", 780, 900, "Cole Hall", "Cole (Barton Annex) C142", addDays(SECTION.to, 2)),
+      meeting("W", 780, 900, "Cole Hall", "Cole (Barton Annex) C141", addDays(SECTION.to, 2)),
+      meeting("M", 780, 900, "Cole Hall", "Cole (Barton Annex) C219", addDays(SECTION.to, 7))
+    ]
+  }
+  // What already holds: an ordinary section's card is clear for 40 px and more below its foot, as its padding makes it
+  const ordinary = await clearBelow(sectionPreview({ name: "Fall 2026" }, SECTION))
+  expect(ordinary).toBeGreaterThanOrEqual(40)
+  const preview = sectionPreview({ name: "Fall 2026" }, many)
+  expect(preview.lines).toHaveLength(2)
+  const clear = await clearBelow(preview)
+  expect(clear, `${preview.lines.join(" / ")} leaves ${clear} px`).toBeGreaterThanOrEqual(40)
+})
+
+//#endregion

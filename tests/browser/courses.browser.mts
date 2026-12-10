@@ -4,20 +4,17 @@
 // Yours and You's week; and Remind me on an instructor's class is set for every meeting with nothing saved, which
 // the section's page finds and changes to that meeting's alone. Screenshots go to NOTUNH_SHOTS when it's set
 
-import { test as base, expect, devices, type BrowserContext, type Page } from "@playwright/test"
-import { type Fixture, open, shoot, startFixture, stubReminders, synced } from "./fixture.mts"
+import { expect, devices, type BrowserContext, type Page } from "@playwright/test"
+import { open, shoot, stubReminders, synced } from "./fixture.mts"
+import { test as harness } from "./support/contexts.mts"
 import { type CoursesIndex, type Section, type TermFile, courseOf } from "../../src/courses/course.mts"
 import { emptyCalendar } from "../../src/courses/calendar.mts"
 import { addDays, atClock, daysBetween, localDay, weekday } from "../../src/shared/time.mts"
 import { fall } from "../courses/fixtures.mts"
 
-const test = base.extend<{ fixture: Fixture }>({
-  fixture: async ({}, use) => {
-    const fixture = await startFixture(process.env.NOTUNH_DIST!)
-    await use(fixture)
-    await fixture.close()
-  }
-})
+// A phone whose storage is kept across loads, as a throwaway WebKit context's isn't, since a page here writes your
+// things as it loads and the next reads them
+const test = harness.extend({ context: async ({ persistentContext }, use) => use(persistentContext) })
 
 const { defaultBrowserType, ...phone } = devices["iPhone 13"]
 // Without the service worker, whose own fetches a page's routes can't answer, but for Remind, which needs it
@@ -160,7 +157,10 @@ test("a code typed in You lists its course's sections as it's typed, one tap sav
   // Tapped again, it's forgotten, and saved again it's your next class on the home
   await row.getByRole("button", { name: "Save CS 518 (01)" }).click()
   await expect(page.getByText("My courses", { exact: true })).toBeVisible()
+  await expect.poll(async () => await synced(page, "courses-saved") ?? []).toEqual([])
   await row.getByRole("button", { name: "Save CS 518 (01)" }).click()
+  // Kept before the next load, as a tap a moment before leaving would be
+  await expect.poll(() => synced(page, "courses-saved")).toHaveLength(1)
   await page.goto(`${fixture.origin}/map/`)
   await expect(page.locator(".next")).toContainText("CS 518")
 })

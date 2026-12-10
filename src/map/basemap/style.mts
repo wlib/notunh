@@ -59,7 +59,7 @@ const HIDDEN_POI: FilterSpecification = ["any",
 ]
 
 /** Points of interest Liberty's sprite has no icon for, which the map draws itself, by name */
-export const DRAWN_ICONS = ["bicycle_parking", "atm", "recycling"] as const
+export const DRAWN_ICONS = ["bicycle_parking", "motorcycle_parking", "atm", "recycling", "office", "hackerspace", "running"] as const
 
 // Others drawn with a sprite icon close enough
 const ICON_ALIASES: Record<string, string> = {

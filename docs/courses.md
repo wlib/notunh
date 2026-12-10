@@ -17,7 +17,7 @@ The sources keep these apart, and so does `src/courses/course.mts`:
 
 ## Terms
 
-Terms are a set, never "the" term. A term runs from its first class through its finals, where the calendar gives them (`termSpan`). The pipeline publishes every term running or starting within 150 days that has sections; pages load the **live** ones, running or starting within two weeks (`activeTerms`), so in late January J-Term and Spring, and the terms to come only for a course's page. Saved sections are keyed `term:CRN` (`202610:12496`) and read against the live terms, so a past term drops out by itself.
+Terms are a set, never "the" term. A term runs from its first class through its finals, where the calendar gives them (`termSpan`). The pipeline publishes every term running or starting within 150 days that has sections; pages load the **live** ones, those not over that have begun or whose registration has opened (`activeTerms`, by the calendar's first "registration begins" for the term, `opens`, else as soon as the index lists it), so Spring is searched, added, pasted and planned from the day its registration opens in November, beside Fall; a term listed whose registration is still to open loads only for a course's page or a section saved in it. A section's next meeting is looked for however far off (`standing`), so one of a term yet to begin leads with its first class. Saved sections are keyed `term:CRN` (`202610:12496`) and read against the terms not over, as the calendar feed reads them, so a past term drops out by itself.
 
 ## The files
 

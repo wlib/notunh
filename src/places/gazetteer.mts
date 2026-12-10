@@ -65,6 +65,18 @@ export const buildingsAt = (places: readonly GazetteerPlace[], point: Point) =>
     .sort((a, b) => area(a.extent!) - area(b.extent!))
 
 /**
+ * The places inside a building that aren't buildings themselves, as a café or an office in it is, by their points
+ * within its outline, each name once, by name
+ */
+export const placesIn = (places: readonly GazetteerPlace[], building: GazetteerPlace) => {
+  const { outline, extent, name } = building
+  if (!outline || !extent)
+    return []
+  const inside = places.filter(({ kind, name: other, at: [lon, lat] }) => kind !== "building" && other !== name && holds(extent, { lon, lat }) && outlineHolds(outline, { lon, lat }))
+  return [...new Map(inside.map(place => [place.name, place])).values()].sort((a, b) => a.name.localeCompare(b.name, "en"))
+}
+
+/**
  * The place a point is in or beside. Among the buildings it's in, the first whose middle is within the outline the map
  * draws there wins, else the smallest. Outside any building, it's the nearest place within MAX_NEARBY
  */

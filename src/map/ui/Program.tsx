@@ -16,6 +16,7 @@
 // what's required. A program whose lists couldn't be read for sure lists the courses its requirements name instead.
 // The list of programs, searched by title, opens one, and given a course, leads with those naming it
 
+import { notLoaded } from "../../shell/observed.mts"
 import type { BruhChild } from "bruh/browser"
 import { type Read, r, watch } from "bruh/reactive"
 import { type Program, type Role, type Row, listedUnder, rolesOf } from "../../programs/program.mts"
@@ -23,13 +24,14 @@ import { type Graph, type Pool, byTerm, chainOf, graphOf, isPool } from "../../p
 import type { Prereqs } from "../../programs/prereqs.mts"
 import { renderReq } from "../../programs/req.mts"
 import { courseOf } from "../../courses/course.mts"
+import { findByName } from "../../places/search.mts"
 import { Count, Counted, List } from "../../shell/intl.tsx"
 import { Icon } from "../../shell/ui.tsx"
 import type { Page } from "../link.mts"
 import { state } from "../state/map.mts"
 import { expand } from "./sheet.mts"
 import { Group } from "./Courses.tsx"
-import { Go, Head, Line, LinkLine, Row as RowView } from "./Pages.tsx"
+import { Go, Head, Line, LinkLine, Missing, Row as RowView } from "./Pages.tsx"
 
 type ProgramPage = Extract<Page, { kind: "program" }>
 
@@ -48,12 +50,19 @@ const shown = (page: ProgramPage) =>
     return now?.kind === "program" ? now : page
   })
 
-/** Programs whose titles have every word typed, by title */
-const matching = (programs: NonNullable<typeof state.programs.value>["programs"], text: string) => {
-  const words = text.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
-  return programs
-    .filter(({ title }) => words.every(word => title.toLocaleLowerCase().includes(word)))
-    .sort((a, b) => a.title.localeCompare(b.title))
+/** The programs found by what's typed in their titles, a typo or an apostrophe aside, best first, or every one by title */
+const matching = (programs: NonNullable<typeof state.programs.value>["programs"], text: string) =>
+  text.trim()
+    ? findByName(programs, ({ title }) => [title], text)
+    : programs.toSorted((a, b) => a.title.localeCompare(b.title))
+
+/** Search's programs for what's typed, best first */
+export const programsFound = (text: string) => {
+  if (text.trim().length < 3)
+    return []
+  state.wantPrograms()
+  const list = state.programs.value
+  return list ? matching(list.programs, text) : []
 }
 
 /** A program as a row, which opens it, focused on a course if one's given. Its title says its kind, "Computer Science Minor" */
@@ -62,8 +71,9 @@ const ProgramRow = ({ program, course }: { program: { slug: string, title: strin
 
 /** The list of programs, searched by title, those naming a course first where one's given */
 const Picker = ({ course }: { course?: string }) => {
-  const query = r("")
-  const field: HTMLInputElement = <input type="search" placeholder="Search programs" aria-label="Search programs" oninput={() => query.value = field.value} />
+  // What was typed when this page was left, so Back to it finds the same
+  const query = r(state.typed())
+  const field: HTMLInputElement = <input type="search" placeholder="Search programs" aria-label="Search programs" value={query.peek()} oninput={() => state.keepTyped(query.value = field.value)} />
   return (
     <>
       <Head title={course ? `Programs with ${course}` : "Programs"} name="Programs" />
@@ -71,7 +81,7 @@ const Picker = ({ course }: { course?: string }) => {
       {() => {
         const list = state.programs.value
         if (list === undefined)
-          return <p class="muted">Loading programs…</p>
+          return <p class="muted">{state.programsFailed.value ? notLoaded(["the programs"]) : "Loading programs…"}</p>
         if (list === null)
           return <p class="muted">No programs in this build.</p>
         const naming = course ? (list.courses[course] ?? []).map(i => list.programs[i]).sort((a, b) => a.title.localeCompare(b.title)) : []
@@ -251,7 +261,7 @@ const GraphView = ({ program, prereqs, page, layout }: { program: Program, prere
         <ol class="levels" style={`--lanes: ${graph.value.lanes.length}`}>
           {graph.value.lanes.map((lane, i) =>
             <li class="level">
-              <h3 class="eyebrow">{lane.label ?? <>Level <Count value={i + 1} /></>}</h3>
+              <h2 class="eyebrow">{lane.label ?? <>Level <Count value={i + 1} /></>}</h2>
               <ul class="nodes">
                 {lane.nodes.map(id => isPool(id) ? <PoolNode pool={levels.pools.find(pool => pool.id === id)!} /> : <Course code={id} />)}
               </ul>
@@ -283,7 +293,7 @@ const GraphView = ({ program, prereqs, page, layout }: { program: Program, prere
       <div class={r(() => focus.value ? "graph focused" : "graph")} role="group" aria-label={r(() => layout.value === "terms" ? "Courses by term" : "Courses by prerequisite level")}>{canvas}</div>
       {also.length > 0 &&
         <div class="program-also">
-          <h3 class="eyebrow">Also listed</h3>
+          <h2 class="eyebrow">Also listed</h2>
           {also.map(({ header, note, credits }) => <p>{header && <span class="muted">{header} · </span>}{note}{credits && <span class="muted"> · {credits} cr</span>}</p>)}
         </div>}
     </div>
@@ -294,7 +304,7 @@ const GraphView = ({ program, prereqs, page, layout }: { program: Program, prere
 const Rows = ({ program, rows }: { program: Program, rows: Row[] }) =>
   <div class="program-rows">
     {rows.map(row =>
-      "header" in row ? <h3 class="eyebrow">{row.header}</h3> :
+      "header" in row ? <h2 class="eyebrow">{row.header}</h2> :
       "course" in row ?
         <ul class="rows">
           <CourseRow program={program} item={row.course[0]} credits={row.credits} />
@@ -365,15 +375,25 @@ export const ProgramView = ({ page }: { page: ProgramPage }) => {
   const asked = shown(page)
   if (!page.slug)
     return <Picker course={page.course} />
-  const program = r((): Program | null | undefined => {
+  /** The program, null for none such, or undefined while it loads or once it's failing, its list's load or its own */
+  const program = r((): { value: Program | null | undefined, hasFailed: boolean } => {
     const list = state.programs.value
     const listed = list?.programs.find(({ slug }) => slug === page.slug)
-    return list === null || (list && !listed) ? null : listed && state.programIn(listed.file).value
-  })
-  return () =>
-    program.value === undefined ? <p class="muted">Loading the program…</p> :
-    program.value === null      ? <><Head title={page.slug!} /><p class="muted">No such program in this build.</p></> :
-                                  <Loaded program={program.value} page={asked} />
+    if (list === null || (list && !listed))
+      return { value: null, hasFailed: false }
+    if (!listed)
+      return { value: undefined, hasFailed: state.programsFailed.value }
+    const file = state.programIn(listed.file)
+    return { value: file.value.value, hasFailed: file.hasFailed.value }
+  }, { isEqual: (a, b) => a.value === b.value && a.hasFailed === b.hasFailed })
+  return () => {
+    const { value, hasFailed } = program.value
+    return (
+      value === null ? <Missing what={page.slug!} why="No such program in this build." /> :
+      value          ? <Loaded program={value} page={asked} /> :
+                       <Missing what="Program" why={hasFailed ? notLoaded(["the program"]) : "Loading the program…"} />
+    )
+  }
 }
 
 /** A course's programs, as its page's line: the one naming it, opened focused on it, or how many, which the list of them shows */
@@ -395,11 +415,6 @@ export const ProgramsLine = ({ code }: { code: string }) => {
 /** Search's programs: those whose titles have every word typed */
 export const ProgramResults = ({ query }: { query: Read<string> }) =>
   () => {
-    const text = query.value.trim()
-    if (text.length < 3)
-      return null
-    state.wantPrograms()
-    const list = state.programs.value
-    const found = list ? matching(list.programs, text) : []
+    const found = programsFound(query.value)
     return found.length > 0 && <Group label="Programs">{found.slice(0, 3).map(program => <ProgramRow program={program} />)}</Group>
   }

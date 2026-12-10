@@ -9,9 +9,10 @@
 // /map/activity/<key>, /map/week, /map/ahead, /map/dining, /map/laundry, /map/classes and /map/phones. Each value is
 // one segment, its spaces as + and anything else a path can't hold escaped. What changes on a page in place stays a
 // query: a program's course in focus, ?course=CS+518, the week's day, ?day=2026-12-02, and parking's stay and what
-// it's for, ?arrive=2026-10-27T06:30&leave=2026-10-27T08:30&for=class on Durham's clock, never ?to=, which plans a trip
-// from the home. Read by the map (state/page.mts) and by the Worker, which previews a link to one
-// (worker/preview.mts). No DOM
+// it's for, ?arrive=2026-10-27T06:30&leave=2026-10-27T08:30&for=class on Durham's clock. A trip shared is directions
+// with where to, by name or as "lat,lon" for a pin dropped, and when to be there by, ?to=Kingsbury+Hall&by=2026-12-09T09:00,
+// which the trip takes up (state/trip.mts) as it does ?to= on the map's own link. Read by the map (state/page.mts) and
+// by the Worker, which previews a link to one (worker/preview.mts). No DOM
 
 import { parseKey } from "../courses/saved.mts"
 import type { Purpose, Stay } from "../parking/model.mts"
@@ -33,7 +34,7 @@ export type Page =
   | { kind: "bus", id: string }
   | { kind: "new", place?: string }
   | { kind: "edit", id: string }
-  | { kind: "directions" }
+  | { kind: "directions", to?: string, by?: number }
   | { kind: "you" }
   | { kind: "buses" }
   | { kind: "explore" }
@@ -48,6 +49,12 @@ export type Page =
 
 /** What parking's pages are asked for besides: the stay, and what it's for, else now and for a visit */
 export type Parking = { stay?: Stay, purpose?: Purpose }
+
+/** What a page's title adds to say it's of UNH, by its kind, unless the title says so already (titled in src/shell/pages.mts) */
+export const CONTEXTS: Partial<Record<Page["kind"], string>> = {
+  event: "UNH event", place: "UNH map", section: "UNH class", course: "UNH course", person: "UNH", room: "UNH classroom",
+  program: "UNH catalog", parking: "UNH parking", area: "UNH parking", stop: "UNH bus stop"
+}
 
 /** The kinds of page a path names */
 const KINDS: readonly string[] = ["section", "person", "room", "course", "place", "event", "parking", "area", "program", "stop", "bus", "new", "edit", "directions", "you", "buses", "explore", "activity", "week", "ahead", "dining", "laundry", "classes", "sports", "phones"] satisfies Page["kind"][]
@@ -84,9 +91,14 @@ const parkingOf = (query: URLSearchParams): Parking => {
   }
 }
 
-/** The page a path names, with its query for what changes in place, or none for the map's own or anything else */
+/**
+ * The page a path names, with its query for what changes in place, or none for the map's own or anything else. A link
+ * typed by hand is read as loosely as it can be without naming something else: its kind in any case, and a slash
+ * after it all
+ */
 export const pageOf = (pathname: string, search = ""): Page | undefined => {
-  const [kind, ...segments] = pathname.replace(/^\/map\//, "").split("/")
+  const [named, ...segments] = pathname.replace(/^\/map\//, "").replace(/(.)\/$/, "$1").split("/")
+  const kind = named.toLowerCase()
   if (!pathname.startsWith("/map/") || !KINDS.includes(kind) || segments.length > (kind === "section" ? 2 : 1))
     return
   const query = new URLSearchParams(search)
@@ -111,7 +123,12 @@ export const pageOf = (pathname: string, search = ""): Page | undefined => {
     const day = query.get("day")
     return segments.length ? undefined : { kind, ...v.is(Day, day) && { day } }
   }
-  if (kind === "directions" || kind === "you" || kind === "buses" || kind === "explore" || kind === "ahead" || kind === "dining" || kind === "laundry" || kind === "classes" || kind === "sports" || kind === "phones")
+  // Directions, with a trip to plan: where to, and epoch seconds to be there by
+  if (kind === "directions") {
+    const [to, by] = [query.get("to")?.trim(), fromField(query.get("by"))]
+    return segments.length ? undefined : { kind, ...to && { to }, ...by !== undefined && { by: by / 1000 } }
+  }
+  if (kind === "you" || kind === "buses" || kind === "explore" || kind === "ahead" || kind === "dining" || kind === "laundry" || kind === "classes" || kind === "sports" || kind === "phones")
     return segments.length ? undefined : { kind }
   if (!value)
     return
@@ -147,18 +164,23 @@ export const urlOf = (page?: Page) => {
     query.set("for", page.purpose)
   if (page.kind === "week" && page.day)
     query.set("day", page.day)
+  if (page.kind === "directions" && page.to)
+    query.set("to", page.to)
+  if (page.kind === "directions" && page.by !== undefined)
+    query.set("by", fieldOf(page.by * 1000))
   const search = query.toString().replaceAll("%3A", ":")
   return `/map/${page.kind}${value ? `/${value}` : ""}${search ? `?${search}` : ""}`
 }
 /**
  * A page's link without what changes in place: parking's stay and purpose, which their fields set, a program's course
- * in focus, and the week's day
+ * in focus, the week's day, and directions' trip
  */
 export const viewOf = (page?: Page) =>
   !page ? urlOf() : urlOf(
-    page.kind === "program" ? { ...page, course: undefined } :
-    page.kind === "week"    ? { kind: "week" } :
-                              { ...page, stay: undefined, purpose: undefined } as Page
+    page.kind === "program"    ? { ...page, course: undefined } :
+    page.kind === "week"       ? { kind: "week" } :
+    page.kind === "directions" ? { kind: "directions" } :
+                                 { ...page, stay: undefined, purpose: undefined } as Page
   )
 
 /** Whether two pages show the same thing, whatever parking's are asked for, a program's focused on, or the week's day, which change in place */

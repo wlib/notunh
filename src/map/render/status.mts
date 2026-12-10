@@ -7,7 +7,7 @@
 // free kept first
 
 import type { GeoJSONSource, Map as MapLibre } from "maplibre-gl"
-import { watch } from "bruh/reactive"
+import { type Read, watch } from "bruh/reactive"
 import { wallDate } from "../../dining/hours.mts"
 import { roomAtSlug } from "../../laundry/rooms.mts"
 import type { Building } from "../../places/buildings.mts"
@@ -73,9 +73,10 @@ const features = (state: MapState, kind: Building["kind"]): GeoJSON.Feature[] =>
     if (kind === "dining") {
       const standing = state.hallsNow.value.find(hall => hall.name === building.name)?.standing
       const label =
-        standing?.isOpen ? `${short(building.name)} · till ${clock.format(wallDate(standing.closes))}` :
-        standing?.opens  ? `${short(building.name)} · opens ${clock.format(wallDate(standing.opens))}` :
-                           `${short(building.name)} · closed`
+        !standing       ? short(building.name) :
+        standing.isOpen ? `${short(building.name)} · till ${clock.format(wallDate(standing.closes))}` :
+        standing.opens  ? `${short(building.name)} · opens ${clock.format(wallDate(standing.opens))}` :
+                          `${short(building.name)} · closed`
       return { type: "Feature", geometry: at, properties: { name: building.name, label, near: label, color: standing?.isOpen ? INK : MUTED, ground: "status", rank: 0 } }
     }
     const rooms = building.rooms?.flatMap(slug => roomAtSlug(slug) ?? []) ?? []
@@ -97,7 +98,7 @@ const features = (state: MapState, kind: Building["kind"]): GeoJSON.Feature[] =>
     }
   })
 
-export const showStatus = (map: MapLibre, state: MapState, show: Show) => {
+export const showStatus = (map: MapLibre, state: MapState, show: Show, styled: Read<boolean>) => {
   map.addImage("status", lozenge().image, lozenge().options)
   map.addImage("status-yours", lozenge(GOLD).image, lozenge(GOLD).options)
   map.addSource(STATUS, { type: "geojson", data: collection([]) })
@@ -118,6 +119,8 @@ export const showStatus = (map: MapLibre, state: MapState, show: Show) => {
   })
 
   watch(() => {
+    if (!styled.value)
+      return
     const kind = state.page.value?.kind
     const isShown = kind === "dining" || kind === "laundry"
     map.getSource<GeoJSONSource>(STATUS)!.setData(collection(isShown ? features(state, kind) : []))

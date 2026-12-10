@@ -7,8 +7,10 @@
 // loads, having no tiles
 
 import { test as base, expect, devices, type Page } from "@playwright/test"
-import { localDay } from "../../src/shared/time.mts"
+import { type Day, addDays, atClock, localDay, weekday } from "../../src/shared/time.mts"
+import { spansOn, wallDate } from "../../src/dining/hours.mts"
 import { type Fixture, open, shoot, startFixture } from "./fixture.mts"
+import { routeMenus } from "./support/data.mts"
 
 const test = base.extend<{ fixture: Fixture }>({
   fixture: async ({}, use) => {
@@ -117,49 +119,67 @@ test("searching lays suggestions over the week, keeping the sheet's size, and cl
   await holds(page, height)
 })
 
-// The dining fixtures' menus are for October 7 and 8, 2026, a Wednesday and Thursday, when both halls open 7:15 AM
-// to 9:00 PM. Durham's clock, as the page is on New York's
-const at = (time: string) =>
-  new Date(`2026-10-07T${time}:00-04:00`)
+/** This week's Tuesday at a time of day, a weekday both halls usually open, which the build's menus are moved to */
+const tuesday = (time: string) =>
+  atClock(addDays(localDay(Date.now()), 1 - weekday(localDay(Date.now()))), time)
 
-test("Today leads with the halls serving, each opening its menu, says which open soon, and steps aside for the night", async ({ page, fixture }) => {
-  await page.clock.setFixedTime(at("12:00"))
-  await open(page, fixture.origin, "/map/")
-  const dining = page.locator("#today").getByRole("list", { name: "Dining" })
-  const holloway = dining.getByRole("link", { name: /Holloway Commons/ })
-  await expect(dining.getByRole("link")).toHaveCount(2)
-  await expect(holloway).toContainText(/Open till 9:00\sPM/)
-  await expect(holloway).toContainText(/Lunch \S/)
-  await shoot(page, "dining-open")
+/** A wall clock's minute of a day as the pages say it, "7:15 AM", whatever space the engine puts before its AM or PM */
+const clockOf = (day: Day, minute: number) =>
+  new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" }).format(wallDate({ day, minute })).replace(/\s/g, "\\s")
 
-  // Searching for food finds each hall's menu too
-  await page.getByPlaceholder("Search campus").fill("lunch")
-  await expect(page.getByRole("region", { name: "Dining" }).getByRole("link")).toHaveCount(2)
-  // A name that merely starts with a food word, like Eaton House, finds none
-  await page.getByPlaceholder("Search campus").fill("eaton")
-  await expect(page.getByRole("region", { name: "Dining" })).toHaveCount(0)
-  await page.getByPlaceholder("Search campus").fill("")
+// A route answers only where no service worker does
+test.describe(() => {
+  test.use({ serviceWorkers: "block" })
 
-  await holloway.tap()
-  await expect(page).toHaveURL(/\/dining\/\?hall=holloway-commons-dining$/)
-  await expect(page.locator(".stations .station").first()).toBeVisible()
+  test("Today leads with the halls serving, each opening its menu, says which open soon, and steps aside for the night", async ({ page, fixture }) => {
+    // The build's menus, moved so their first day is this Tuesday and their second the day after, whatever the day this
+    // runs or the build, the fixtures' or the night's
+    const menus = await routeMenus(page, tuesday("12:00"))
+    const today = localDay(tuesday("12:00"))
+    const tomorrow = addDays(today, 1)
+    test.skip(menus?.halls.length !== 2 || !menus.halls.every(({ id }) => menus.days[id]?.[today] && menus.days[id]?.[tomorrow]), "the build has no menus of two halls on two days running")
+    const [first] = menus!.halls
+    const spans = (day: Day) => spansOn(menus!.hours[first.id], day, () => true)!
+    const opens = clockOf(tomorrow, Math.min(...menus!.halls.map(({ id }) => spansOn(menus!.hours[id], tomorrow, () => true)![0][0])))
 
-  await page.clock.setFixedTime(at("06:30"))
-  await page.goto(`${fixture.origin}/map/`)
-  await expect(dining.getByRole("link")).toHaveCount(2)
-  await expect(holloway).toContainText(/Opens 7:15\sAM/)
-  await shoot(page, "dining-soon")
+    await page.clock.setFixedTime(tuesday("12:00"))
+    await open(page, fixture.origin, "/map/")
+    const dining = page.locator("#today").getByRole("list", { name: "Dining" })
+    const hall = dining.getByRole("link", { name: new RegExp(first.name) })
+    await expect(dining.getByRole("link")).toHaveCount(2)
+    await expect(hall).toContainText(new RegExp(`Open until ${clockOf(today, spans(today)[0][1])}`))
+    await expect(hall).toContainText(/Lunch \S/)
+    await shoot(page, "dining-open")
 
-  await page.clock.setFixedTime(at("22:30"))
-  await page.reload()
-  await expect(page.locator("#campus").getByRole("button", { name: /^Dining/ })).toContainText(/Closed · Holloway opens Thu 7:15\sAM/)
-  await expect(dining).toHaveCount(0)
-  await shoot(page, "dining-closed")
-  // Where Campus says when the next opens, scrolled to at once
-  await page.emulateMedia({ reducedMotion: "reduce" })
-  await page.locator(".parts").getByRole("link", { name: "Campus" }).tap()
-  await expect(page.locator(".parts a[aria-current]")).toHaveText("Campus")
-  await shoot(page, "dining-closed-campus")
+    // Searching for food finds each hall's menu too
+    await page.getByPlaceholder("Search campus").fill("lunch")
+    await expect(page.getByRole("region", { name: "Dining" }).getByRole("link")).toHaveCount(2)
+    // A name that merely starts with a food word, like Eaton House, finds none
+    await page.getByPlaceholder("Search campus").fill("eaton")
+    await expect(page.getByRole("region", { name: "Dining" })).toHaveCount(0)
+    await page.getByPlaceholder("Search campus").fill("")
+
+    await hall.tap()
+    await expect(page).toHaveURL(new RegExp(`/dining/\\?hall=${first.id}$`))
+    await expect(page.locator(".stations .station").first()).toBeVisible()
+
+    await page.clock.setFixedTime(tuesday("06:30"))
+    await page.goto(`${fixture.origin}/map/`)
+    await expect(dining.getByRole("link")).toHaveCount(2)
+    await expect(hall).toContainText(new RegExp(`Opens ${clockOf(today, spans(today)[0][0])}`))
+    await shoot(page, "dining-soon")
+
+    await page.clock.setFixedTime(tuesday("22:30"))
+    await page.reload()
+    await expect(page.locator("#campus").getByRole("button", { name: /^Dining/ })).toContainText(new RegExp(`Closed · \\S+ opens tomorrow ${opens}`))
+    await expect(dining).toHaveCount(0)
+    await shoot(page, "dining-closed")
+    // Where Campus says when the next opens, scrolled to at once
+    await page.emulateMedia({ reducedMotion: "reduce" })
+    await page.locator(".parts").getByRole("link", { name: "Campus" }).tap()
+    await expect(page.locator(".parts a[aria-current]")).toHaveText("Campus")
+    await shoot(page, "dining-closed-campus")
+  })
 })
 
 test("the sheet keeps its height through Directions and Back, from home and from a place, and a drag's height after", async ({ page, fixture }) => {
@@ -258,7 +278,8 @@ test("Back, the sheet's or the browser's, returns to a place's events scrolled a
   await expect(page.getByRole("heading", { name: "Event 15" })).toBeVisible()
   await page.goBack()
   await expect(later).toBeVisible()
-  expect(await scrollOf(page)).toBe(scrolled)
+  // Put back a moment after the page is drawn, so asked until it is
+  await expect.poll(() => scrollOf(page)).toBe(scrolled)
 
   // A place's page, opened from an event's, and made anew as Back returns to it
   await later.tap()
@@ -271,8 +292,34 @@ test("Back, the sheet's or the browser's, returns to a place's events scrolled a
     await expect(page.getByRole("heading", { name: "Event 15" })).toBeVisible()
     await leave()
     await expect(page.getByRole("heading", { name: "Huddleston Hall" })).toBeVisible()
-    expect(await scrollOf(page)).toBe(scrolled)
+    await expect.poll(() => scrollOf(page)).toBe(scrolled)
   }
+})
+
+test("a scroll of the content, smooth or at once, carries on to where it was going as the content grows under it", async ({ page, fixture }) => {
+  await withWeeks(page, Date.now())
+  await open(page, fixture.origin, "/map/place/Huddleston+Hall")
+  await expect(page.locator(".view").getByRole("button", { name: /Event 15\b/ }).first()).toBeVisible()
+  /** Scrolls the content to 600 px down, growing it by a row's height every 20 ms for half a second, till it's grown */
+  const scrollGrowing = (behavior: ScrollBehavior) =>
+    page.evaluate(behavior => new Promise<void>(resolve => {
+      const body = document.querySelector<HTMLElement>(".panel-body")!
+      const content = document.querySelector(".panel-content")!
+      body.scrollTo({ top: 0, behavior: "instant" })
+      body.scrollTo({ top: 600, behavior })
+      const growing = setInterval(() => content.append(Object.assign(document.createElement("div"), { style: "height: 48px" })), 20)
+      setTimeout(() => resolve(clearInterval(growing)), 500)
+    }), behavior)
+  // Once the page has done with loading, which can hold WebKit's main thread, and its smooth scroll, a second or two
+  await expect.poll(() => page.evaluate(() => new Promise<number>(resolve => {
+    const asked = performance.now()
+    setTimeout(() => resolve(performance.now() - asked), 20)
+  })), { timeout: 15_000 }).toBeLessThan(250)
+  await scrollGrowing("smooth")
+  await expect.poll(() => scrollNow(page), { message: "a smooth scroll, not cut short", timeout: 10_000 }).toBe(600)
+  await scrollGrowing("instant")
+  await framesOn(page)
+  expect(await scrollNow(page), "a scroll at once, not undone").toBe(600)
 })
 
 test("Back keeps the week fold expanded at the session that opened the detail page", async ({ page, fixture }) => {

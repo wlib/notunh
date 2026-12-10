@@ -7,7 +7,7 @@
 
 import { Hono } from "hono/tiny"
 import type { Call, Worker } from "./procedure.mts"
-import { REFUSALS } from "./social.mts"
+import { statusOfRefusal } from "./social.mts"
 
 /** The Worker, asked a request of its own, as the procedures' route answers it */
 type Dispatch = (request: Request, c: Call) => Promise<Response> | Response
@@ -17,7 +17,8 @@ const asBefore = async (c: Call, answer: Response) => {
   if (answer.status !== 200 || !answer.headers.get("content-type")?.startsWith("application/json"))
     return answer
   const words: unknown = Object(await answer.clone().json()).refused
-  if (typeof words !== "string" || !Object.hasOwn(REFUSALS, words))
+  const status = typeof words === "string" ? statusOfRefusal(words) : undefined
+  if (typeof words !== "string" || status === undefined)
     return answer
   const headers = new Headers(answer.headers.getSetCookie().map(cookie => ["set-cookie", cookie]))
   if (words === "No such event") {
@@ -27,7 +28,7 @@ const asBefore = async (c: Call, answer: Response) => {
       combined.append("set-cookie", cookie)
     return new Response(missing.body, { status: missing.status, statusText: missing.statusText, headers: combined })
   }
-  return new Response(words, { status: REFUSALS[words as keyof typeof REFUSALS], headers })
+  return new Response(words, { status, headers })
 }
 
 export const legacy = (dispatch: Dispatch) => {

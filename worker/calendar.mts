@@ -62,8 +62,12 @@ const limited: MiddlewareHandler<Worker> = async (c, next) => {
 /** How often a calendar app is asked to read a file it's subscribed to again */
 const REFRESH = "PT6H"
 
-/** How long a file anyone may read is kept at the edge, and a person's feed by their calendar app alone */
-const CACHE = { shared: "public, max-age=300", feed: "private, max-age=300" }
+/**
+ * A file is kept by no browser, a person's feed by nothing but their own device: what it says changes as events do, and
+ * the zone's Browser Cache TTL (4 h) raises any `max-age` below its own on the way out, so five minutes would be hours.
+ * A calendar app asks again as REFRESH says
+ */
+const CACHE = { shared: "no-store", feed: "private, no-store" }
 
 /** A calendar file as answered: shown by the browser where it can, as iOS offers to add it, under a name of its own */
 const served = (c: Context<Worker>, name: string, ics: string, cache: string) =>
@@ -132,10 +136,10 @@ calendars.get("/api/calendar/feed/:file", async c => {
     kept(c.env.DB, person, SAVES, SavesFormat), site.named("events", EventsData),
     isVerifiedPerson(c.env.DB, person, now).then(isVerified => isVerified ? storedFinals(c.env.DB) : undefined)
   ])
-  const classes = savedIn(saved, terms).flatMap(({ term, section }) => [
-    ...sectionEntries(term, section, calendar),
-    ...finalsOf(finals?.terms[term.code]?.finals, section).map((final, i) => entryOfFinal(term, section, final, i))
-  ])
+  const classes = savedIn(saved, terms).flatMap(({ term, section }) => {
+    const told = finalsOf(finals?.terms[term.code]?.finals, section)
+    return [...sectionEntries(term, section, calendar, told.length > 0), ...told.map((final, i) => entryOfFinal(term, section, final, i))]
+  })
   const sessions = events.flatMap(event => {
     const id = event.end + LINGER > now ? savedId(saves, event) : undefined
     return id ? [entryOf({ ...event, id })] : []

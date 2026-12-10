@@ -76,7 +76,7 @@ const worker = ({ isUp = true } = {}) => {
 
 const today = localDay(Date.now())
 
-test("anyone's told a day's bookings without titles or students' names, and never who booked, privately", async () => {
+test("[G-58] anyone's told a day's bookings without titles or students' names, and never who booked, privately", async () => {
   const { anyone } = worker()
   const response = await anyone(`/api/rooms/${today}`)
   expect(response.status).toBe(200)
@@ -89,7 +89,7 @@ test("anyone's told a day's bookings without titles or students' names, and neve
   expect(bookings.some(booking => booking.org === "Tau Kappa Epsilon")).toBe(true)
 })
 
-test("a device of a person with a verified UNH address is told every title but no student's own organization, and one without isn't, as itself or by its cookie", async () => {
+test("[G-58] a device of a person with a verified UNH address is told every title but no student's own organization, and one without isn't, as itself or by its cookie", async () => {
   const { env, device, anyone } = worker()
   const ana = device("ana")
   await ana.verify("ana@unh.edu")

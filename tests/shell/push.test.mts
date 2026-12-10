@@ -3,6 +3,7 @@ import fc from "fast-check"
 import { type PushScope, type Store, startPush } from "../../src/sw/push.mts"
 import { type Wake, KINDS, WAKE_VERSION, pushOf } from "../../src/reminders/watch.mts"
 import { type Kept, MIN_LEAD, laundryOf, watchOf } from "../../src/reminders/reminder.mts"
+import { isGoneBy } from "../../src/reminders/queue.mts"
 
 const NOW = 1_790_000_000
 const KEPT: Kept = {
@@ -49,7 +50,7 @@ const world = ({ kept = new Map<string, Kept>([[KEPT.id, KEPT]]), cancelled = ne
       broken()
       done.push(`pushed ${wake.reminder}`)
       const reminder = kept.get(wake.reminder)
-      if (reminder && !(reminder.queue && wake.at <= reminder.queue.since) && !(reminder.last && wake.at < reminder.last.at))
+      if (reminder && !isGoneBy(reminder, wake) && !(reminder.last && wake.at < reminder.last.at))
         kept.set(wake.reminder, { ...reminder, last: wake })
     },
     sync:       async () => {
@@ -173,4 +174,33 @@ test("a laundry machine's push says it's done and where, and its tap opens its r
   const there = world({ kept: new Map([[washer.id, washer]]), windows: ["https://notunh.app/map/", "https://notunh.app/laundry/stoke-hall-g05/"] })
   await there.dispatch("notificationclick", { notification: { tag: "reminder-l1", close: () => {} } })
   expect(there.focused).toEqual(["https://notunh.app/laundry/stoke-hall-g05/"])
+})
+
+test("[REM-05] a plain notification, shown for a push this worker can't read, opens the map when tapped, with no reminder asked for by an empty id, and takes the place of its reminder's earlier one where the push names it", async () => {
+  const { shown, opened, push, dispatch } = world()
+  await push("{")
+  expect(shown.map(({ title }) => title)).toEqual(["Leave soon"])
+  // A notification shown with no tag has an empty one
+  await dispatch("notificationclick", { notification: { tag: shown[0].options.tag ?? "", close: () => {} } })
+  expect(opened).toHaveLength(1)
+  expect(new URL(opened[0]).pathname).toBe("/map/")
+  expect(new URL(opened[0]).searchParams.has("reminder")).toBe(false)
+  // A push of a shape it doesn't know that still names its reminder is shown under the reminder's tag, opening its trip
+  await push(JSON.stringify({ reminder: "r1", kind: "due", at: NOW }))
+  expect(shown[1]).toMatchObject({ title: "Leave soon", options: { tag: "reminder-r1" } })
+  await dispatch("notificationclick", { notification: { tag: shown[1].options.tag!, close: () => {} } })
+  expect(opened[1]).toBe("https://notunh.app/map/?reminder=r1")
+})
+
+test("[G-65] a tapped notification opens the map on its reminder's trip where no window is open, brings up an open You as it is, and opens a laundry machine's room", async () => {
+  const tap = async (windows: string[], kept?: Map<string, Kept>) => {
+    const { opened, focused, dispatch } = world({ windows, ...kept && { kept } })
+    await dispatch("notificationclick", { notification: { tag: "reminder-r1", close: () => {} } })
+    return { opened, focused }
+  }
+  expect(await tap([])).toEqual({ opened: ["https://notunh.app/map/?reminder=r1"], focused: [] })
+  expect(await tap(["https://notunh.app/map/you"])).toEqual({ opened: [], focused: ["https://notunh.app/map/you"] })
+  const laundry = new Map([["r1", laundryOf("r1", { lat: 43.13, lon: -70.93, name: "Adams Tower" }, { room: "room-1", machine: "Washer 4" }, NOW + 600)]])
+  expect(await tap([], laundry)).toEqual({ opened: ["https://notunh.app/laundry/adams-tower/"], focused: [] })
+  expect(await tap(["https://notunh.app/map/you"], laundry)).toEqual({ opened: ["https://notunh.app/laundry/adams-tower/"], focused: [] })
 })

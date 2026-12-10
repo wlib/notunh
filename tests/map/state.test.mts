@@ -11,6 +11,9 @@ import places from "../../src/map/places.json"
 import { HOUR, localDay } from "../../src/shared/time.mts"
 import { fakePage, headOf, leavePage } from "../shell/page.mts"
 
+/** The sentence a refused location is told with (src/map/state/location.mts), which is read only once the page is faked */
+const DENIED = expect.stringMatching(/^notunh isn't allowed to see your location/)
+
 // Each run loads the app's state afresh, which is slower than the pure properties
 fc.configureGlobal({ numRuns: 25 })
 
@@ -64,7 +67,7 @@ const load = async ({ at = NOON, saved = {} as Record<string, unknown>, session 
   const page = fakePage({ at, navigation, saved: Object.fromEntries(Object.entries(saved).map(([key, value]) => [key, JSON.stringify(value)])), session, data: DATA })
   const replaceState = vi.fn()
   vi.stubGlobal("location", { reload: page.reload, pathname, search })
-  vi.stubGlobal("history", { state: null, replaceState })
+  vi.stubGlobal("history", { state: null, replaceState, pushState: vi.fn() })
   vi.spyOn(console, "error").mockImplementation(() => {})
   let take: PositionCallback | undefined
   let fail: PositionErrorCallback | null | undefined
@@ -363,7 +366,7 @@ test("a trip is kept for the rest of the visit, on its day, so a reload within i
   state.from.value = { ...CENTER, name: "Stop" }
   state.to.value = dimond
   state.by.value = (NOON + 4 * 3_600_000) / 1000
-  state.selected.value = "walk"
+  state.choose("walk")
   await vi.advanceTimersByTimeAsync(0)
   const saved = { "map-trip": JSON.parse(state.storage.get("map-trip")!) }
 
@@ -460,7 +463,8 @@ test("directions start from you from the first, and where you are is asked for o
     state.to.value = KINGSBURY
     await vi.advanceTimersByTimeAsync(0)
     expect(state.asks()).toBe(permission === "denied" ? 0 : 1)
-    expect(state.locationProblem.peek()).toBeUndefined()
+    // Refused, the start is left empty, and the page says why (TRIP-15)
+    expect(state.locationProblem.peek()).toEqual(permission === "denied" ? DENIED : undefined)
     if (permission === "denied") {
       expect(state.from.peek()).toBeUndefined()
       expect(state.isLocating.peek()).toBe(false)
@@ -475,14 +479,14 @@ test("directions start from you from the first, and where you are is asked for o
   }
 })
 
-test("the browser's prompt for where you are answered no leaves the start empty to choose, saying nothing against it", async () => {
+test("[TRIP-15] the browser's prompt for where you are answered no leaves the start empty to choose, and says why", async () => {
   const state = await load({ session: {}, permission: "prompt" })
   state.to.value = KINGSBURY
   await vi.advanceTimersByTimeAsync(0)
   await state.deny()
   expect(state.startsFromYou.peek()).toBe(false)
   expect(state.from.peek()).toBeUndefined()
-  expect(state.locationProblem.peek()).toBeUndefined()
+  expect(state.locationProblem.peek()).toEqual(DENIED)
   expect(state.isLocating.peek()).toBe(false)
 })
 
@@ -674,7 +678,7 @@ test("a newer build's timetable swaps in live, keeping the trip, the itinerary c
       const there = { ...CENTER, name: "Dimond Library" }
       state.from.value = { ...CENTER, name: "Stop" }
       state.to.value = there
-      state.selected.value = "walk"
+      state.choose("walk")
       state.page.value = { kind: "stop", id: ids[chosen] }
       await vi.advanceTimersByTimeAsync(0)
       const trip = state.storage.get("map-trip")
@@ -716,7 +720,7 @@ test("a newer timetable with its stops numbered otherwise keeps the itinerary ch
   const before = state.itinerary.peek()!
   const ride = before.legs.find(leg => leg.kind === "ride")!
   expect(ride).toMatchObject({ fromPosition: 0, toPosition: 2 })
-  state.selected.value = wayKey(before)
+  state.choose(wayKey(before))
   await vi.advanceTimersByTimeAsync(0)
 
   state.receive(headOf({ ...DATA, gtfs: "/assets/gtfs-BBBBBBBB.json" }))
@@ -746,7 +750,7 @@ test("a later departure of the same way, chosen from your location, stays chosen
   expect(state.itineraries.peek()[0]).not.toBe(chosen)
   // One way, its later departure under the best
   expect(state.ways.peek()).toEqual([state.itineraries.peek()])
-  state.selected.value = wayKey(chosen)
+  state.choose(wayKey(chosen))
   await vi.advanceTimersByTimeAsync(0)
   expect(rideOf()).toBe("L")
 

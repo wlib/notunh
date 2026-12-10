@@ -1,6 +1,7 @@
 // The terms on a page: the index its head names (courses.json, through latest in src/shell/build.mts), and each live
 // term's file, loaded only once something asks for courses, so the sections never hold up a page's first load; and
-// the terms still to come, loaded only once a course's page asks for them. The files are named by their content, so
+// the terms still to come, their registration not yet open, loaded only once a course's page or a section saved in
+// one asks for them. The files are named by their content, so
 // immutable (src/shell/observed.mts), and a newer index's are loaded and swapped in as they come, each set as a
 // resource (bruh/time). What's derived from the live terms, people, search and the rooms' schedule, is made once per
 // set of terms
@@ -19,9 +20,12 @@ import { isSameList } from "../../shell/state.mts"
 
 const TERM = jsonOf(TermFile)
 
-/** The terms of an index that are yet to start and aren't live yet, as a course's page shows the next term's sections */
+/**
+ * The terms of an index that are yet to start and aren't live yet, their registration still to open, as a course's
+ * page shows the next term's sections and a section saved in one is listed
+ */
 export const laterTerms = (index: CoursesIndex, now: number) => {
-  const live = activeTerms(index.terms, now)
+  const live = activeTerms(index.terms, now, index.calendar)
   return index.terms.filter(entry => !live.includes(entry) && entry.from > localDay(now))
 }
 
@@ -62,7 +66,7 @@ const loaded = <T,>(index: Read<CoursesIndex>, isWanted: Read<boolean>, termsOf:
 
 /** The live terms of whichever index is newest and what's made of them, loaded once `isWanted` first holds */
 export const createCourses = (index: Read<CoursesIndex>, isWanted: Read<boolean>) => {
-  const { value: courses, hasFailed } = loaded(index, isWanted, (index, now) => activeTerms(index.terms, now), derive)
+  const { value: courses, hasFailed } = loaded(index, isWanted, (index, now) => activeTerms(index.terms, now, index.calendar), derive)
   return { courses, hasFailed }
 }
 

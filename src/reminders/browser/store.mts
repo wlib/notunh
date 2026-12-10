@@ -249,8 +249,17 @@ let session: Promise<Device | undefined> | undefined
 const sessionKept = () =>
   session ??= api.session().then(
     found => found ? { id: found.device, secret: found.secret } : undefined,
-    () => session = undefined
+    error => {
+      session = undefined
+      throw error
+    }
   )
+
+/** As `recovered`, but rejecting where there's no Worker to ask, which can't say there's no cookie */
+export const fromCookie = async () => {
+  const found = await sessionKept()
+  return found && (await reminders.edit(doc => doc.device ? doc : { ...doc, device: found })).device
+}
 
 /**
  * This device's id and secret as the Worker's cookie keeps them (worker/session.mts), taken back where storage lost
@@ -258,18 +267,18 @@ const sessionKept = () =>
  * Worker says who it is and where its numbers stand before it decides anything of it. None where there's no cookie,
  * or no Worker to ask
  */
-export const recovered = async () => {
-  const found = await sessionKept()
-  return found && (await reminders.edit(doc => doc.device ? doc : { ...doc, device: found })).device
-}
+export const recovered = () =>
+  fromCookie().catch(() => undefined)
 
 /**
  * This device's id and secret: as kept, else as the Worker's cookie keeps them, else made, the first time any tab
- * asks. One made here is who its queue proposes as from the start, as the Worker can't know of it yet
+ * asks. One made here is who its queue proposes as from the start, as the Worker can't know of it yet. Where the
+ * Worker can't be reached to say whether its cookie keeps one, it rejects, and none is made, as one made then would
+ * be a person of its own, and what it sent would leave the devices this one is linked to
  */
 export const device = async () => {
   const made = { id: randomBase64Url(16), secret: randomBase64Url(32) }
-  return await deviceKept() ?? await recovered() ?? (await reminders.edit(doc => doc.device ? doc : { ...doc, device: made, queue: { ...doc.queue, as: made.id } })).device!
+  return await deviceKept() ?? await fromCookie() ?? (await reminders.edit(doc => doc.device ? doc : { ...doc, device: made, queue: { ...doc.queue, as: made.id } })).device!
 }
 
 //#endregion

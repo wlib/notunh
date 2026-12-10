@@ -3,13 +3,13 @@
 
 import { r, watch } from "bruh/reactive"
 import { poll } from "bruh/time"
-import { isServiceActive } from "../../transit/feed.mts"
+import { hasEnded, isServiceActive } from "../../transit/feed.mts"
 import { type Vehicle, STALE_VEHICLE_SECONDS, fetchVehicles, fetchPredictions, forecastOf } from "../../transit/observations/umo.mts"
 import { NO_FORECAST } from "../../transit/observations/predictions.mts"
 import { buildRuns } from "../../transit/models/forecast.mts"
 import { type Fixed, drawing, follow } from "./following.mts"
 import type { MapData } from "./data.mts"
-import { LIVE, reported } from "../../shell/observed.mts"
+import { LIVE, backingOff, reported } from "../../shell/observed.mts"
 import { TICK_MS, now as clock, isVisible, today, visibleSince } from "../../shell/lifecycle.mts"
 import { isSameList } from "../../shell/state.mts"
 
@@ -31,8 +31,14 @@ export const createLive = ({ feed, model }: MapData) => {
     )
   )
 
-  /** Umo's vehicles as last listed, asked for every 5 s while the page is in view, and how asking for them is going */
-  const listed = poll(r(), reported((_, signal) => fetchVehicles(signal)), { active: isVisible, every: VEHICLE_POLL_MS, ...LIVE })
+  /** The timetable's last day, once today is past it, when its having no buses says nothing of whether any run */
+  const timetableEnded = r(() => hasEnded(feed.value, today.value) ? feed.value.end : undefined)
+
+  /**
+   * Umo's vehicles as last listed, asked for every 5 s while the page is in view, less often while it's failing, and
+   * how asking for them is going
+   */
+  const listed = poll(r(), backingOff(reported((_, signal) => fetchVehicles(signal))), { active: isVisible, every: VEHICLE_POLL_MS, ...LIVE })
   /** Whether the last ask of Umo for its vehicles failed */
   const isListFailing = r(() => listed.error.value !== undefined)
   /** Every vehicle as Umo last listed it */
@@ -108,13 +114,13 @@ export const createLive = ({ feed, model }: MapData) => {
   const pairs = r(() => {
     const routes = new Set(liveRoutes.value.split(" "))
     return predictionPairs.value.filter(pair => routes.has(pair.route))
-  }, { isEqual: (a, b) => a.length === b.length && a.every((pair, i) => pair.route === b[i].route && pair.stop === b[i].stop) })
+  }, { isEqual: (a, b) => isSameList(a, b, (a, b) => a.route === b.route && a.stop === b.stop) })
 
   /**
-   * Umo's predictions as last answered, asked for every 30 s while the page is in view and any bus is out, and at once
-   * for another set of routes out
+   * Umo's predictions as last answered, asked for every 30 s while the page is in view and any bus is out, less often
+   * while it's failing, and at once for another set of routes out
    */
-  const asked = poll(pairs, reported(fetchPredictions), { active: r(() => isVisible.value && pairs.value.length > 0), every: PREDICTION_POLL_MS, ...LIVE })
+  const asked = poll(pairs, backingOff(reported(fetchPredictions)), { active: r(() => isVisible.value && pairs.value.length > 0), every: PREDICTION_POLL_MS, ...LIVE })
   /** What Umo forecasts while its predictions are fresh, and nothing once they've gone stale, so the schedule stands in */
   const forecast = r(() => {
     const last = asked.last.value
@@ -144,5 +150,5 @@ export const createLive = ({ feed, model }: MapData) => {
   /** The buses as the map draws them, each along its course */
   const drawn = drawing(model, followed, runs)
 
-  return { now, runningToday, lastUpdate, forecast, ageOf, isLiveDown, heard, vehicles, liveCounts, fused, followed, sightings, runs, drawn }
+  return { now, runningToday, timetableEnded, lastUpdate, forecast, ageOf, isLiveDown, heard, vehicles, liveCounts, fused, followed, sightings, runs, drawn }
 }

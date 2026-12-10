@@ -384,7 +384,7 @@ test("a tap leaves the sheet as it is, and the page scrolled under it, as iOS do
   await holds(page, height)
 })
 
-test("the sheet is lifted above the keyboard however iOS reports the viewport while it shows a field, and set back down once it's gone", async ({ page, fixture }) => {
+test("the sheet stands above the keyboard however iOS reports the viewport while it shows a field, its box on down behind it, and back down once it's gone", async ({ page, fixture }) => {
   await open(page, fixture.origin, "/map/")
   const search = page.getByPlaceholder("Search campus")
   await search.tap()
@@ -402,25 +402,33 @@ test("the sheet is lifted above the keyboard however iOS reports the viewport wh
     Object.defineProperty(window, "innerHeight", { configurable: true, get: () => shown })
     visualViewport!.dispatchEvent(new Event("resize"))
   }, [covered, scrolled])
-  /** Where the sheet's bottom edge is, and its top, once it's still */
+  /**
+   * Where the sheet's box ends and starts, and where the field typed in ends, once it's still: the box goes on down
+   * behind the keyboard, for what iOS 26's Safari floats see-through above the keys, while what shows stands on the
+   * visual viewport's bottom
+   */
   const edges = async () => {
     await framesOn(page)
     await page.waitForFunction(() => !document.querySelector(".panel")!.classList.contains("moving"))
     return page.locator(".panel").evaluate(panel => {
       const { top, bottom } = panel.getBoundingClientRect()
-      return { top: Math.round(top), bottom: Math.round(bottom) }
+      const field = document.activeElement!.getBoundingClientRect().bottom
+      return { top: Math.round(top), bottom: Math.round(bottom), field: Math.round(field) }
     })
   }
   const screen = await page.evaluate(() => document.documentElement.clientHeight)
 
   await keyboard(300)
   const lifted = await edges()
-  expect(lifted.bottom).toBe(screen - 300)
-  expect(lifted.top).toBeGreaterThanOrEqual(0)
+  expect(lifted.bottom).toBe(screen)
+  expect(lifted.top).toBe(screen - 300 - height)
+  expect(lifted.field).toBeLessThanOrEqual(screen - 300)
 
   // The visual viewport scrolled down the app shows that much more of it above the keyboard
   await keyboard(300, 120)
-  expect((await edges()).bottom).toBe(screen - 180)
+  const scrolled = await edges()
+  expect(scrolled.bottom).toBe(screen)
+  expect(scrolled.top).toBe(screen - 180 - height)
 
   // The keyboard gone, the sheet's back at the bottom, as tall as it was
   await search.blur()

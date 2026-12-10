@@ -13,10 +13,12 @@ import type { Event } from "../../social/event.mts"
 import { isGoing } from "../../social/saves.mts"
 import { groupBy } from "../../shared/group.mts"
 import { STANDINGS, type KeyDate, type Standing } from "../../courses/calendar.mts"
-import { type Day as CalendarDay, addDays, localDay } from "../../shared/time.mts"
+import { type Day as CalendarDay, addDays, dayStart, localDay } from "../../shared/time.mts"
+import { today as currentDay } from "../../shell/lifecycle.mts"
+import { isSameList } from "../../shell/state.mts"
 import { Day } from "../../shell/intl.tsx"
 import { state } from "../state/map.mts"
-import { nowMs } from "./common.tsx"
+import { keeping, keyFrom, nowMs } from "./common.tsx"
 import { EventRow, FinalRow, Head, Row } from "./Pages.tsx"
 
 /** How many days ahead a deadline or a break joins Yours */
@@ -66,14 +68,14 @@ export const dueSoon = () => {
   return datesFrom(today, addDays(today, DUE_DAYS + 1)).filter(({ kind }) => kind !== "term")
 }
 
-/** Your finals from one day to before another, those under way included, soonest first */
-const finalsBetween = (from: CalendarDay, to: CalendarDay) =>
-  state.yourFinals.value.filter(({ final, event }) => final.day >= from && final.day < to && event.end > nowMs())
+/** Your finals from one day to before another, but those over by epoch ms `after`, soonest first */
+const finalsBetween = (from: CalendarDay, to: CalendarDay, after: number) =>
+  state.yourFinals.value.filter(({ final, event }) => final.day >= from && final.day < to && event.end > after)
 
 /** Your finals in the next few days, in Yours as they're near */
 export const finalsSoon = () => {
   const today = localDay(nowMs())
-  return finalsBetween(today, addDays(today, DUE_DAYS + 1))
+  return finalsBetween(today, addDays(today, DUE_DAYS + 1), nowMs())
 }
 
 /** A game at home: Athletics', at a place on the map */
@@ -96,51 +98,66 @@ const eventsBetween = (from: CalendarDay, to: CalendarDay) =>
 
 /** The next date on the academic calendar for everyone, which the campus index says of the term (Campus.tsx) */
 export const nextDate = () => {
-  const today = localDay(nowMs())
+  const today = currentDay.value
   return datesFrom(today, addDays(today, TERM_WEEKS * 7)).find(date => !date.audience && date.kind !== "registration")
 }
 
-export const PlanAhead = () =>
-  r(() => {
-    const today = localDay(nowMs())
-    const from = addDays(today, DUE_DAYS + 1)
-    const to = addDays(today, TERM_WEEKS * 7)
-    const dates = datesFrom(from, to)
-    const events = eventsBetween(from, to)
-    const opening = dates.find(date => date.kind === "registration" && date.audience === state.standing.value)
-    const saved = events.find(item => item.mine)
-    const [first] = finalsBetween(from, to)
-    const final = first && { day: first.final.day, yours: first }
-    const personal = [saved, opening, final].flatMap(item => item ? [item] : []).sort((a, b) => a.day.localeCompare(b.day))[0]
-    const campus = dates.find(date => !date.audience && date.kind !== "registration")
-    const highlight = events.find(item => item.highlight && item !== personal)
-    const picks = [personal, campus, highlight].flatMap(item => item ? [item] : [])
-      .sort((a, b) => a.day.localeCompare(b.day))
-    if (!picks.length)
-      return null
-    return <>
-      <h2 class="eyebrow">Plan ahead</h2>
-      <ul class="rows ahead">
-        {picks.map(item => "event" in item ? <EventRow event={item.event} day="" /> : "yours" in item ? <FinalRow yours={item.yours} /> : <DateRow date={item} />)}
-        <Row class="onward" what="Full term" sub="Deadlines, breaks, and games by month" standing="›" onclick={() => state.go({ kind: "ahead" })} />
-      </ul>
-    </>
-  })
+/** The soonest of yours, for everyone, and a public event, from after the days Yours has, soonest first */
+const picksAhead = () => {
+  const today = currentDay.value
+  const from = addDays(today, DUE_DAYS + 1)
+  const to = addDays(today, TERM_WEEKS * 7)
+  const dates = datesFrom(from, to)
+  const events = eventsBetween(from, to)
+  const opening = dates.find(date => date.kind === "registration" && date.audience === state.standing.value)
+  const saved = events.find(item => item.mine)
+  const [first] = finalsBetween(from, to, dayStart(from))
+  const final = first && { day: first.final.day, yours: first }
+  const personal = [saved, opening, final].flatMap(item => item ? [item] : []).sort((a, b) => a.day.localeCompare(b.day))[0]
+  const campus = dates.find(date => !date.audience && date.kind !== "registration")
+  const highlight = events.find(item => item.highlight && item !== personal)
+  return [personal, campus, highlight].flatMap(item => item ? [item] : []).sort((a, b) => a.day.localeCompare(b.day))
+}
+
+type Picked = ReturnType<typeof picksAhead>[number]
+
+/** What a pick is, as its row's kept by: the event, the final's sitting, or the date */
+const keyOf = (pick: Picked) =>
+  "event" in pick ? pick.event : "yours" in pick ? keyFrom(pick.yours.section, pick.yours.final) : keyFrom(pick.day, pick.title)
+
+/**
+ * Plan ahead on the home: the picks, each row kept as it was while it's still picked, and the row on to the term, the
+ * same row throughout, so neither moves under a tap as what's ahead is drawn again
+ */
+export const PlanAhead = () => {
+  const picks = r(picksAhead, { isEqual: (a, b) => isSameList(a, b, (a, b) => keyOf(a) === keyOf(b)) })
+  const isAny = r(() => picks.value.length > 0)
+  const rows = keeping<unknown>()
+  const list =
+    <ul class="rows ahead">
+      {() => rows(row => picks.value.map(pick => row(keyOf(pick), () => "event" in pick ? <EventRow event={pick.event} day="" /> : "yours" in pick ? <FinalRow yours={pick.yours} /> : <DateRow date={pick} />)))}
+      <Row class="onward" what="Full term" sub="Deadlines, breaks, and games by month" standing="›" onclick={() => state.go({ kind: "ahead" })} />
+    </ul>
+  return () => isAny.value && <>
+    <h2 class="eyebrow">Plan ahead</h2>
+    {list}
+  </>
+}
 
 export const AheadView = () => {
   state.focusAt({ kind: "ahead" }, undefined)
-  return r(() => {
-    const now = nowMs()
-    const today = localDay(now)
+  return () => {
+    // From today, a deadline tonight and a final over this morning included, as the day's still the term's
+    const today = currentDay.value
     const to = addDays(today, TERM_WEEKS * 7)
     const standing = state.standing.value
-    const from = addDays(today, 1)
+    const from = today
     const items = [
       ...datesFrom(from, to, standing).map(date => ({ day: date.day, row: <DateRow date={date} /> })),
       ...eventsBetween(from, to)
         .filter(({ event, mine }) => mine || !isHomeGame(event))
         .map(({ day, event }) => ({ day, row: <EventRow event={event} day="" /> })),
-      ...finalsBetween(from, to).map(yours => ({ day: yours.final.day, row: <FinalRow yours={yours} /> }))
+      ...finalsBetween(from, to, dayStart(from)).map(yours => ({ day: yours.final.day, row: <FinalRow yours={yours} /> }))
     ].sort((a, b) => a.day.localeCompare(b.day))
     const months = groupBy(items, ({ day }) => day.slice(0, 7))
     return <>
@@ -156,5 +173,5 @@ export const AheadView = () => {
       </>)}
       <p class="view-foot muted">From UNH's academic calendar and UNH's pages.</p>
     </>
-  })
+  }
 }

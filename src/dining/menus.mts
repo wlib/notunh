@@ -4,7 +4,7 @@
 import * as v from "valibot"
 import type { Ingredient } from "./ingredients.mts"
 import type { Day } from "../shared/time.mts"
-import { objectOf } from "../shared/json.mts"
+import { objectOf, usable } from "../shared/json.mts"
 
 const Hall = v.object({
   id:   v.string(),
@@ -100,6 +100,18 @@ export type Meal = {
 }
 
 /**
+ * A day's file of meals, as read: each meal, station, and dish that fits, so one missing a field a page reads, as a
+ * dish without its name, is left out rather than thrown on
+ */
+export const Meals = usable(v.looseObject({
+  meal:     v.string(),
+  stations: usable(v.looseObject({
+    name:  v.string(),
+    foods: usable(v.looseObject({ name: v.string(), file: v.string(), diets: v.array(v.string()), contains: v.array(v.string()) }))
+  }))
+})) as v.GenericSchema<unknown, Meal[]>
+
+/**
  * Whether a menu's item is a counter rather than a dish, as UNH Dining lists them beside the dishes: a bar, a station,
  * a make-your-own, a sauce or a topping to go on something, an assortment
  */
@@ -179,6 +191,9 @@ export const MenusIndex = v.object({
   files:    v.array(v.string())
 })
 export type MenusIndex = v.InferOutput<typeof MenusIndex>
+
+/** The index a page goes on with while the menus' can't load: no halls, so no hours or menus */
+export const NO_MENUS = (): MenusIndex => ({ fetched: 0, halls: [], hours: {}, diets: [], contains: [], days: {}, search: "", files: [] })
 
 export const DATA_PATH = "/data/dining/"
 

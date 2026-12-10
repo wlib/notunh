@@ -6,7 +6,7 @@ import { isWorthTaking, type Fix } from "../../geo/fixes.mts"
 import { isVisible } from "../../shell/lifecycle.mts"
 
 const UNSUPPORTED = "This browser can't share your location with this page. Search for a place instead."
-const DENIED = "notunh isn't allowed to see your location. Allow it in your browser's settings for this site, or search for a place."
+export const DENIED = "notunh isn't allowed to see your location. Allow it in your browser's settings for this site, or search for a place."
 const TOO_LONG = "Finding your location took too long. Try again, or search for a place."
 
 // Long enough for a cold GPS start outdoors

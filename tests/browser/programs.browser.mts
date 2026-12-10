@@ -32,8 +32,11 @@ test("on a phone, tapping a course lights its chain, says what it needs below it
   // Stacked: each level under the one before
   const levels = view.locator(".level")
   await expect.poll(() => levels.count()).toBeGreaterThan(2)
-  const [first, second] = [await levels.nth(0).boundingBox(), await levels.nth(1).boundingBox()]
-  expect(second!.y).toBeGreaterThan(first!.y + first!.height - 1)
+  // Both measured at once, as what's above the graph settles a moment after it's drawn, moving every level up
+  await expect.poll(() => levels.evaluateAll(all => {
+    const [first, second] = all.map(level => level.getBoundingClientRect())
+    return second.top > first.bottom - 1
+  })).toBe(true)
   // No edges until a course is tapped
   await expect(view.locator(".edge.on")).toHaveCount(0)
 
@@ -93,10 +96,10 @@ test("a program with a sample plan lays the same courses out by term, and the re
   await expect(view.locator('.node[data-code="CS 619"]')).toHaveAttribute("aria-pressed", "true")
   const before = await view.locator(".node").evaluateAll(nodes => nodes.map(node => (node as HTMLElement).dataset.code).sort())
   await view.getByRole("button", { name: "By term" }).click()
-  const labels = view.locator(".level h3")
+  const labels = view.locator(".level h2")
   await expect(labels.first()).toHaveText("First Year · Fall")
   await expect(labels.last()).toHaveText("Not in the plan")
-  const level = (code: string) => view.locator(".level", { has: page.locator(`.node[data-code="${code}"]`) }).locator("h3")
+  const level = (code: string) => view.locator(".level", { has: page.locator(`.node[data-code="${code}"]`) }).locator("h2")
   await expect(level("CS 415")).toHaveText("First Year · Fall")
   // An alternative sits with the course the plan names in its place
   await expect(level("CS 410C")).toHaveText("First Year · Fall")

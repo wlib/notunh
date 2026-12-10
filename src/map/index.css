@@ -24,9 +24,10 @@ body {
   initial-value: 0px;
 }
 
+/* Inherited, as the body keeps its end and what it brings into sight clear of the keyboard, changing only as that moves */
 @property --keyboard {
   syntax: "<length>";
-  inherits: false;
+  inherits: true;
   initial-value: 0px;
 }
 
@@ -77,10 +78,12 @@ body {
   gap: var(--gap);
   --safe-top: env(safe-area-inset-top);
 
-  /* Its detent's height whatever it shows, about half the screen until the sheet sets it, and kept above the
-     keyboard; a page shorter than that leaves room under it rather than the sheet changing size from page to page */
-  block-size: var(--sheet-max, min(45cqb, 40rem));
-  margin-block-end: var(--keyboard);
+  /* Its detent's height whatever it shows, about half the screen until the sheet sets it; a page shorter than that
+     leaves room under it rather than the sheet changing size from page to page. It reaches down behind the keyboard
+     too, for what iOS draws see-through over the page there: from iOS 26, Safari's address bar and the keyboard's
+     toolbar float above the keys, left out of the visual viewport the sheet's detents stand on, so a sheet that
+     stopped at its floor would leave a gap of map between it and the keys */
+  block-size: calc(var(--sheet-max, min(45cqb, 40rem)) + var(--keyboard));
   translate: 0 var(--sheet-drop);
   overflow: hidden;
   border-radius: var(--radius-l) var(--radius-l) 0 0;
@@ -93,7 +96,9 @@ body {
   flex: 1 1 auto;
   min-block-size: 0;
   padding-inline: var(--inset);
-  padding-block-end: max(var(--inset), env(safe-area-inset-bottom));
+  /* Its end clear of the keyboard, and whatever's brought into sight kept above it, as the box goes on behind it */
+  padding-block-end: calc(max(var(--inset), env(safe-area-inset-bottom)) + var(--keyboard));
+  scroll-padding-block-end: var(--keyboard);
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -160,13 +165,18 @@ body {
   overflow-y: auto;
 }
 
-/* A handle to drag or tap the sheet down and back up by */
+/* The home's title and summary, served for another of the map's pages, until the app shows it (map/index.html.tsx) */
+[data-elsewhere] .panel:has(> .panel-header > h1.app-title) > :is(.panel-header, .shell) {
+  visibility: hidden;
+}
+
+/* A handle to drag or tap the sheet down and back up by, a finger's height, with the header right under it */
 .grabber {
   flex: none;
   display: grid;
   place-items: center;
-  block-size: 1.5rem;
-  margin-block-end: calc(-1 * var(--gap) / 2);
+  block-size: var(--tap);
+  margin-block-end: calc(-1 * var(--gap));
   padding: 0;
   border: none;
   background: var(--surface);
@@ -229,8 +239,8 @@ body {
 
 /* The title and how live the buses are, which opens them, or with a page shown, Back to what it was opened from */
 .panel-header {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.25rem 0.75rem;
 }
@@ -239,10 +249,11 @@ body {
   display: contents;
 }
 
-/* No taller than the title beside it, with --tap around it from base.css */
+/* At the header's end, no taller than the title beside it, with --tap around it from base.css; under the title where
+   the header's too narrow for both, as with large text */
 .status-button {
   position: relative;
-  grid-column: 3;
+  margin-inline-start: auto;
   padding: 0;
   border: none;
   background: none;
@@ -257,10 +268,13 @@ body {
 
 /* Back from a page to what it was opened from, in the header's place, so the sheet lowered says where it goes */
 .back {
-  grid-column: 1 / -1;
-  justify-self: start;
+  max-inline-size: 100%;
+  min-inline-size: var(--tap);
   min-block-size: var(--tap);
+  overflow: hidden;
   padding: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   border: none;
   background: none;
   font: inherit;
@@ -291,6 +305,7 @@ body {
 .home,
 .agenda {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.5rem;
 }
 
@@ -343,6 +358,7 @@ body {
 
 /* At least 16px so iOS doesn't zoom in on focus */
 .search-field input {
+  align-self: stretch;
   min-inline-size: 0;
   padding: 0.6rem 0.75rem 0.6rem 0;
   border: none;
@@ -375,7 +391,13 @@ body {
 
 .agenda-part {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.5rem;
+}
+
+/* A part takes the focus as its name at the top is followed, only so the next Tab is within it: the scroll shows where */
+.agenda-part:focus {
+  outline: none;
 }
 
 /* The second part starts well clear of the first, under a rule, so the page reads as two */
@@ -392,6 +414,7 @@ body {
   inset-block-start: 0;
   z-index: 1;
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 1rem;
   /* As wide as a row's gold wash, which would otherwise show at its sides */
@@ -410,7 +433,8 @@ body {
   letter-spacing: -0.035em;
   line-height: 1.05;
   text-decoration: none;
-  color: color-mix(in oklch, var(--muted) 55%, var(--surface));
+  /* Muted, but 3:1 or more in either theme, as large text needs */
+  color: color-mix(in oklch, var(--muted) 75%, var(--surface));
 }
 
 .parts a:hover {
@@ -428,6 +452,14 @@ body {
   block-size: 0.1875rem;
   border-radius: 999px;
   background: var(--text);
+}
+
+/* The rule under the part in view is a background, which forced colors would draw as the page's own */
+@media (forced-colors: active) {
+  .parts a[aria-current]::after {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
 }
 
 .parts .parts-day.eyebrow {
@@ -610,6 +642,12 @@ body {
   color: var(--muted);
 }
 
+/* A day with something of yours starred, on its tile and its chip, as the gold alone doesn't say so */
+.yours-mark {
+  margin-inline-end: 0.2em;
+  color: var(--star);
+}
+
 /* A day with something of yours, washed in gold as your rows are, by a name of its own, as .yours is display: contents */
 .day-tile.gold {
   border-color: color-mix(in oklch, var(--star) 55%, var(--border));
@@ -733,8 +771,9 @@ body {
   gap: 0.35rem;
 }
 
-/* A thing's mark, in ink on the raised surface: the index's, as the map's own markers are drawn */
-.mark {
+/* A thing's mark, in ink on the raised surface: the index's, as the map's own markers are drawn. Only a row's, as an
+   event's times have a Mark button of their own */
+.index-row .mark {
   display: grid;
   place-items: center;
   inline-size: 2.25rem;
@@ -835,6 +874,7 @@ a.more {
 
 .place-input input {
   grid-column: 2;
+  align-self: stretch;
   min-inline-size: 0;
   /* At least 16px so iOS doesn't zoom in on focus */
   font-size: max(1rem, 16px);
@@ -899,7 +939,8 @@ a.more {
 }
 
 /* Drawn as the chips beside it, at least 16px so iOS doesn't zoom in on focus */
-.when input {
+.when input,
+.when select {
   min-inline-size: 0;
   min-block-size: 2.25rem;
   padding: 0 0.75rem;
@@ -909,12 +950,13 @@ a.more {
   font-size: max(1rem, 16px);
 }
 
-.when input:hover {
+.when input:hover,
+.when select:hover {
   border-color: var(--muted);
 }
 
-/* Hidden until a time is wanted, as the field is empty then */
-.when:has(.chip:first-child[aria-pressed="true"]) input {
+/* Hidden until a time is wanted, as the fields are empty then */
+.when:has(.chip:first-child[aria-pressed="true"]) :is(input, select) {
   display: none;
 }
 
@@ -1100,18 +1142,26 @@ a.more {
 
 .arrivals {
   display: grid;
-  gap: 0.5rem;
+  grid-template-columns: minmax(0, 1fr);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.arrivals li {
+/* Each row opens its bus, or its route */
+.arrivals button {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.5rem;
+  inline-size: 100%;
+  min-block-size: var(--tap);
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
   font-size: 0.9rem;
+  text-align: start;
 }
 
 .arrival-direction {
@@ -1260,8 +1310,13 @@ a.more {
   inline-size: 100%;
 }
 
-.routes .not-running {
-  opacity: 0.5;
+/* A route not running today is muted, its badge grayed, every word of it still readable */
+.routes .not-running button {
+  color: var(--muted);
+}
+
+.routes .not-running .route-badge {
+  filter: grayscale(1);
 }
 
 .route-status {
@@ -1305,17 +1360,14 @@ a.more {
   resize: vertical;
 }
 
-/* Where: its label, and the places matching what's typed over whatever's under the field, outside the label so a tap
-   on one doesn't focus the field again */
+/* Where: its label, and the places matching what's typed under the field, in the form's flow, so they never lie over
+   the next field to take a tap meant for it; outside the label so a tap on one doesn't focus the field again */
 .where > label {
   display: grid;
   gap: 0.2rem;
 }
 
 .where .suggestions {
-  position: absolute;
-  inset: 100% 0 auto;
-  z-index: 2;
   border: 1px solid var(--border);
   border-radius: var(--radius-s);
   background: var(--surface);
@@ -1377,6 +1429,7 @@ a.more {
 }
 
 .segmented button {
+  position: relative;
   min-block-size: var(--tap);
   padding: 0 0.5rem;
   border: none;
@@ -1402,6 +1455,7 @@ a.more {
 /* You's sections: my courses, the email, the devices */
 .you-section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.5rem;
 }
 
@@ -1451,8 +1505,10 @@ a.more {
    stands; lines are a label and its value or a link on. The home's week, Yours, and search's instructors, sections and
    rooms share the rows, and My courses its week (ui/Courses.tsx) */
 
+/* One column as wide as the sheet's, never as wide as a row's whole text, which wraps or is cut short within it */
 .view {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.5rem;
 }
 
@@ -1471,6 +1527,11 @@ a.more {
   letter-spacing: -0.025em;
   line-height: 1.12;
   text-wrap: balance;
+}
+
+/* Focused as its page opens, so the keyboard starts there, though it's no control to ring */
+.view-head h1:focus-visible {
+  outline: none;
 }
 
 /* The clubs' head, a poster as wide as the sheet's content */
@@ -1602,13 +1663,19 @@ a.more {
   font-size: max(1rem, 16px);
 }
 
-.view h3,
-.found h3 {
+/* The chip shows the focus its invisible picker has */
+.pick:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.view h2.eyebrow,
+.found h2 {
   margin: 0.5rem 0 0;
 }
 
-.you-section h3,
-.times h3 {
+.you-section h2,
+.times h2 {
   margin: 0;
 }
 
@@ -1634,8 +1701,9 @@ a.more {
   rotate: 90deg;
 }
 
-/* A link on to another page, within a line or a row */
+/* A link on to another page, within a line or a row, with --tap around it from base.css */
 .go {
+  position: relative;
   padding: 0;
   border: none;
   background: none;
@@ -1646,6 +1714,7 @@ a.more {
 
 .lines {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .line {
@@ -1839,10 +1908,9 @@ a.more {
   color: var(--muted);
 }
 
-/* A fact's sources, small after it */
+/* A fact's sources, small after it, wrapping as its words do */
 .cite {
   font-size: 0.8em;
-  white-space: nowrap;
 }
 
 /* A source or a photographer, linked quietly */
@@ -1960,8 +2028,10 @@ a.more {
   color: inherit;
 }
 
+/* As wide as what holds it, as are lines and a glance, a row's text cut short or wrapped within it */
 .rows {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -2200,6 +2270,7 @@ a.more {
 
 .glance {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.25rem;
   margin-block: 0.25rem;
   padding-block: 0.75rem 0;
@@ -2220,6 +2291,7 @@ a.more {
 
 .dishes {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -2405,6 +2477,7 @@ a.row {
 /* Adding sections: the field, a code, title, CRNs or a pasted schedule, and the sections found under it by course */
 .add-courses {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.5rem;
 }
 
@@ -2415,6 +2488,7 @@ a.row {
 
 .add-courses textarea {
   min-inline-size: 0;
+  min-block-size: var(--tap);
   padding: 0.4rem 0.6rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-s);
@@ -2692,7 +2766,7 @@ a.go {
   gap: 0.375rem;
 }
 
-.level h3 {
+.level h2 {
   margin: 0;
 }
 
@@ -2819,7 +2893,7 @@ a.go {
   }
 
   /* Two lines' room, so a term's name wrapping doesn't push its column down */
-  .level h3 {
+  .level h2 {
     min-block-size: 2lh;
     text-align: center;
   }

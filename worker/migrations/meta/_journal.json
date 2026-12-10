@@ -78,6 +78,13 @@
       "when": 1796155385116,
       "tag": "0010_drop_email_attempts",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1796778016439,
+      "tag": "0011_state_items",
+      "breakpoints": true
     }
   ]
 }

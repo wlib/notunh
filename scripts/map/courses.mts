@@ -9,8 +9,8 @@
 //                                                     --cache ../notunh-model-research/campus-layers-2/raw does
 //
 // The terms are those running or yet to start within AHEAD days whose sections the registrar has published: the live
-// ones (activeTerms), J-Term included, which pages load as they're wanted, and the next, which only a course's page
-// loads. 25Live is read 30 days a request around today, a window split where it answers its cap of 200, far enough
+// ones (activeTerms), J-Term and the next whose registration has opened included, which pages load as they're wanted,
+// and any whose registration is still to open, which only a course's page or a section saved in one loads. 25Live is read 30 days a request around today, a window split where it answers its cap of 200, far enough
 // either way to hold any such term's dates. The import fails loud (src/courses/registrar.mts), as does any address in
 // the clear (src/courses/email.mts), and then nothing is made. A building code the table can't place
 // (src/courses/buildings.mts) is no reason to hold back every other input, though: its classes are made with their

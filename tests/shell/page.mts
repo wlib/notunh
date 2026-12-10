@@ -48,8 +48,9 @@ export const fakePage = ({ at, visibilityState = "visible", navigation = "naviga
   })
   vi.spyOn(performance, "getEntriesByType").mockImplementation(type => type === "navigation" ? [{ type: navigation } as PerformanceNavigationTiming] : [])
   vi.stubGlobal("sessionStorage", {
-    getItem: (key: string) => sessionStorage.get(key) ?? null,
-    setItem: (key: string, value: string) => void sessionStorage.set(key, value)
+    getItem:    (key: string) => sessionStorage.get(key) ?? null,
+    setItem:    (key: string, value: string) => void sessionStorage.set(key, value),
+    removeItem: (key: string) => void sessionStorage.delete(key)
   })
   vi.resetModules()
   return {

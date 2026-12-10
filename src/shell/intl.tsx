@@ -8,7 +8,7 @@ import "bruh/components/intl/plural"
 import "bruh/components/intl/list"
 import type { BruhChild } from "bruh/browser"
 import { currentUrl } from "bruh/utils/browser"
-import { TIME_ZONE, type Day as CalendarDay } from "../shared/time.mts"
+import { DAY, TIME_ZONE, type Day as CalendarDay } from "../shared/time.mts"
 
 // bruh 2.0.0-beta.6's elements read the reader's languages from the address, which it sets anew on every navigation,
 // so each element on the page, hundreds in the map's week, makes a new formatter and renders again as a page opens.
@@ -29,25 +29,38 @@ Object.defineProperty(currentUrl, "value", {
 const ENGLISH = [...navigator.languages.filter(language => /^en\b/.test(language)), "en"]
 const locales = ENGLISH.join(" ")
 
+// An English that keeps a 24-hour clock, as en-GB does, writes a time alone with an hour of one digit but a span's of
+// two, "9:36" beside "09:40 – 11:00", so its hours are asked for in two digits everywhere: "09:36"
+const HOUR_DIGITS = /^h2[34]$/.test(new Intl.DateTimeFormat(ENGLISH, { hour: "numeric" }).resolvedOptions().hourCycle ?? "") ? "2-digit" : "numeric"
+
+/** A date's day on a time zone's calendar */
+const dayOf = (at: Date, timeZone: string) =>
+  at.toLocaleDateString("en-CA", { timeZone })
+
 /** Like "2:35 PM"; times already on Durham's wall clock, like opening hours, are UTC dates in time zone "UTC" */
 export const ClockTime = ({ at, timeZone = TIME_ZONE }: { at: Date, timeZone?: string }) =>
-  <bruh-date-time locales={locales} date={at.toISOString()} time-zone={timeZone} hour="numeric" minute="2-digit" />
+  <bruh-date-time locales={locales} date={at.toISOString()} time-zone={timeZone} hour={HOUR_DIGITS} minute="2-digit" />
 
-/** Like "2:35 – 2:50 PM", sharing what the two times have in common */
+/**
+ * Like "2:35 – 2:50 PM", sharing what the two times have in common, and "11:43 PM – 12:06 AM" across midnight, where
+ * Intl would add both dates, though the times alone say which comes first
+ */
 export const ClockRange = ({ from, to, timeZone = TIME_ZONE }: { from: Date, to: Date, timeZone?: string }) =>
-  <bruh-date-time locales={locales} date={from.toISOString()} end-date={to.toISOString()} time-zone={timeZone} hour="numeric" minute="2-digit" />
+  dayOf(from, timeZone) !== dayOf(to, timeZone) && +to - +from < DAY
+    ? <span><ClockTime at={from} timeZone={timeZone} />{"\u2009–\u2009"}<ClockTime at={to} timeZone={timeZone} /></span>
+    : <bruh-date-time locales={locales} date={from.toISOString()} end-date={to.toISOString()} time-zone={timeZone} hour={HOUR_DIGITS} minute="2-digit" />
 
 /** Like "7 AM", or "7:30 AM" off the hour, as a rule's times read */
 export const Hour = ({ at, timeZone = TIME_ZONE }: { at: Date, timeZone?: string }) =>
-  <bruh-date-time locales={locales} date={at.toISOString()} time-zone={timeZone} hour="numeric" minute={at.getUTCMinutes() ? "2-digit" : undefined} />
+  <bruh-date-time locales={locales} date={at.toISOString()} time-zone={timeZone} hour={HOUR_DIGITS} minute={at.getUTCMinutes() ? "2-digit" : undefined} />
 
 /** Like "7 AM – 6 PM", or "7:30 – 9 AM" off the hour, as a rule's hours read: minutes of a day on Durham's wall clock */
 export const HourRange = ({ start, end }: { start: number, end: number }) =>
-  <bruh-date-time locales={locales} date={new Date(start * 60_000).toISOString()} end-date={new Date(end * 60_000).toISOString()} time-zone="UTC" hour="numeric" minute={start % 60 || end % 60 ? "2-digit" : undefined} />
+  <bruh-date-time locales={locales} date={new Date(start * 60_000).toISOString()} end-date={new Date(end * 60_000).toISOString()} time-zone="UTC" hour={HOUR_DIGITS} minute={start % 60 || end % 60 ? "2-digit" : undefined} />
 
 /** Like "Fri, Jan 15, 12:30 – 5:30 AM", the day said once where both ends share it, as a stay reads */
 export const DayTimeRange = ({ from, to }: { from: Date, to: Date }) =>
-  <bruh-date-time locales={locales} date={from.toISOString()} end-date={to.toISOString()} time-zone={TIME_ZONE} weekday="short" month="short" day="numeric" hour="numeric" minute="2-digit" />
+  <bruh-date-time locales={locales} date={from.toISOString()} end-date={to.toISOString()} time-zone={TIME_ZONE} weekday="short" month="short" day="numeric" hour={HOUR_DIGITS} minute="2-digit" />
 
 /** Like "Dec 14 – 18", calendar days from one to another */
 export const DayRange = ({ from, to }: { from: CalendarDay, to: CalendarDay }) =>
@@ -55,7 +68,7 @@ export const DayRange = ({ from, to }: { from: CalendarDay, to: CalendarDay }) =
 
 /** Like "Thu 4:17 AM", for when something last happened */
 export const DayTime = ({ at }: { at: Date }) =>
-  <bruh-date-time locales={locales} date={at.toISOString()} time-zone={TIME_ZONE} weekday="short" hour="numeric" minute="2-digit" />
+  <bruh-date-time locales={locales} date={at.toISOString()} time-zone={TIME_ZONE} weekday="short" hour={HOUR_DIGITS} minute="2-digit" />
 
 /** A calendar day's parts, like weekday="short" for "Thu"; days are dates at noon UTC, so the zone can't shift them */
 export const Day = ({ of, ...parts }: { of: CalendarDay } & Pick<Intl.DateTimeFormatOptions, "weekday" | "month" | "day">) =>
@@ -121,6 +134,13 @@ export const minutesText = (minutes: number) =>
 /** Like "2 hr", for an option */
 export const hoursText = (hours: number) =>
   hourFormat.format(hours)
+
+// An attribute holds only text too, so a time a control's name says is formatted by plain Intl, as ClockTime says it
+const clockFormat = new Intl.DateTimeFormat(ENGLISH, { hour: HOUR_DIGITS, minute: "2-digit", timeZone: TIME_ZONE })
+
+/** Like "2:35 PM", for a name */
+export const clockText = (at: number) =>
+  clockFormat.format(at)
 
 // bruh has no relative time element, so these are plain Intl
 const relative = new Intl.RelativeTimeFormat(ENGLISH, { numeric: "auto", style: "narrow" })

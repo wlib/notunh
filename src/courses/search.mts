@@ -1,10 +1,12 @@
 // Searching the live terms as the map searches places, from one field, answering in labelled groups rather than one
 // sliced list: the people whose names match, the sections a code, CRN or title names, and the rooms a room query
 // names. A code in any spelling ("CS 520", "cs520", "CS 520-01", "CHEM 403 NL1") is a code, five digits are a CRN,
-// several are a pasted schedule, "N343", "Kingsbury N343" or "James 140" is a room, and anything else is fuzzy over
+// several are a pasted schedule, "N343", "Kingsbury N343" or "James 140" is a room, as is one typed without its wing,
+// "Kingsbury 343", or by its building's initial, "K343", and anything else is fuzzy over
 // titles and names (src/shared/fuzzy.mts). Terms are searched in the order given, live ones first, so a spring
-// section never outranks today's. The map's search shows a few sections; adding courses in You asks for every one
-// and shows them by course (byCourse), so a code finds your section however many the course has
+// section never outranks today's, though a code's few shown are shared among the terms that offer it. The map's
+// search shows a few sections; adding courses in You asks for every one and shows them by course (byCourse), so a
+// code finds your section however many the course has
 
 import { type Section, type Term, courseOf } from "./course.mts"
 import type { Person } from "./people.mts"
@@ -79,20 +81,35 @@ export const createCourseSearch = (terms: readonly Term[], people: readonly Pers
     const code = parseCode(needle)
     if (code) {
       const sections = found.filter(({ section }) => section.subject === code.subject && section.number.startsWith(code.number) && (!code.section || section.section.toUpperCase() === code.section))
+      // Each term's share of the few shown, in the terms' order, so a big course's fall doesn't hide its spring
+      const byTerm = [...groupBy(sections, ({ term }) => term.code).values()]
       if (sections.length)
-        return { ...none, sections: sections.slice(0, limit) }
+        return { ...none, sections: byTerm.flatMap(found => found.slice(0, Math.ceil(limit / byTerm.length))).slice(0, limit) }
     }
     const room = parseRoom(needle)
     if (room) {
-      const rooms = new Map<string, Results["rooms"][number]>()
-      for (const { where, place, item } of meetings)
-        if (where.toUpperCase().endsWith(` ${room.room}`) && (!room.building || isIn(room.building, where, place))) {
-          const listed = rooms.get(where) ?? rooms.set(where, { where, place, sections: [] }).get(where)!
-          if (!listed.sections.includes(item))
-            listed.sections.push(item)
-        }
-      if (rooms.size)
-        return { ...none, rooms: [...rooms.values()].slice(0, limit) }
+      /** The rooms numbered as `isNumbered` reads what's typed, in a building as typed, each with what meets there */
+      const roomsWhere = (isNumbered: (number: string, place: string) => boolean, building = room.building) => {
+        const rooms = new Map<string, Results["rooms"][number]>()
+        for (const { where, place, item } of meetings)
+          if (isNumbered(where.slice(where.lastIndexOf(" ") + 1).toUpperCase(), place) && (!building || isIn(building, where, place))) {
+            const listed = rooms.get(where) ?? rooms.set(where, { where, place, sections: [] }).get(where)!
+            if (!listed.sections.includes(item))
+              listed.sections.push(item)
+          }
+        return [...rooms.values()]
+      }
+      const wingless = (number: string) =>
+        number.replace(/^[A-Z]+(?=\d)/, "")
+      // Just so; else without its wing, "Kingsbury 135" for N135; else a building's initial before that, "K135"
+      const [, initial, rest] = room.room.match(/^([A-Z])(\d+[A-Z]?)$/) ?? []
+      const rooms = [
+        () => roomsWhere(number => number === room.room),
+        () => /^\d/.test(room.room) ? roomsWhere(number => wingless(number) === room.room) : [],
+        () => initial && !room.building ? roomsWhere((number, place) => wingless(number) === rest && place.toUpperCase().startsWith(initial)) : []
+      ].reduce<Results["rooms"]>((found, next) => found.length ? found : next(), [])
+      if (rooms.length)
+        return { ...none, rooms: rooms.slice(0, limit) }
     }
     return {
       people:   fuzzySearch(names, needle).slice(0, limit).map(({ index }) => people[index]),

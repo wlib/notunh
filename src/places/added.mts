@@ -131,13 +131,24 @@ export const RENAMED: Record<string, string> = {
   "New Hampshire Public Television": "NHPBS Broadcast Center"
 }
 
+// Places OpenStreetMap draws twice, as a point of what a building is for beside the building itself, by the point's
+// name and the building's. Each point is dropped while its building is on the map, so search lists the place once
+// and opens the building's page, which says all the point would; its name stays searchable (ALIASES in
+// src/social/aliases.mts)
+export const MERGED: Record<string, string> = {
+  // Philbrook's dining hall, an amenity=fast_food point 3 m from Philbrook Hall's middle, the hall UNH Dining serves
+  // from (src/map/places.json, dining/philbrook-hall)
+  "Philbrook Dining Hall": "Philbrook Hall"
+}
+
 /**
- * Some places with those misnamed renamed and the added ones a generation doesn't name yet, in the gazetteer's
- * order by name
+ * Some places with those misnamed renamed, those drawn twice once, and the added ones a generation doesn't name yet,
+ * in the gazetteer's order by name
  */
 export const withAdded = (places: readonly GazetteerPlace[]) => {
   const renamed = places.map(place => Object.hasOwn(RENAMED, place.name) ? { ...place, name: RENAMED[place.name] } : place)
   const named = new Set(renamed.map(place => place.name))
+  const kept = renamed.filter(place => !(Object.hasOwn(MERGED, place.name) && named.has(MERGED[place.name])))
   const missing = ADDED.filter(place => !named.has(place.name))
-  return [...renamed, ...missing].sort((a, b) => a.name.localeCompare(b.name, "en"))
+  return [...kept, ...missing].sort((a, b) => a.name.localeCompare(b.name, "en"))
 }

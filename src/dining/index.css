@@ -13,8 +13,10 @@
 
 /* Controls */
 
+/* As wide as the page, the days scrolling within it however many there are */
 .controls {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.5rem;
   padding-block: 0.75rem;
   border-block-end: 1px solid var(--border);
@@ -22,6 +24,7 @@
 
 .controls input[type="search"] {
   inline-size: 100%;
+  min-block-size: var(--tap);
   padding: 0.6rem 0.8rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-m);
@@ -30,15 +33,19 @@
   font-size: max(1rem, 16px);
 }
 
+/* Its choices on one line where they fit, and on two where a narrow screen or large text has no room */
 .segmented {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.25rem;
   padding: 0.25rem;
   border-radius: var(--radius-m);
   background: var(--surface-raised);
 }
 
+/* With --tap around each from base.css */
 .segmented button {
+  position: relative;
   flex: 1;
   padding: 0.4rem 0.5rem;
   border: none;
@@ -73,6 +80,24 @@
   background: var(--positive);
 }
 
+/* Lit in the text's color in forced colors, which would draw it as hollow as a closed one, and in the selection's text
+   color within the hall chosen, which base.css draws as a selection */
+@media (forced-colors: active) {
+  .open-dot[data-open="true"] {
+    forced-color-adjust: none;
+    border-color: CanvasText;
+    background: CanvasText;
+  }
+
+  [aria-pressed="true"] .open-dot {
+    border-color: HighlightText !important;
+  }
+
+  [aria-pressed="true"] .open-dot[data-open="true"] {
+    background: HighlightText !important;
+  }
+}
+
 /* The hall's hours under its name, with the caveat off to the side */
 .hall-hours {
   display: flex;
@@ -93,7 +118,9 @@
   gap: 0.75rem;
 }
 
+/* With --tap around each from base.css */
 .hall-hours a {
+  position: relative;
   color: var(--muted);
   font-size: 0.8rem;
 }
@@ -151,6 +178,12 @@
   margin-block: 1rem 0.25rem;
 }
 
+/* A name with no space in it, however long, breaks rather than widening the page */
+.station h2,
+.food-name {
+  overflow-wrap: anywhere;
+}
+
 .station ul,
 .results {
   margin: 0;
@@ -168,6 +201,8 @@
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 0.125rem 0.75rem;
   align-items: baseline;
+  align-content: center;
+  min-block-size: var(--tap);
   padding: 0.5rem 0;
   border-block-end: 1px solid var(--border);
   cursor: pointer;
@@ -193,7 +228,8 @@
   padding: 0 0.3rem;
   border-radius: 0.3rem;
   background: color-mix(in srgb, var(--positive) 18%, transparent);
-  color: var(--positive);
+  /* Toward the ink, so it reads at 4.5:1 or more on its tint */
+  color: color-mix(in oklch, var(--positive) 70%, var(--text));
   font-size: 0.75rem;
   font-weight: 700;
   text-decoration: none;

@@ -4,9 +4,10 @@
 // the page anyway, and what was on screen an hour ago is stale. It also reloads for newer code, which nothing else can
 // bring in. Neither happens while the page is busy with something a reload would lose, like a bus ride, and a deferred
 // reload waits until the page is out of view, so no one sees it. Newer data needs no reload, as pages swap it in live, a newer build's too while its
-// code waits (build.mts)
+// code waits (build.mts). What someone was in the middle of, like what they'd typed or how far down they'd scrolled,
+// is carried over a reload for newer code, so it comes back to them as they left it
 
-import { r, watch } from "bruh/reactive"
+import { own, r, watch } from "bruh/reactive"
 import { every, sampled } from "bruh/time"
 import { HOUR, localDay } from "../shared/time.mts"
 import { isNewBuild } from "./build.mts"
@@ -76,6 +77,57 @@ markVisit(hiddenAt)
 
 //#endregion
 
+//#region Carried over a reload for newer code
+
+// The page reloaded for newer code is one someone was in the middle of, a visit going on, so what's theirs on it and
+// kept nowhere else, like what's typed in a field, the sheet's height, or how far down a page is, is handed on: each
+// by a key, in sessionStorage, which the reload keeps, just before it, and taken up once by what reads it in the page
+// that loads. A reload for a fresh start hands nothing on, and neither does one someone makes themselves
+
+/** Where sessionStorage keeps what the page before handed on, until this one has read it */
+const CARRIED = "carried"
+
+/** What the page before handed on, by key, each taken up once */
+const carriedOn: Map<string, unknown> = (() => {
+  try {
+    const kept = sessionStorage.getItem(CARRIED)
+    sessionStorage.removeItem(CARRIED)
+    return new Map(Object.entries(Object(kept === null ? {} : JSON.parse(kept))))
+  }
+  catch {
+    return new Map()
+  }
+})()
+
+/** What's to be handed on at a reload for newer code, by key, as it is then */
+const carriers = new Map<string, () => unknown>()
+
+/**
+ * Has something carried over a reload for newer code: what the page before held of it under the key, the first time
+ * it's asked for, and from then on, while the scope this is called in lasts, what current says at the next. What comes
+ * back is unknown, as older code may have handed on something else under the key, so it's checked before it's used
+ */
+export const carried = (key: string, current: () => unknown): unknown => {
+  carriers.set(key, current)
+  own(() => {
+    if (carriers.get(key) === current)
+      carriers.delete(key)
+  })
+  const before = carriedOn.get(key)
+  carriedOn.delete(key)
+  return before
+}
+
+/** Hands on what's carried, as it is now, for the page a reload for newer code is about to load */
+const handOn = () => {
+  try {
+    sessionStorage.setItem(CARRIED, JSON.stringify(Object.fromEntries([...carriers].map(([key, current]) => [key, current()]))))
+  }
+  catch {}
+}
+
+//#endregion
+
 /** Whether the page is in view, which polling, GPS, and the wake lock follow */
 export const isVisible = r(hiddenAt === undefined)
 /** Epoch milliseconds the page was loaded or last brought back into view, or undefined while it's out of view */
@@ -120,8 +172,12 @@ document.addEventListener("visibilitychange", () => {
 // Back from the back-forward cache, in case the visibility event didn't come with it
 addEventListener("pageshow", resume)
 
-// Newer code, or a fresh start put off while busy, reloads once it's due, the page is out of view, and it isn't busy
+// Newer code, or a fresh start put off while busy, reloads once it's due, the page is out of view, and it isn't busy.
+// Only newer code's carries anything over
 watch([isNewBuild, isStale, isVisible, isBusy], () => {
-  if ((isNewBuild.value || isStale.value) && !isVisible.value && !isBusy.value)
+  if ((isNewBuild.value || isStale.value) && !isVisible.value && !isBusy.value) {
+    if (!isStale.value)
+      handOn()
     location.reload()
+  }
 })

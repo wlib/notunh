@@ -1,7 +1,11 @@
 // Someone's own calendar, read for them (src/courses/imported.mts): a file is read where it is, and a feed's address
 // is asked from this browser where its host lets a page read it, else through the Worker (worker/calendar.mts), which
 // hands it straight back, as Canvas', Google's and Outlook's feeds say nothing to a page of another site. The
-// address is a secret of theirs, so it goes in a request's body, never its address, and is kept only on this device
+// address is a secret of theirs, so it goes in a request's body, never its address, and is kept only on this device.
+// The Worker's answer is asked as its procedures are (src/shell/api.mts), so one that isn't a calendar, as a captive
+// portal's sign-in page, is a failure, never kept
+
+import { askWorker } from "../../shell/api.mts"
 
 /** Whether a text is a calendar file */
 const isCalendar = (text: string) =>
@@ -27,12 +31,12 @@ export const fetchCalendar = async (url: string): Promise<string> => {
     .then(response => response.ok ? response.text() : undefined, () => undefined)
   if (direct !== undefined && isCalendar(direct))
     return direct
-  const response = await fetch("/api/calendar/fetch", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url }) }).catch(() => {
-    throw new Error(navigator.onLine ? "Couldn't reach notunh." : "You're offline.")
-  })
+  const init = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url }) }
+  const response = await askWorker("/api/calendar/fetch", init, (_, text) => isCalendar(text))
+  const text = await response.text()
   if (!response.ok)
-    throw new Error(await response.text() || "That calendar couldn't be read.")
-  return response.text()
+    throw new Error(text || "That calendar couldn't be read.")
+  return text
 }
 
 /** A calendar file's text, or an error where it isn't one */

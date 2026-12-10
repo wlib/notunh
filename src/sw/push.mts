@@ -7,8 +7,9 @@
 // first, always; then the move, durable; then the sync
 
 import * as v from "valibot"
-import { Wake } from "../reminders/watch.mts"
+import { ID, Wake } from "../reminders/watch.mts"
 import { type Kept, CANCELLED, FALLBACK, textOf } from "../reminders/reminder.mts"
+import { isGoneBy } from "../reminders/queue.mts"
 import { Ask, askUrl, askedId, showAsk } from "../social/ask.mts"
 import { slug } from "../shared/slug.mts"
 
@@ -42,6 +43,16 @@ export type Store = {
 
 const ICON = "/icon-192.png"
 
+/** The reminder a push names by a well-formed id, whatever else it carries, or none where it can't be read */
+const reminderNamed = ({ data }: PushLike) => {
+  try {
+    const json = data?.json()
+    return v.is(v.object({ reminder: ID }), json) ? json.reminder : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export const startPush = (scope: PushScope, store: Store, now = () => Date.now() / 1000) => {
   const show = async ({ data }: PushLike) => {
     const json = data?.json()
@@ -52,10 +63,10 @@ export const startPush = (scope: PushScope, store: Store, now = () => Date.now()
     }
     const pushed = v.parse(Wake, json)
     // Pushes can arrive out of order, so one older than the last shown shows the last again, and the newest is kept.
-    // A push from before a class reminder moved on is of a visit gone by, which only says to look
+    // A push of a watch on a visit a class reminder has gone on from only says to look
     const standing = await store.reminderOf(pushed.reminder).catch(() => undefined)
     const kept = standing === "cancelled" ? undefined : standing
-    const reminder = kept?.queue && pushed.at <= kept.queue.since ? undefined : kept
+    const reminder = kept && isGoneBy(kept, pushed) ? undefined : kept
     const wake = reminder?.last && pushed.at < reminder.last.at ? reminder.last : pushed
     const { title, body } = standing === "cancelled" ? CANCELLED : textOf(wake, reminder, now())
     const tag = `reminder-${wake.reminder}`
@@ -67,11 +78,16 @@ export const startPush = (scope: PushScope, store: Store, now = () => Date.now()
     await store.sync().catch(() => {})
   }
 
-  // A push this worker can't read, as one of a shape it doesn't know, still shows something
+  // A push this worker can't read, as one of a shape it doesn't know, still shows something, in place of its
+  // reminder's earlier notification where it names one
   scope.addEventListener("push", event => {
-    event.waitUntil(show(event).catch(() =>
-      scope.registration.showNotification(FALLBACK.title, { body: FALLBACK.body, icon: ICON })
-    ))
+    event.waitUntil(show(event).catch(async () => {
+      const id = reminderNamed(event)
+      const tag = id === undefined ? undefined : `reminder-${id}`
+      for (const notification of tag ? await scope.registration.getNotifications({ tag }).catch(() => []) : [])
+        notification.close()
+      await scope.registration.showNotification(FALLBACK.title, { body: FALLBACK.body, icon: ICON, ...tag && { tag, renotify: true } })
+    }))
   })
 
   // An open map is brought up as it is, else one is opened on the reminder's trip, which it plans afresh; a laundry
@@ -83,16 +99,17 @@ export const startPush = (scope: PushScope, store: Store, now = () => Date.now()
       event.waitUntil(scope.clients.openWindow(askUrl(scope.location.origin, asked)))
       return
     }
-    const id = event.notification.tag.replace(/^reminder-/, "")
+    // A notification shown with no reminder's tag, as a plain one for a push that named none, opens the map alone
+    const id = /^reminder-(.+)$/.exec(event.notification.tag)?.[1]
     event.waitUntil((async () => {
-      const standing = await store.reminderOf(id).catch(() => undefined)
+      const standing = id === undefined ? undefined : await store.reminderOf(id).catch(() => undefined)
       const room = typeof standing === "object" && standing.laundry ? `/laundry/${slug(standing.to.name)}/` : undefined
       const target = new URL(room ?? "/map/", scope.location.origin)
       const open = (await scope.clients.matchAll({ type: "window" })).find(window => new URL(window.url).pathname.startsWith(target.pathname))
       if (open)
         await open.focus()
       else
-        await scope.clients.openWindow(room ? target.href : `${target.href}?reminder=${encodeURIComponent(id)}`)
+        await scope.clients.openWindow(room || id === undefined ? target.href : `${target.href}?reminder=${encodeURIComponent(id)}`)
     })())
   })
 }

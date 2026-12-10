@@ -41,8 +41,8 @@
 
 .star {
   flex: none;
-  min-inline-size: 2.75rem;
-  min-block-size: 2.75rem;
+  min-inline-size: var(--tap);
+  min-block-size: var(--tap);
   padding: 0.625rem;
   border: none;
   background: none;
@@ -73,11 +73,12 @@
 
 /* The list: a room's name, then its washers and dryers free in two columns shared by every row */
 
+/* Each count's column narrower on a narrow screen, as large text makes one, so the row's never wider than the screen */
 .rooms {
-  --cell: 4.75rem;
+  --cell: clamp(2.75rem, 21cqi, 4.75rem);
 
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--cell) var(--cell) 2.75rem;
+  grid-template-columns: minmax(0, 1fr) var(--cell) var(--cell) var(--tap);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -119,6 +120,7 @@
   grid-column: 1 / 4;
   grid-template-columns: subgrid;
   align-items: center;
+  min-block-size: var(--tap);
   padding-block: 0.625rem;
   color: inherit;
   text-decoration: none;
@@ -181,7 +183,9 @@
   font-size: 0.85rem;
 }
 
+/* With --tap around it from base.css */
 .room-meta a {
+  position: relative;
   color: var(--muted);
 }
 
@@ -303,8 +307,9 @@
   block-size: 3rem;
 }
 
+/* Lighter than the hour that's now, but 3:1 or more on the page, as a chart's marks need */
 .sparkline .bar {
-  fill: color-mix(in oklch, var(--positive) 55%, transparent);
+  fill: color-mix(in oklch, var(--positive) 75%, var(--surface));
 }
 
 .sparkline .now {

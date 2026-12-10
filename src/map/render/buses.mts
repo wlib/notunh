@@ -150,8 +150,17 @@ export const animateBuses = (
     for (const id of smoothing.keys())
       if (!fixes.has(id))
         smoothing.delete(id)
-    map.getSource<GeoJSONSource>("vehicles")?.setData({ type: "FeatureCollection", features })
+    // Set only as it changes, as setting it draws the map again, which a map with no buses moving needn't be. A source
+    // made afresh, as a newer style's is, has nothing until it's set
+    const source = map.getSource<GeoJSONSource>("vehicles")
+    const key = JSON.stringify(features)
+    if (source && (key !== drawnKey || source !== drawnTo))
+      source.setData({ type: "FeatureCollection", features })
+    drawnKey = key
+    drawnTo = source
   }
+  let drawnKey = ""
+  let drawnTo: GeoJSONSource | undefined
   requestAnimationFrame(render)
 
   return (id: string) => positions.get(id)

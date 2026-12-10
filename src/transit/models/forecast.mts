@@ -147,14 +147,17 @@ export const slack = (run: Run, position: number, departure: number, now: number
 }
 
 /**
- * The trip a bus is on or about to start: the one the source tags it with, nearest now, else of those the forecast
- * has it running, the one ending soonest
+ * The trip a bus is on or about to start: the one the source tags it with, the run of it the bus is followed on first,
+ * as the source may tag two buses with one trip, then the one nearest now that no other bus is; else of those the forecast has it running,
+ * the one ending soonest
  */
 export const runOf = (runs: Run[], { id, tripTag }: { id: string, tripTag?: string | null }, now: number) => {
   const end = (run: Run) => run.departures.at(-1)!
   const offset = (run: Run) => Math.max(0, run.departures[0] - now, now - end(run))
+  // Its own run first, then one no bus is followed on, then another bus's
+  const owner = (run: Run) => run.vehicle === id ? 0 : run.vehicle === undefined ? 1 : 2
   return (
-    runs.filter(run => run.trip.id === tripTag).sort((a, b) => offset(a) - offset(b))[0] ??
+    runs.filter(run => run.trip.id === tripTag).sort((a, b) => owner(a) - owner(b) || offset(a) - offset(b))[0] ??
     runs.filter(run => run.vehicle === id && end(run) >= now).sort((a, b) => end(a) - end(b))[0]
   ) as Run | undefined
 }

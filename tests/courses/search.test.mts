@@ -56,6 +56,32 @@ test("a room reads as a room, with or without its building, as the registrar or 
   }), { numRuns: 100 })
 })
 
+test("[SRCH-03] a room typed without its wing, or by its building's initial, finds the building's rooms of that number: \"Kingsbury 343\" and \"K343\" find N343", () => {
+  expect(search("Kingsbury 343").rooms.map(({ where }) => where)).toContain("Kingsbury N343")
+  expect(search("K343").rooms.map(({ where }) => where)).toContain("Kingsbury N343")
+  const winged = fall.sections.flatMap(section => section.meetings.filter(meeting => meeting.days && meeting.place && /^\S+ [A-Z]\d+$/.test(meeting.where)))
+  fc.assert(fc.property(fc.constantFrom(...winged), ({ where, place }) => {
+    const [building, room] = where.split(" ")
+    const number = room.slice(1)
+    for (const found of [search(`${building} ${number}`).rooms, search(`${place![0]}${number}`).rooms]) {
+      expect(found.map(room => room.where)).toContain(where)
+      for (const other of found)
+        expect(other.where.endsWith(number)).toBe(true)
+    }
+  }), { numRuns: 100 })
+})
+
+test("[CRS-01] a course offered in two terms shows sections of each among the few the map's search lists, the live term's first", () => {
+  const both = createCourseSearch([fall, spring])
+  const offered = [...new Set(spring.sections.map(courseOf))].filter(code => fall.sections.some(section => courseOf(section) === code))
+  expect(offered.length).toBeGreaterThan(0)
+  for (const code of offered) {
+    const terms = both(code).sections.map(({ term }) => term.code)
+    expect(new Set(terms)).toEqual(new Set([fall.code, spring.code]))
+    expect(terms[0]).toBe(fall.code)
+  }
+})
+
 test("parseCode reads subject, number and section however they're spaced, and nothing else as a code", () => {
   expect(parseCode("CS 520")).toEqual({ subject: "CS", number: "520", section: undefined })
   expect(parseCode("cs520-01")).toEqual({ subject: "CS", number: "520", section: "01" })

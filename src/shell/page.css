@@ -22,6 +22,7 @@
 }
 
 .page summary {
+  padding-block: calc((var(--tap) - 1lh) / 2);
   cursor: pointer;
   font-weight: 600;
 }
@@ -56,6 +57,15 @@
 .wordmark span {
   color: var(--muted);
   font-weight: 500;
+}
+
+/* What the front door says where it stands in, offline, for a page not kept yet (index.html.tsx) */
+.elsewhere {
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-m);
+  background: var(--surface-raised);
+  font-weight: 600;
+  text-wrap: pretty;
 }
 
 /* The one way in (index.html.tsx): the map over a poster, as one card to tap */

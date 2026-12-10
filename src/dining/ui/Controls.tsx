@@ -5,7 +5,7 @@
 import { r, watch } from "bruh/reactive"
 import type { BruhChild } from "bruh/browser"
 import { MEALS, type Filters } from "../menus.mts"
-import { index, days, hall, chooseHall, day, meals, menu, preferredMeal, query, isSearching, filters, toggleFilter } from "../state.mts"
+import { index, days, hall, chooseHall, day, chooseDay, meals, menu, preferredMeal, chooseMeal, query, isSearching, filters, toggleFilter } from "../state.mts"
 import { Day } from "../../shell/intl.tsx"
 import { DayName, mealName } from "./common.tsx"
 import { HallHours, OpenDot } from "./Hours.tsx"
@@ -43,6 +43,9 @@ const SearchInput = () => {
       aria-label="Search for a food or ingredient"
       enterkeyhint="search"
       autocomplete="off"
+      autocorrect="off"
+      autocapitalize="off"
+      spellcheck="false"
       oninput={() => {
         // A search counted as it starts, never what's searched for
         if (!isSearching.peek() && input.value.trim().length >= 2)
@@ -64,7 +67,7 @@ const Days = () =>
         type="button"
         aria-pressed={r(() => day.value === each ? "true" : "false")}
         onclick={() => {
-          day.value = each
+          chooseDay(each)
           capture("dining_day_switched", { days_ahead: days.peek().indexOf(each) })
         }}
       >
@@ -126,9 +129,9 @@ export const Controls = () =>
         <Segmented
           label="Meal"
           options={servedMeals.value.map(meal => ({ value: meal, label: mealName(meal) }))}
-          selected={() => menu.value?.meal ?? preferredMeal.value}
+          selected={() => menu.value?.meal ?? preferredMeal.value ?? ""}
           choose={value => {
-            preferredMeal.value = value
+            chooseMeal(value)
             capture("dining_meal_switched", { meal: value })
           }}
           disabled={value => !meals.value.includes(value)}

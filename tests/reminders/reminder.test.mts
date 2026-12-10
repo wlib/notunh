@@ -2,7 +2,7 @@ import { test, expect } from "vitest"
 import fc from "fast-check"
 import {
   type Kept, type Leg, type Reminder, HEADS_UP, HEADS_UPS, MAX_LEAD, MIN_LEAD, NOT_LIVE, TOO_SOON,
-  delayOf, firstRide, isCurrent, isTooSoon, leadTime, leaveAt, meaningOf, reminderOf, replanned, textOf, walkOf, watchOf
+  delayOf, firstRide, isCurrent, isTooSoon, leadTime, leaveAt, meaningOf, reminderOf, replanned, textOf, unplanned, walkOf, watchOf, whereOf
 } from "../../src/reminders/reminder.mts"
 import { type Wake, KINDS, WAKE_VERSION, pushOf } from "../../src/reminders/watch.mts"
 import { emptyModel } from "../../src/transit/models/model.mts"
@@ -11,6 +11,7 @@ import { type Itinerary, type RideLeg, type WalkLeg, wayKey } from "../../src/ro
 import { walkAllowance, walkSeconds } from "../../src/routing/walks.mts"
 import type { Place } from "../../src/places/search.mts"
 import { recordedFeed } from "../map/fixtures/recording.mts"
+import { fall, jterm, spring } from "../courses/fixtures.mts"
 
 const NOW = 1_790_000_000
 const TRIP = "3B FULL_T04"
@@ -107,7 +108,7 @@ test("a lead is a whole half minute within its bounds that leaves the walk and t
   expect(leadTime({ walk: 120, isLive: true, headsUp: HEADS_UP })).toBe(120 + 300)
 })
 
-test("a reminder is the trip leg by leg, each walk with its allowance, the first bus by its run and stop, where it's from and to, and when to leave and get there", () => {
+test("a reminder is the trip leg by leg, each walk with its allowance and its own time, the first bus by its run and stop, where it's from and to, and when to leave and get there", () => {
   const { bus } = shapes
   const [there, ride, on] = bus.legs as [WalkLeg, RideLeg, WalkLeg]
   expect(reminderOf(feed, bus, "r1", NOW)).toEqual({
@@ -116,9 +117,9 @@ test("a reminder is the trip leg by leg, each walk with its allowance, the first
     to:   HOLLOWAY,
     way:  `${there.from.lat},${there.from.lon}>${there.to.lat},${there.to.lon} ${TRIP}@1791345600:25-30 ${on.from.lat},${on.from.lon}>${HOLLOWAY.lat},${HOLLOWAY.lon}`,
     legs: [
-      { kind: "walk", walk: walkAllowance(300, "network"), to: there.to.name },
+      { kind: "walk", walk: walkAllowance(300, "network"), seconds: walkSeconds(300), to: there.to.name },
       { kind: "ride", trip: TRIP, route: "3", stop: "209", routeName: "3", stopName: "Central Avenue @ New York Street", scheduled: 1791397860, expected: run.departures[25], isLive: false },
-      { kind: "walk", walk: walkAllowance(150, "network"), to: "Holloway Commons" }
+      { kind: "walk", walk: walkAllowance(150, "network"), seconds: walkSeconds(150), to: "Holloway Commons" }
     ],
     start:   bus.start,
     end:     bus.end,
@@ -315,4 +316,43 @@ test("a trip planned again takes its own way where that's still offered, else th
   expect(replanned(feed, kept(bus, bus.end - 60), [bus], NOW)).toBeUndefined()
   expect(replanned(feed, kept(bus), [bus], bus.start - 900 - TOO_SOON - 1)).toBeDefined()
   expect(replanned(feed, kept(bus), [bus], bus.start - 900 - TOO_SOON)).toBeUndefined()
+})
+
+test("[G-59] a bus with a 147 s walk and a 10 min heads-up, not yet out, wakes the phone 810 s before it", () => {
+  expect(leadTime({ walk: 147, isLive: false, headsUp: 600 })).toBe(810)
+  expect(leadTime({ walk: 147, isLive: true, headsUp: 600 })).toBe(750)
+})
+
+/** Every room classes meet in that the map knows the building of, as the registrar writes it, once each */
+const rooms = [...new Map([fall, jterm, spring].flatMap(term => term.sections.flatMap(section => section.meetings)).flatMap(({ place, where }) => place ? [[`${place}|${where}`, { place, where }] as const] : [])).values()]
+
+/** A reminder not planned yet for a visit to a room, there by ten minutes from now, an event's or, by its id, a class's */
+const visiting = (destination: { place: string, where: string }, id = "25live:1"): Kept =>
+  unplanned("r1", { lat: 43.13, lon: -70.93, name: "Your location", isYou: true }, { visit: { destination, arriveBy: (NOW + 600) * 1000, offset: 0, occurrence: { id, title: "CS 518 · Lecture" } }, to: { lat: 43.1361, lon: -70.9353, name: destination.place } }, 0)
+
+/** A class's, as from a section's page */
+const attending = (destination: { place: string, where: string }) =>
+  visiting(destination, "course:202610:12496:2026-10-07:0")
+
+test("an event's reminder says its building and then its room, as each is written", () => {
+  expect(whereOf(visiting({ place: "Kingsbury Hall", where: "N101" }))).toBe("Kingsbury Hall N101")
+  expect(whereOf(visiting({ place: "Kingsbury Hall", where: "" }))).toBe("Kingsbury Hall")
+  // One that starts with the building's name says it once, and one that only shares words with it as written
+  expect(whereOf(visiting({ place: "Kingsbury Hall", where: "Kingsbury Hall" }))).toBe("Kingsbury Hall")
+  expect(whereOf(visiting({ place: "Kingsbury Hall", where: "Kingsbury Hall atrium" }))).toBe("Kingsbury Hall atrium")
+  expect(whereOf(visiting({ place: "Kingsbury Hall", where: "Hall of Fame Room" }))).toBe("Kingsbury Hall Hall of Fame Room")
+  expect(whereOf(visiting({ place: "Hamel Recreation Center", where: "Recreation Studio 2" }))).toBe("Hamel Recreation Center Recreation Studio 2")
+})
+
+test("[REM-03] a class reminder says its building once and then its room, for every room the registrar names, in a row and in a push", () => {
+  expect(rooms.length).toBeGreaterThan(10)
+  fc.assert(fc.property(fc.constantFrom(...rooms), destination => {
+    const where = whereOf(attending(destination))
+    // The room is said, as its last word, and the building's first word no more than once
+    expect(where.endsWith(destination.where.split(" ").at(-1)!)).toBe(true)
+    expect(where.split(" ").filter(word => word === destination.place.split(" ")[0])).toHaveLength(1)
+  }))
+  const kingsbury = { ...attending({ place: "Kingsbury Hall", where: "Kingsbury N343" }), legs: [{ kind: "walk" as const, walk: 240, to: "Kingsbury Hall" }], start: NOW + 360 }
+  expect(whereOf(kingsbury)).toBe("Kingsbury Hall N343")
+  expect(textOf({ v: WAKE_VERSION, reminder: "r1", kind: "due", seen: { time: kingsbury.start, band: 0, isLive: false, status: "coming" }, at: NOW }, kingsbury, NOW).body).toMatch(/^4 min walk to Kingsbury Hall N343, /)
 })

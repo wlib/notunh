@@ -2,8 +2,11 @@ import { test, expect, vi, afterEach } from "vitest"
 import fc from "fast-check"
 import { gazetteerOf, middleOf } from "../../scripts/map/gazetteer.mts"
 import type { OsmElement } from "../../scripts/map/pbf.mts"
-import { type GazetteerPlace, buildingsAt, nameAt, placeAt } from "../../src/places/gazetteer.mts"
-import type { Box } from "../../src/geo/boxes.mts"
+import { readFile } from "node:fs/promises"
+import * as v from "valibot"
+import { Gazetteer, type GazetteerPlace, buildingsAt, nameAt, placeAt } from "../../src/places/gazetteer.mts"
+import { type Box, area as areaOf } from "../../src/geo/boxes.mts"
+import { distance as metersBetween } from "../../src/geo/projection.mts"
 
 const CENTER = { lat: 43.135, lon: -70.93 }
 
@@ -148,3 +151,55 @@ test("Photon names a spot beyond the gazetteer by the building it's in, else a p
   vi.stubGlobal("fetch", async () => { throw new TypeError("Load failed") })
   expect(await nameAt([], nowhere)).toBeUndefined()
 })
+
+//#region Naming a tap, for any spot (the build's own gazetteer)
+
+const { places: BUILT } = v.parse(Gazetteer, JSON.parse(await readFile(new URL("../fixtures/data/src/map/gazetteer.json", import.meta.url), "utf8")))
+const OUTLINED = BUILT.filter(place => place.kind === "building" && place.outline && place.extent)
+
+/** How far across a box, or up it, in hundredths, evenly, as a double is seldom anywhere but its ends */
+const aShare = fc.integer({ min: 0, max: 100 }).map(share => share / 100)
+
+/** A spot within a box, by how far across and up it */
+const spotIn = ([west, south, east, north]: Box, across: number, up: number) =>
+  ({ lon: west + (east - west) * across, lat: south + (north - south) * up })
+
+test("a spot in a building is named for a building that holds it, the smallest of them, and never for a place beside it", () =>
+  fc.assert(fc.property(fc.constantFrom(...OUTLINED), aShare, aShare, (building, across, up) => {
+    const spot = spotIn(building.extent!, across, up)
+    const within = buildingsAt(BUILT, spot)
+    fc.pre(within.length > 0)
+    const named = placeAt(BUILT, spot)!
+    expect(named).toBe(within[0])
+    expect(named.kind).toBe("building")
+    for (const other of within)
+      expect(areaOf(named.extent!)).toBeLessThanOrEqual(areaOf(other.extent!))
+  }))
+)
+
+test("a spot in a building the map outlines is named for the building whose middle that outline holds, whatever smaller one is in it", () =>
+  fc.assert(fc.property(fc.constantFrom(...OUTLINED), aShare, aShare, (building, across, up) => {
+    const spot = spotIn(building.extent!, across, up)
+    const [lon, lat] = building.at
+    fc.pre(buildingsAt([building], spot).length > 0 && buildingsAt([building], { lon, lat }).length > 0)
+    const named = placeAt(BUILT, spot, building.outline)!
+    expect(buildingsAt([{ ...building, at: named.at }], { lon: named.at[0], lat: named.at[1] })).toHaveLength(1)
+    // The building itself, unless another's middle is in its outline too, as a wing's is
+    if (BUILT.filter(other => other.kind === "building" && buildingsAt([building], { lon: other.at[0], lat: other.at[1] }).length > 0).length === 1)
+      expect(named).toBe(building)
+  }))
+)
+
+test("a spot is named for a place within 60 m or for nothing, and what the map labels there is its name before any place's", () =>
+  fc.assert(fc.asyncProperty(fc.constantFrom(...BUILT), fc.double({ min: -0.002, max: 0.002, noNaN: true }), fc.double({ min: -0.002, max: 0.002, noNaN: true }), fc.string({ minLength: 1 }), async (place, east, north, label) => {
+    const spot = { lon: place.at[0] + east, lat: place.at[1] + north }
+    const named = placeAt(BUILT, spot)
+    if (named && !buildingsAt(BUILT, spot).includes(named))
+      expect(metersBetween(spot, { lon: named.at[0], lat: named.at[1] })).toBeLessThanOrEqual(60)
+    expect(await nameAt(BUILT, spot, { label })).toBe(label)
+    if (named)
+      expect(await nameAt(BUILT, spot, { address: "1 Main Street" })).toBe(named.name)
+  }))
+)
+
+//#endregion

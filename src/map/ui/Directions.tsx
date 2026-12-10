@@ -4,16 +4,16 @@
 // and where to (Search.tsx), leave now or be there by a time, and the ways there (Itineraries.tsx), with a field's
 // suggestions taking their place while it's typed in. The trip stays as it was when Back leaves it, for the day
 
-import { r } from "bruh/reactive"
 import { state } from "../state/map.mts"
 import { Planner, editing } from "./Search.tsx"
 import { Suggestions } from "./Search.tsx"
 import { Itineraries } from "./Itineraries.tsx"
+import { Head } from "./Pages.tsx"
 
 export const DirectionsView = () => {
-  state.name.value = "Directions"
   const view =
     <div class="directions">
+      <Head title="Directions" />
       <Planner />
       {() =>
         editing.value && editing.value !== "search" ? <Suggestions /> :

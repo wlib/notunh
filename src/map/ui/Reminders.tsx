@@ -8,7 +8,7 @@
 
 import { r } from "bruh/reactive"
 import type { BruhChild } from "bruh/browser"
-import { type Kept, firstRide, isCurrent, pingOf, titleOf, walkOf, whatOf, whereOf } from "../../reminders/reminder.mts"
+import { type Kept, firstRide, isCurrent, pingOf, titleOf, walkMinutesOf, whatOf, whereOf } from "../../reminders/reminder.mts"
 import { type Pin } from "../../social/event.mts"
 import * as social from "../../social/browser/api.mts"
 import { localDay } from "../../shared/time.mts"
@@ -20,7 +20,7 @@ import { Icon } from "../../shell/ui.tsx"
 import { capture } from "../../shell/usage.tsx"
 import { state } from "../state/map.mts"
 import { nowMs } from "./common.tsx"
-import { DayName, Row } from "./Pages.tsx"
+import { type Also, DayName, Row } from "./Pages.tsx"
 
 /** Brings a reminder's trip back, as a notification's tap does: from where you are if it was, by its time, its way chosen */
 export const open = async (reminder: Kept) => {
@@ -28,9 +28,9 @@ export const open = async (reminder: Kept) => {
     state.fromYou()
   else
     state.from.value = reminder.from
-  state.by.value = reminder.by
+  state.arriveBy(reminder.by)
   await state.directTo(reminder.to)
-  state.selected.value = reminder.way
+  state.choose(reminder.way)
 }
 
 /** The reminders kept here whose trips are still to come, soonest pinged first */
@@ -42,7 +42,7 @@ export const howOf = (reminder: Kept): BruhChild => {
   return (
     reminder.queue       ? <>Every meeting · {whereOf(reminder)}</> :
     ride                 ? <><ClockTime at={new Date(ride.expected * 1000)} /> {ride.routeName} · {ride.stopName}</> :
-    reminder.legs.length ? <><Minutes value={Math.max(1, Math.round(walkOf(reminder) / 60))} /> walk · {whereOf(reminder)}</> :
+    reminder.legs.length ? <><Minutes value={walkMinutesOf(reminder)} /> walk · {whereOf(reminder)}</> :
                            whereOf(reminder)
   )
 }
@@ -62,7 +62,7 @@ export const ReminderRow = ({ reminder, isToday }: { reminder: Kept, isToday?: b
     class="reminder"
     time={isToday ? <ClockTime at={new Date(pingOf(reminder) * 1000)} /> : <Pinged reminder={reminder} />}
     what={titleOf(reminder)}
-    sub={r(() => {
+    sub={() => {
       const status = statusIn(reminder.id)
       return (
         status.kind !== "set" ? <StatusText status={status} /> :
@@ -70,7 +70,7 @@ export const ReminderRow = ({ reminder, isToday }: { reminder: Kept, isToday?: b
         reminder.laundry      ? <><Icon name="bell" /> Reminder · {reminder.to.name}</> :
                                 <><Icon name="bell" /> Reminder · there <ClockTime at={new Date(reminder.end * 1000)} /></>
       )
-    })}
+    }}
     onclick={() => {
       openSheet(keptAs(reminder))
       capture("reminder_opened")
@@ -108,11 +108,11 @@ export const YourReminders = () => {
   return (
     <section class="you-section reminders">
       <h2 class="eyebrow">Reminders</h2>
-      {r(() => <ThisPhone any={currentReminders.value.length > 0} />)}
-      {r(() => currentReminders.value.length
+      {() => <ThisPhone any={currentReminders.value.length > 0} />}
+      {() => currentReminders.value.length
         ? <ul class="rows" aria-label="Reminders">{currentReminders.value.map(reminder => <ReminderRow reminder={reminder} />)}</ul>
         : <p class="muted">None set. Remind me is on trips, classes, events and places.</p>
-      )}
+      }
     </section>
   )
 }
@@ -130,24 +130,24 @@ const AskRow = ({ pin }: { pin: Pin }) =>
 export const Asks = () => {
   const asks = r<Pin[]>([])
   social.asks().then(found => asks.value = found.filter(pin => pin.end > nowMs()), () => {})
-  return r(() => asks.value.length > 0 && <section class="you-section asks">
+  return () => asks.value.length > 0 && <section class="you-section asks">
     <h2 class="eyebrow">Asks</h2>
     <ul class="rows" aria-label="Asks">{asks.value.map(pin => <AskRow pin={pin} />)}</ul>
-  </section>)
+  </section>
 }
 
 /** Today's reminders still to come, each a row of Today at the time it pings */
 export const todayReminders = () =>
   currentReminders.value
     .filter(reminder => pingOf(reminder) * 1000 > nowMs() && localDay(pingOf(reminder) * 1000) === localDay(nowMs()))
-    .map(reminder => ({ start: pingOf(reminder) * 1000, row: <ReminderRow reminder={reminder} isToday /> as BruhChild }))
+    .map((reminder): Also => ({ start: pingOf(reminder) * 1000, key: reminder, row: () => <ReminderRow reminder={reminder} isToday /> }))
 
 /** s ahead a reminder still to ping makes the home's strip */
 const STRIP_AHEAD = 12 * 3600
 
 /** The next reminder to ping within 12 hours, under the search in the poster's blue, and how many more there are, which opens You */
 export const ReminderStrip = () =>
-  r(() => {
+  () => {
     const now = state.now.value
     const [next, ...more] = currentReminders.value.filter(reminder => pingOf(reminder) > now)
     return next && pingOf(next) - now <= STRIP_AHEAD &&
@@ -156,4 +156,4 @@ export const ReminderStrip = () =>
         <span class="truncate"><strong><ClockTime at={new Date(pingOf(next) * 1000)} /></strong> {next.laundry ? titleOf(next) : `leave for ${whatOf(next)}`}</span>
         <span class="strip-more">{more.length > 0 && <><Count value={more.length} /> more </>}›</span>
       </button>
-  })
+  }

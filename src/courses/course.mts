@@ -13,10 +13,10 @@
 import * as v from "valibot"
 import { type Calendar, Calendar as CalendarSchema, emptyCalendar, lastDay, meetingRule } from "./calendar.mts"
 import type { Event } from "../social/event.mts"
-import { arrayOf } from "../shared/json.mts"
+import { usable } from "../shared/json.mts"
 import { type Rule, type Session, between, occursOn, spanOn } from "../shared/recur.mts"
 import { plainDay } from "../shared/temporal.mts"
-import { type Day, Day as DaySchema, addDays, daysBetween, localDay } from "../shared/time.mts"
+import { type Day, Day as DaySchema, addDays, localDay } from "../shared/time.mts"
 
 /** A hidden address (email.mts) beside a name, or a name alone where the registrar lists none */
 export const Instructor = v.object({ name: v.string(), mail: v.optional(v.string()) })
@@ -97,16 +97,19 @@ export type CoursesIndex = v.InferOutput<typeof CoursesIndex>
 export const emptyIndex = (): CoursesIndex =>
   ({ built: 0, calendar: emptyCalendar(), terms: [], files: [] })
 
-/** A term's file: its sections, taken on trust past being an array, as the build checked each against Section */
-export const TermFile = v.object({ code: v.string(), sections: arrayOf<Section>() })
+/**
+ * A term's file: its sections, each checked, as the build checked them, so one that doesn't fit (a meeting with no
+ * room) is left out rather than failing the term
+ */
+export const TermFile = v.object({ code: v.string(), sections: usable(Section) })
 export type TermFile = v.InferOutput<typeof TermFile>
 
 /** A term as everything else reads it: its entry with its sections in place of its file, and when the index was built */
 export type Term = Omit<TermEntry, "file" | "sections"> & { built: number, sections: Section[] }
 
-/** A term, from its index and its loaded file */
+/** A term, from its index and its loaded file, which may have fewer sections than counted where some didn't fit */
 export const termOf = (index: Pick<CoursesIndex, "built">, { file, sections, ...entry }: TermEntry, data: TermFile): Term => {
-  if (data.code !== entry.code || data.sections.length !== sections)
+  if (data.code !== entry.code || data.sections.length > sections)
     throw new Error(`${file} isn't the term ${entry.code} the index names`)
   return { ...entry, built: index.built, sections: data.sections }
 }
@@ -221,17 +224,25 @@ export const onDay = (term: Term, calendar: Calendar, day: Day, sections: readon
   return sections.flatMap(section => occurrences(term, section, calendar, day, falls)).sort(byStart)
 }
 
+/** The first and last days any of a section's meetings is held, which may be past the section's own dates */
+export const meetingSpan = (section: Section) =>
+  section.meetings.reduce(({ from, to }, meeting) => ({ from: meeting.from < from ? meeting.from : from, to: meeting.to > to ? meeting.to : to }), { from: section.from, to: section.to })
+
 /**
- * Where a section stands at an instant: the meeting under way, if one is, and the next to start, looking up to
- * `days` ahead. They're kept apart because they answer different questions: "Happening now · ends 3:30" and "Next ·
- * Fri 2:10 N113". Someone catching an instructor wants the next start, not one already past; a Directions target for
- * a class under way is the one under way. Each day's meetings are taken soonest first, so the answer is the same in
- * whatever order the source lists them (CEE 400 (05) lists its 2:10 before its 12:10)
+ * Where a section stands at an instant: the meeting under way, if one is, and the next to start, however far off,
+ * through its last meeting, so a term yet to begin has its first class next. They're kept apart because they answer
+ * different questions: "Happening now · ends 3:30" and "Next · Fri 2:10 N113". Someone catching an instructor wants
+ * the next start, not one already past; a Directions target for a class under way is the one under way. Each day's
+ * meetings are taken soonest first, so the answer is the same in whatever order the source lists them (CEE 400 (05)
+ * lists its 2:10 before its 12:10)
  */
-export const standing = (term: Pick<Term, "code">, section: Section, calendar: Calendar, now: number, days = 21) => {
-  let day = localDay(now)
+export const standing = (term: Pick<Term, "code">, section: Section, calendar: Calendar, now: number) => {
   let current: CourseEvent | undefined
-  for (let i = 0; i < days; i++, day = addDays(day, 1))
+  if (!meets(section))
+    return { current, next: undefined as CourseEvent | undefined }
+  const { from, to } = meetingSpan(section)
+  const today = localDay(now)
+  for (let day = from > today ? from : today; day <= to; day = addDays(day, 1))
     for (const event of occurrences(term, section, calendar, day)) {
       if (event.start <= now && now < event.end)
         current ??= event
@@ -256,10 +267,12 @@ export const termSpan = (code: string, calendar: Calendar, sections: readonly Pi
 }
 
 /**
- * The terms worth loading at an instant, in the order given: those whose classes are running or begin within
- * `lead` days. None is "the" term, and a set of them answers every question asked of the courses
+ * The terms worth having at an instant, in the order given: those not over that have begun or whose registration has
+ * opened, so a term can be found, saved and planned from the day its registration opens. Where the calendar doesn't
+ * say when that is, a term is worth having as soon as it's listed, as the index lists only the terms whose sections
+ * the registrar has published. None is "the" term, and a set of them answers every question asked of the courses
  */
-export const activeTerms = <T extends { from: Day, to: Day },>(terms: readonly T[], now: number, lead = 14) => {
+export const activeTerms = <T extends { code: string, from: Day, to: Day },>(terms: readonly T[], now: number, calendar?: Pick<Calendar, "terms">) => {
   const today = localDay(now)
-  return terms.filter(({ from, to }) => daysBetween(today, from) <= lead && today <= to)
+  return terms.filter(({ code, from, to }) => today <= to && (from <= today || (calendar?.terms[code]?.opens ?? today) <= today))
 }

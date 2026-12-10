@@ -5,12 +5,14 @@
 // places nearer the trip's other end, or you, first, as are those chosen often on this device, which an empty field
 // suggests. The home's and where to also find rooms to book, parking, instructors, sections, rooms, events and
 // programs, and the home's the halls' menus for a search for food, each a labelled group, as do the fraternities and
-// sororities whose houses the map doesn't place, and the home's finds UNH's phone numbers ahead of them all
-// (Phones.tsx). All that's local comes before anything Photon finds further off. A place found by the home's search
-// opens its page, a stop its own, and anywhere else, as an address, directions there
+// sororities whose houses the map doesn't place, and the home's finds UNH's phone numbers and the app's pages too. The
+// places come first in the home's unless what's typed names another group better, as "parking" names Parking, and
+// all that's local comes before anything Photon finds further off; Enter opens the first row as drawn. A place found
+// by the home's search opens its page, a stop its own, and anywhere else, as an address, directions there
 
-import { type Read, r, watch } from "bruh/reactive"
-import { type Place, createNameSearch } from "../../places/search.mts"
+import type { BruhChild } from "bruh/browser"
+import { type Read, own, r, watch } from "bruh/reactive"
+import { type Place, createNameSearch, isNamedBy } from "../../places/search.mts"
 import { CHAPTERS, aliasesOf, isPlaced } from "../../places/chapters.mts"
 import * as photon from "../../places/photon.mts"
 import { Icon } from "../../shell/ui.tsx"
@@ -18,31 +20,43 @@ import { state } from "../state/map.mts"
 import { capture } from "../../shell/usage.tsx"
 import { remembered } from "../../shell/state.mts"
 import { CourseResults, Group } from "./Courses.tsx"
-import { ParkingResults } from "./Parking.tsx"
-import { DiningResults } from "./Campus.tsx"
-import { ChapterKind, EventResults, placeNamed } from "./Pages.tsx"
-import { ProgramResults } from "./Program.tsx"
+import { ParkingResults, parkingFound } from "./Parking.tsx"
+import { DiningResults, meansFood } from "./Campus.tsx"
+import { ChapterKind, DayName, EventResults, Row, eventsFound, placeNamed } from "./Pages.tsx"
+import { ProgramResults, programsFound } from "./Program.tsx"
 import { PhoneResults } from "./Phones.tsx"
-import { SeriesResults } from "./Explore.tsx"
+import { SeriesResults, seriesFound } from "./Explore.tsx"
 import { SportResults } from "./Sports.tsx"
 import { SpaceResults, wantRoomsFor } from "./Rooms.tsx"
-import { HOUR, hhmm, nextAt } from "../../shared/time.mts"
+import { HOUR, addDays, atClock, hhmm, localDay, nextAt } from "../../shared/time.mts"
+import { carried, today } from "../../shell/lifecycle.mts"
+import { foundBy } from "../../shared/words.mts"
+import { courseOf } from "../../courses/course.mts"
+import { phonesFor } from "../phones.mts"
+import { sportsFor } from "../sports.mts"
+import type { Page } from "../link.mts"
 
 type Field = "search" | "from" | "to"
 
 /** The field being typed in, whose suggestions lie over the home's list, or take the ways' place in directions */
 export const editing = r<Field>()
 const query = r("")
-/** The places the map knows for what's typed, and Photon's further off, which list after everything local */
+/**
+ * The places the map knows for what's typed, those Photon names among them, and Photon's others further off, which list
+ * after everything local
+ */
 const suggestions = r<Place[]>([])
 const elsewhere = r<Place[]>([])
-/** Index into the options, where 0 is "Your location" in the planner's fields */
-const active = r(0)
+/** Whether Photon was asked for what's typed and couldn't answer, failing or taking too long */
+const isUnanswered = r(false)
+/** The option the arrow keys moved to, by its index among the options, where 0 is "Your location" in the planner's fields */
+const moved = r<number>()
 
 // Fewer places than this found here, Photon is asked too
 const FEW      = 3
-const FREQUENT = 5  // places chosen often, suggested before anything's typed
-const KEPT     = 50 // places remembered as chosen, the most often chosen kept
+const FREQUENT = 5     // places chosen often, suggested before anything's typed
+const KEPT     = 50    // places remembered as chosen, the most often chosen kept
+const PATIENCE = 8_000 // ms Photon has to answer before it's said it couldn't
 
 type Chosen = Place & { uses: number }
 
@@ -90,6 +104,16 @@ const options = r((): (Place | undefined)[] => {
   return [...offersYou() ? [undefined] : [], ...places.filter(option => !(other && isSamePlace(option, other)))]
 })
 
+/**
+ * The option Enter takes and the field points at, by its index among the options: the one the arrow keys moved to,
+ * else in the planner's fields the first place, after "Your location" where that's offered, and in the home's the
+ * first place, while the places lead; -1 for none, as when another group leads and Enter opens its first row
+ */
+const active = r(() => moved.value ?? (
+  editing.value !== "search" ? query.value.trim() && offersYou() ? 1 : 0 :
+  leader.value === "places" && suggestions.value.length > 0 ? 0 : -1
+))
+
 /** Suggestions for what's typed: the places the map knows, and Photon's, once it's had a moment to type more */
 const suggest = () => {
   const text = query.value.trim()
@@ -106,31 +130,41 @@ const suggest = () => {
   })
   suggestions.value = local
   elsewhere.value = []
-  // The first place found, after "Your location" where that's offered
-  active.value = text && offersYou() ? 1 : 0
+  isUnanswered.value = false
+  moved.value = undefined
   // Only Photon knows addresses
   const isAddress = /\d/.test(text)
   if (text.length < 3 || local.length >= FEW && !isAddress)
     return
 
-  const names = new Set(local.map(place => place.name))
   const controller = new AbortController()
-  const timer = setTimeout(() =>
+  let isGone = false
+  const timer = setTimeout(() => {
+    const slow = setTimeout(() => controller.abort(), PATIENCE)
     photon.search(text, controller.signal)
-      // Photon names the town after the place, as "Stoke Hall, Durham"
-      .then(found => elsewhere.value = found.filter(place => !names.has(place.name.split(", ")[0])))
-      .catch(() => {}),
-    300
-  )
+      .then(found => {
+        // Photon names the town after the place, as "Stoke Hall, Durham": one the map knows is the map's own, which
+        // opens its page, listed with the rest it knows
+        const ownOf = (place: Place) => placeNamed(place.name.split(", ")[0])
+        const own = new Map(found.flatMap(place => {
+          const named = ownOf(place)
+          return named ? [[named.name, { lat: named.lat, lon: named.lon, name: named.name }] as const] : []
+        }))
+        suggestions.value = [...local, ...[...own.values()].filter(place => !local.some(other => other.name === place.name))]
+        elsewhere.value = found.filter(place => !ownOf(place) && !local.some(other => other.name === place.name.split(", ")[0]))
+      })
+      .catch(() => {
+        if (!isGone)
+          isUnanswered.value = true
+      })
+      .finally(() => clearTimeout(slow))
+  }, 300)
   return () => {
+    isGone = true
     clearTimeout(timer)
     controller.abort()
   }
 }
-
-/** Epoch seconds of a time of day, as the planner counts, as it next comes after a moment in epoch milliseconds */
-const nextSeconds = (time: string, now: number) =>
-  nextAt(time, now) / 1000
 
 /** The stop a place is, by name and spot, where it's one the buses pick up at */
 const stopOf = (place: Place) =>
@@ -148,7 +182,7 @@ const openFound = (place: Place) => {
     state.go({ kind: "stop", id: stop.id })
   else {
     state.fromYou()
-    state.by.value = undefined
+    state.leaveNow()
     void state.directTo(place)
     state.go({ kind: "directions" })
   }
@@ -179,7 +213,34 @@ const choose = async (option: Place | undefined) => {
   focused?.blur()
 }
 
-const optionId = (i: number) => `place-option-${i}`
+/**
+ * Another group's row as a planner's field takes it, the place it names as the trip's end, as choosing that place
+ * would; false in the home's search, where the row opens its own page
+ */
+export const chooseEnd = (place: Place) => {
+  const field = editing.peek()
+  if (!field || field === "search")
+    return false
+  void choose(place)
+  return true
+}
+
+const OPTION  = "place-option-"
+const RESULTS = "search-results"
+
+const optionId = (i: number) => OPTION + i
+
+/**
+ * Opens the first of the home's search's results as drawn, whatever its group, as a tap on it would: a place as it's
+ * chosen, any other row by the button or link it is, and nothing for a row that opens nothing
+ */
+const openFirst = () => {
+  const row = document.getElementById(RESULTS)?.querySelector("[role=option], .found li")
+  if (row?.id.startsWith(OPTION))
+    void choose(options.peek()[Number(row.id.slice(OPTION.length))])
+  else
+    row?.querySelector<HTMLElement>("button, a[href]")?.click()
+}
 
 const PlaceInput = ({ field, label, placeholder }: { field: Field, label?: string, placeholder: string }) => {
   const place = field === "search" ? undefined : state[field]
@@ -198,13 +259,16 @@ const PlaceInput = ({ field, label, placeholder }: { field: Field, label?: strin
       inputmode="search"
       enterkeyhint="search"
       autocomplete="off"
+      autocorrect="off"
+      autocapitalize="off"
+      spellcheck="false"
       placeholder={placeholder}
       aria-label={label ?? placeholder}
       role="combobox"
       aria-autocomplete="list"
       aria-controls="place-options"
       aria-expanded={r(() => isEditing.value ? "true" : "false")}
-      aria-activedescendant={r(() => isEditing.value ? optionId(active.value) : undefined)}
+      aria-activedescendant={r(() => isEditing.value && active.value >= 0 && active.value < options.value.length ? optionId(active.value) : undefined)}
       onfocus={() => {
         editing.value = field
         // A trip's end shows its place's name, which isn't a search; the home's search shows what it's searching
@@ -225,14 +289,24 @@ const PlaceInput = ({ field, label, placeholder }: { field: Field, label?: strin
         const count = options.peek().length
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           event.preventDefault()
-          active.value = (active.peek() + (event.key === "ArrowDown" ? 1 : count - 1)) % count
+          // From none, down is the first and up the last
+          const isDown = event.key === "ArrowDown"
+          const from = active.peek() >= 0 ? active.peek() : isDown ? -1 : 0
+          if (count > 0)
+            moved.value = (from + (isDown ? 1 : count - 1)) % count
         }
         else if (event.key === "Enter")
-          choose(options.peek()[active.peek()])
+          if (field === "search" && moved.peek() === undefined)
+            openFirst()
+          else
+            void choose(options.peek()[active.peek()])
+        // The home's search is cleared, which puts its results away, and keeps the focus, as a field to type in
+        // again; a trip's end goes back to its place's name, as it would leaving the field
         else if (event.key === "Escape") {
           if (field === "search")
             query.value = shown.value = input.value = ""
-          input.blur()
+          else
+            input.blur()
         }
       }}
     />
@@ -243,6 +317,15 @@ const PlaceInput = ({ field, label, placeholder }: { field: Field, label?: strin
       if (editing.peek() !== field)
         show(named.value)
     })
+
+  // What's typed in the home's search is still there, its results with it, after a reload for newer code
+  if (field === "search") {
+    const typed = carried("search", () => shown.peek())
+    if (typeof typed === "string" && typed && !state.page.peek()) {
+      editing.value = field
+      show(query.value = typed)
+    }
+  }
 
   // Back from a page opened from search's results is back in the search, as it was typed, once the page has gone
   if (field === "search")
@@ -310,10 +393,14 @@ const Option = ({ option, i }: { option: Place | undefined, i: number }) =>
 const UNPLACED = CHAPTERS.filter(chapter => !isPlaced(chapter))
 const searchUnplaced = createNameSearch(UNPLACED.map(chapter => [chapter.name, ...aliasesOf(chapter)]))
 
+/** The chapters not on the map found by what's typed, best first */
+const chaptersFound = (text: string) =>
+  searchUnplaced(text).slice(0, 3).map(({ index }) => UNPLACED[index])
+
 /** Search's chapters not on the map, each saying so, with its house's address where that's known, and linking to UNH's page for it */
 const ChapterResults = ({ query }: { query: Read<string> }) =>
   () => {
-    const found = searchUnplaced(query.value).slice(0, 3).map(({ index }) => UNPLACED[index])
+    const found = chaptersFound(query.value)
     return found.length > 0 && (
       <Group label="Fraternities and sororities">
         {found.map(chapter =>
@@ -331,27 +418,161 @@ const ChapterResults = ({ query }: { query: Read<string> }) =>
     )
   }
 
+/** The app's pages search finds by a word of their own, as "washer" finds Laundry and "next bus" Buses (src/shared/words.mts) */
+const PAGES: { name: string, page: Page, words: string[] }[] = [
+  { name: "Laundry", page: { kind: "laundry" }, words: ["laundry", "washers", "dryers", "washing", "drying"] },
+  { name: "Buses",   page: { kind: "buses" },   words: ["buses", "shuttles", "schedules", "routes", "transit", "connectors"] }
+]
+
+const pagesFound = (text: string) =>
+  PAGES.filter(({ words }) => foundBy(text, [], String, words).isPage)
+
+/** Search's pages of the app for what's typed */
+const PageResults = ({ query }: { query: Read<string> }) =>
+  () => {
+    const found = pagesFound(query.value)
+    return found.length > 0 && <Group label="Campus">{found.map(({ name, page }) => <Row what={name} standing="›" onclick={() => state.go(page)} />)}</Group>
+  }
+
 /**
- * The places for what's typed, the home's search's phone numbers (Phones.tsx), and for the home's search and where
- * to, rooms to book (Rooms.tsx), parking (Parking.tsx), the instructors, sections and rooms (Courses.tsx), events
- * (Pages.tsx) and programs (Program.tsx) too, and for the home's alone the halls' menus (Campus.tsx), all before the
- * places Photon finds further off
+ * How well what's typed names a group of search's results, the lower the better: 1 for one of its rows named just
+ * so, 2 for the group asked for by a word of its own, as "parking" or "scores", 3 for a row whose name starts with
+ * what's typed, as said, and otherwise not at all
+ */
+const rankOf = (text: string, names: readonly string[], isAsked = false) =>
+  names.some(name => isNamedBy(name, text, true)) ? 1 :
+  isAsked                                         ? 2 :
+  names.some(name => isNamedBy(name, text))       ? 3 :
+                                                    Infinity
+
+/** Where the places rank among the groups: first for one named just so, after the groups asked for for one it starts, and else after any a row of starts */
+const placesRank = (text: string) =>
+  suggestions.value.some(({ name }) => isNamedBy(name, text, true)) ? 0 :
+  suggestions.value.some(({ name }) => isNamedBy(name, text))       ? 2.5 :
+                                                                      4
+
+type ResultGroup = {
+  key:    string,
+  /** The fields whose search lists it */
+  fields: Field[],
+  rank:   (text: string) => number,
+  View:   (props: { query: Read<string> }) => BruhChild
+}
+
+/**
+ * The groups of search's results under the places, in the order drawn, unless one leads. Made when asked for, as the
+ * views they're drawn by import this one
+ */
+const groupsOf = (): ResultGroup[] => [
+  { key: "pages", fields: ["search"], View: PageResults, rank: text => rankOf(text, [], pagesFound(text).length > 0) },
+  // A number named as a part of the app is, as "Parking" is, is that part's, so the numbers lead only when asked for
+  {
+    key:    "phones",
+    fields: ["search"],
+    View:   PhoneResults,
+    rank:   text => {
+      const { isPage, phones } = phonesFor(text)
+      return rankOf(text, [], isPage && !phones.length)
+    }
+  },
+  {
+    key:    "spaces",
+    fields: ["search", "to"],
+    View:   SpaceResults,
+    rank:   text => rankOf(text, state.searchSpaces.value(text, state.now.value * 1000, state.roomStanding).found.map(({ space }) => space.where))
+  },
+  {
+    key:    "courses",
+    fields: ["search", "to"],
+    View:   CourseResults,
+    rank:   text => {
+      const found = state.courses.value?.search(text)
+      return found ? rankOf(text, [
+        ...found.people.map(({ name }) => name),
+        ...found.sections.flatMap(({ section }) => [section.title, `${courseOf(section)} ${section.title}`, `${courseOf(section)} ${section.section}`, section.crn]),
+        ...found.rooms.map(({ where }) => where)
+      ]) : Infinity
+    }
+  },
+  { key: "dining", fields: ["search"], View: DiningResults, rank: text => rankOf(text, [], meansFood(text) && state.hallsNow.value.length > 0) },
+  {
+    key:    "parking",
+    fields: ["search", "to"],
+    View:   ParkingResults,
+    rank:   text => {
+      const { isParking, named } = parkingFound(text)
+      return rankOf(text, named.map(({ name }) => name), isParking)
+    }
+  },
+  { key: "series",   fields: ["search", "to"], View: SeriesResults,  rank: text => rankOf(text, seriesFound(text).map(({ name }) => name)) },
+  { key: "events",   fields: ["search", "to"], View: EventResults,   rank: text => rankOf(text, eventsFound(text).map(({ title }) => title)) },
+  { key: "programs", fields: ["search", "to"], View: ProgramResults, rank: text => rankOf(text, programsFound(text).map(({ title }) => title)) },
+  { key: "chapters", fields: ["search", "to"], View: ChapterResults, rank: text => rankOf(text, chaptersFound(text).flatMap(chapter => [chapter.name, ...aliasesOf(chapter)])) },
+  { key: "sports",   fields: ["search"],       View: SportResults,   rank: text => rankOf(text, [], sportsFor(text, []).isPage) }
+]
+
+/**
+ * The group the home's search's results lead with: the places, unless what's typed names another better (rankOf),
+ * the first in the order drawn of those that name it as well. The planner's fields take a place, so lead with them
+ */
+const leader = r(() => {
+  const text = query.value.trim()
+  if (editing.value !== "search" || !text)
+    return "places"
+  let best = { key: "places", rank: placesRank(text) }
+  for (const { key, fields, rank } of groupsOf()) {
+    const ranked = fields.includes("search") ? rank(text) : Infinity
+    if (ranked < best.rank)
+      best = { key, rank: ranked }
+  }
+  return best.key
+})
+
+/**
+ * The places for what's typed, and the groups of everything else the field's search finds, the home's phone numbers
+ * (Phones.tsx), rooms to book (Rooms.tsx), parking (Parking.tsx), the instructors, sections and rooms (Courses.tsx),
+ * events (Pages.tsx), programs (Program.tsx), and the halls' menus (Campus.tsx) among them, the one what's typed
+ * names best first; all before the places Photon finds further off. What can't be found says so
  */
 export const Suggestions = () => {
+  const field = editing.peek()!
   const isFar = (option: Place | undefined) => option !== undefined && elsewhere.value.includes(option)
-  return <div class="suggested">
+  const places =
     <ul class="suggestions" id="place-options" role="listbox">
       {() => options.value.map((option, i) => !isFar(option) && <Option option={option} i={i} />)}
     </ul>
-    {editing.peek() === "search" && <PhoneResults query={query} />}
-    {editing.peek() !== "from" && <><SpaceResults query={query} /><CourseResults query={query} />{editing.peek() === "search" && <DiningResults query={query} />}<ParkingResults query={query} /><SeriesResults query={query} /><EventResults query={query} /><ProgramResults query={query} /><ChapterResults query={query} /></>}
-    {editing.peek() === "search" && <SportResults query={query} />}
-    {() => elsewhere.value.length > 0 &&
-      <ul class="suggestions" role="listbox" aria-label="Further off">
-        {options.value.map((option, i) => isFar(option) && <Option option={option} i={i} />)}
-      </ul>
-    }
-  </div>
+  const groups = groupsOf().filter(({ fields }) => fields.includes(field))
+  /** Whether nothing's listed, which the groups each decide for themselves, so it's read from what they've drawn */
+  const isEmpty = r(false)
+  const found: HTMLElement =
+    <div
+      class="suggested"
+      id={RESULTS}
+      // A planner's field keeps focus as a row's tapped, so it's still the field the row's choice is for (chooseEnd).
+      // On mousedown, as WebKit sends no click at all for a touch whose pointerdown is called off
+      onmousedown={field === "search" ? undefined : (event: MouseEvent) => event.preventDefault()}
+    >
+      {() => {
+        const lead = groups.find(({ key }) => key === leader.value)
+        return [
+          ...lead ? [<lead.View query={query} />] : [],
+          places,
+          ...groups.filter(group => group !== lead).map(({ View }) => <View query={query} />)
+        ]
+      }}
+      {() => elsewhere.value.length > 0 &&
+        <ul class="suggestions" role="listbox" aria-label="Further off">
+          {options.value.map((option, i) => isFar(option) && <Option option={option} i={i} />)}
+        </ul>
+      }
+      {() => isUnanswered.value && <p class="notice" role="status">Addresses couldn't be looked up just now</p>}
+      {() => isEmpty.value && query.value.trim().length >= 2 && <p class="notice muted" role="status">Nothing found for “{query.value.trim()}”</p>}
+    </div>
+  const drawn = new MutationObserver(() => isEmpty.value = !found.querySelector("li"))
+  drawn.observe(found, { childList: true, subtree: true })
+  own(() => drawn.disconnect())
+  isEmpty.value = !found.querySelector("li")
+  return found
 }
 
 // As long as the map's open, whichever view its fields are in: what's typed is searched, and what's typed in the
@@ -379,37 +600,89 @@ const LocationNotice = () =>
     state.locationProblem.value ? <p class="notice" role="status">{state.locationProblem.value}</p> :
                                   undefined
 
-/** Leave now, or be there by a time: the time is today's at that hour, or tomorrow's once today's is past; and saving the trip, once it's to somewhere by a time */
+/** How many days on a trip may be planned for, today included */
+const DAYS = 7
+
+/**
+ * Leave now, leave at a time, or be there by one, on a day: today, or a day of the week ahead, which a time of today
+ * already past rolls on to tomorrow, the day picked saying so; and saving the trip, once it's to somewhere by a time
+ */
 const When = () => {
-  const { by, to } = state
+  const { by, at, to } = state
+  /** The time asked, to leave at or be there by, in epoch seconds */
+  const asked = r(() => by.value ?? at.value)
+  /** A day and a time of it in epoch seconds, as the next time that comes: today's once past is tomorrow's */
+  const secondsOf = (day: string, time: string) => {
+    const ms = atClock(day, time)
+    return (ms > Date.now() || day !== localDay(Date.now()) ? ms : nextAt(time, Date.now())) / 1000
+  }
+  /** Shows the time asked in the fields, the day picked as it means it */
+  const show = () => {
+    const seconds = asked.peek()
+    time.value = seconds === undefined ? "" : hhmm(seconds * 1000)
+    day.value = seconds === undefined ? today.peek() : localDay(seconds * 1000)
+  }
+  /** Sets the time asked, to leave at or be there by as asked already, else as given, and shows it as it's taken */
+  const ask = (seconds: number, isArriving = at.peek() === undefined) => {
+    ;(isArriving ? state.arriveBy : state.leaveAt)(seconds)
+    show()
+  }
   const time: HTMLInputElement =
     <input
       type="time"
-      aria-label="Arrive by"
+      aria-label={r(() => at.value === undefined ? "Arrive by" : "Leave at")}
       onchange={() => {
         if (time.value)
-          by.value = nextSeconds(time.value, Date.now())
+          ask(secondsOf(day.value || localDay(Date.now()), time.value))
       }}
     />
-  watch([by], () => {
-    time.value = by.value === undefined ? "" : hhmm(by.value * 1000)
-  })
+  const day: HTMLSelectElement =
+    <select
+      aria-label="Day"
+      onchange={() => {
+        const seconds = asked.peek()
+        ask(secondsOf(day.value, time.value || hhmm(seconds === undefined ? Date.now() : seconds * 1000)))
+      }}
+    >
+      {() => {
+        // Today and the days after it, and the day asked where that's further on
+        const days = Array.from({ length: DAYS }, (_, i) => addDays(today.value, i))
+        const shown = asked.value === undefined ? undefined : localDay(asked.value * 1000)
+        return [...days, ...shown && !days.includes(shown) ? [shown] : []].map(each => <option value={each} {...each === (shown ?? today.value) && { selected: true }}><DayName day={each} /></option>)
+      }}
+    </select>
+  watch([asked], show)
+  /** The next whole hour, until a time is picked */
+  const nextHour = () =>
+    secondsOf(localDay(Date.now()), hhmm(Math.ceil(Date.now() / HOUR) * HOUR))
   return (
     <div class="when" role="group" aria-label="When">
-      <button type="button" class="chip" aria-pressed={r(() => by.value === undefined ? "true" : "false")} onclick={() => by.value = undefined}>Leave now</button>
+      <button type="button" class="chip" aria-pressed={r(() => asked.value === undefined ? "true" : "false")} onclick={state.leaveNow}>Leave now</button>
+      <button
+        type="button"
+        class="chip"
+        aria-pressed={r(() => at.value === undefined ? "false" : "true")}
+        onclick={() => {
+          if (at.peek() === undefined)
+            ask(asked.peek() ?? nextHour(), false)
+          time.focus()
+        }}
+      >
+        Leave at
+      </button>
       <button
         type="button"
         class="chip"
         aria-pressed={r(() => by.value === undefined ? "false" : "true")}
         onclick={() => {
-          // The next whole hour, until a time is picked
           if (by.peek() === undefined)
-            by.value = nextSeconds(hhmm(Math.ceil(Date.now() / HOUR) * HOUR), Date.now())
+            ask(asked.peek() ?? nextHour(), true)
           time.focus()
         }}
       >
         Arrive by
       </button>
+      {day}
       {time}
       {() => to.value !== undefined && by.value !== undefined && !state.isGoalSaved.value &&
         <button type="button" class="chip" onclick={() => { state.saveGoal(); capture("goal_saved") }}><Icon name="star" /> Save trip</button>

@@ -17,23 +17,28 @@
 
 import { r } from "bruh/reactive"
 import type { BruhChild } from "bruh/browser"
+import type { Event, Pin } from "../../social/event.mts"
+import type { Place } from "../../places/search.mts"
 import { codeOf, courseOf } from "../../courses/course.mts"
 import type { Dated } from "../../courses/saved.mts"
 import { whereOf } from "../../social/event.mts"
-import { localDay } from "../../shared/time.mts"
+import { atClock, localDay } from "../../shared/time.mts"
 import { ClockTime, Day, minutesText } from "../../shell/intl.tsx"
 import { Icon } from "../../shell/ui.tsx"
 import { capture } from "../../shell/usage.tsx"
 import type { Imported } from "../state/calendars.mts"
 import type { YourFinal } from "../state/finals.mts"
 import { state } from "../state/map.mts"
-import { nowMs, walkTo } from "./common.tsx"
-import { DayName, EventLines, EventRow, FinalWhere, Row, placeNamed, sectionPage } from "./Pages.tsx"
+import { isSameList } from "../../shell/state.mts"
+import { today } from "../../shell/lifecycle.mts"
+import type { HallNow } from "../state/campus.mts"
+import { keeping, keyFrom, leaveFor, nowMs } from "./common.tsx"
+import { type Also, DayName, EventLines, EventRow, FinalWhere, Row, placeNamed, sectionPage } from "./Pages.tsx"
 import { DateRow, PlanAhead, dueSoon, finalsSoon } from "./Ahead.tsx"
 import { CampusIndex, DiningSoon } from "./Campus.tsx"
 import { ReminderStrip, todayReminders } from "./Reminders.tsx"
 import { Suggestions, SearchRow, isSearching } from "./Search.tsx"
-import { DaysAhead } from "./Week.tsx"
+import { DaysAhead, EventsFailing } from "./Week.tsx"
 
 /** When a row of Yours is: the time today, else the day with the time under it */
 const When = ({ at }: { at: number }) =>
@@ -41,35 +46,38 @@ const When = ({ at }: { at: number }) =>
     ? <ClockTime at={new Date(at)} />
     : <><DayName day={localDay(at)} /><small><ClockTime at={new Date(at)} /></small></>
 
-/** A saved class as a row, washed as what's yours is: when, what and where, and when to leave for it */
-const ClassRow = ({ dated: { event, term, section } }: { dated: Dated }) => {
-  const walk = walkTo(placeNamed(event.place))
-  const leave = walk === undefined ? undefined : event.start - walk * 1000
-  return (
-    <Row
-      class="yours"
-      time={<When at={event.start} />}
-      what={`${courseOf(section)} · ${event.where}`}
-      sub={leave !== undefined && leave > nowMs() ? <>leave <ClockTime at={new Date(leave)} /></> : codeOf(section)}
-      onclick={() => state.go(sectionPage(term, section))}
-    />
-  )
+/** When to leave walking for somewhere by a time, while that's still to come and the walk's known */
+const leaveAt = (place: Place | undefined, by: number) => {
+  const leave = leaveFor(place, by)
+  return leave !== undefined && leave > nowMs() ? leave : undefined
 }
 
+/** When to leave for somewhere by a time, as it moves with you and the clock, while there's a time to leave, else what's given */
+const LeaveOr = ({ place, by, or }: { place?: Place, by: number, or: BruhChild }) =>
+  () => {
+    const leave = leaveAt(place, by)
+    return leave !== undefined ? <>leave <ClockTime at={new Date(leave)} /></> : or
+  }
+
+/** A saved class as a row, washed as what's yours is: when, what and where, and when to leave for it */
+const ClassRow = ({ dated: { event, term, section } }: { dated: Dated }) =>
+  <Row
+    class="yours"
+    time={<When at={event.start} />}
+    what={`${courseOf(section)} · ${event.where}`}
+    sub={<LeaveOr place={placeNamed(event.place)} by={event.start} or={codeOf(section)} />}
+    onclick={() => state.go(sectionPage(term, section))}
+  />
+
 /** One of your finals as a row, washed as what's yours is: when, what and where, and when to leave for it */
-const FinalRow = ({ yours: { term, section, final, event } }: { yours: YourFinal }) => {
-  const walk = walkTo(placeNamed(event.place))
-  const leave = walk === undefined ? undefined : event.start - walk * 1000
-  return (
-    <Row
-      class="yours final"
-      time={<When at={event.start} />}
-      what={<>{courseOf(section)} final · <FinalWhere final={final} /></>}
-      sub={leave !== undefined && leave > nowMs() ? <>leave <ClockTime at={new Date(leave)} /></> : codeOf(section)}
-      onclick={() => state.go(sectionPage(term, section))}
-    />
-  )
-}
+const FinalRow = ({ yours: { term, section, final, event } }: { yours: YourFinal }) =>
+  <Row
+    class="yours final"
+    time={<When at={event.start} />}
+    what={<>{courseOf(section)} final · <FinalWhere final={final} /></>}
+    sub={<LeaveOr place={placeNamed(event.place)} by={event.start} or={codeOf(section)} />}
+    onclick={() => state.go(sectionPage(term, section))}
+  />
 
 /** A thing in the calendars imported here as a row, which opens its section's page, its place's, or else You */
 const ImportRow = ({ imported: { event, start, match: { found, place } } }: { imported: Imported }) =>
@@ -81,11 +89,11 @@ const ImportRow = ({ imported: { event, start, match: { found, place } } }: { im
     onclick={() => state.go(found ? sectionPage(found.term, found.section) : place ? { kind: "place", name: place } : { kind: "you" })}
   />
 
-/** The trips saved here, each a row that plans getting there by its time from where you are, or forgets it */
+/** The trips saved here, each a row that plans getting there by its time, on Durham's clock, from where you are, or forgets it */
 const Goals = () =>
-  r(() => state.goals.value.map(goal =>
+  () => state.goals.value.map(goal =>
     <Row
-      time={<>by <ClockTime at={new Date(`${localDay(nowMs())}T${goal.by}:00`)} /></>}
+      time={<>by <ClockTime at={new Date(atClock(today.value, goal.by))} /></>}
       what={goal.name}
       sub="Saved trip"
       onclick={() => {
@@ -99,63 +107,64 @@ const Goals = () =>
         </button>
       }
     />
-  ))
+  )
 
 /**
- * Something of yours with a time: its row, what the card says of it while it's next, and whether it's an event, which
- * the day's list has already
+ * Something of yours with a time, kept by what it is and when, so a list keeps its row as the clock moves: its row,
+ * what the card says of it while it's next, where to leave for, and whether it's an event, which the day's list has
+ * already
  */
-type Mine = { start: number, end: number, title: string, where: BruhChild, note?: BruhChild, event?: true, open: () => void, row: () => BruhChild }
+type Mine = Also & { end: number, title: string, where: () => BruhChild, place?: Place, event?: true, open: () => void }
 
 /** Everything of yours with a time, the sooner first: your classes, your finals, the next import, and your events */
 const mine = (): Mine[] => {
   const imported = state.nextImport.value
   return [
-    ...state.classes.value.map((dated): Mine => {
-      const walk = walkTo(placeNamed(dated.event.place))
-      const leave = walk === undefined ? undefined : dated.event.start - walk * 1000
-      return {
-        start: dated.event.start,
-        end:   dated.event.end,
-        title: courseOf(dated.section),
-        where: dated.event.where,
-        note:  leave !== undefined && leave > nowMs() ? <>leave <ClockTime at={new Date(leave)} /></> : undefined,
-        open:  () => state.go(sectionPage(dated.term, dated.section)),
-        row:   () => <ClassRow dated={dated} />
-      }
-    }),
-    ...finalsSoon().map((yours): Mine => {
-      const walk = walkTo(placeNamed(yours.event.place))
-      const leave = walk === undefined ? undefined : yours.event.start - walk * 1000
-      return {
-        start: yours.event.start,
-        end:   yours.event.end,
-        title: `${courseOf(yours.section)} final`,
-        where: <FinalWhere final={yours.final} />,
-        note:  leave !== undefined && leave > nowMs() ? <>leave <ClockTime at={new Date(leave)} /></> : undefined,
-        open:  () => state.go(sectionPage(yours.term, yours.section)),
-        row:   () => <FinalRow yours={yours} />
-      }
-    }),
+    ...state.classes.value.map((dated): Mine => ({
+      key:   keyFrom("class", dated.section, dated.event.start),
+      start: dated.event.start,
+      end:   dated.event.end,
+      title: courseOf(dated.section),
+      where: () => dated.event.where,
+      place: placeNamed(dated.event.place),
+      open:  () => state.go(sectionPage(dated.term, dated.section)),
+      row:   () => <ClassRow dated={dated} />
+    })),
+    ...finalsSoon().map((yours): Mine => ({
+      key:   keyFrom("final", yours.section, yours.final),
+      start: yours.event.start,
+      end:   yours.event.end,
+      title: `${courseOf(yours.section)} final`,
+      where: () => <FinalWhere final={yours.final} />,
+      place: placeNamed(yours.event.place),
+      open:  () => state.go(sectionPage(yours.term, yours.section)),
+      row:   () => <FinalRow yours={yours} />
+    })),
     ...imported ? [{
+      key:   keyFrom("import", imported.event, imported.start),
       start: imported.start,
       end:   imported.start,
       title: imported.event.title,
-      where: imported.event.where || imported.match.place || "Your calendar",
+      where: () => imported.event.where || imported.match.place || "Your calendar",
       open:  () => state.go(imported.match.found ? sectionPage(imported.match.found.term, imported.match.found.section) : imported.match.place ? { kind: "place", name: imported.match.place } : { kind: "you" }),
       row:   () => <ImportRow imported={imported} />
     } satisfies Mine] : [],
     ...state.yoursNext.value.map((event): Mine => ({
+      key:   event,
       start: event.start,
       end:   event.end,
       title: event.title,
-      where: whereOf(event),
+      where: () => whereOf(event),
       event: true,
       open:  () => state.go({ kind: "event", id: event.id }),
       row:   () => <EventRow event={event} />
     }))
   ].sort((a, b) => a.start - b.start)
 }
+
+/** Whether two lists of what's yours, or what's beside it, are the same things, though made again */
+const isSameKeys = <T extends Also,>(a: T[], b: T[]) =>
+  isSameList(a, b, (a, b) => a.key === b.key)
 
 const isToday = ({ start }: Pick<Mine, "start">) =>
   localDay(start) === localDay(nowMs())
@@ -171,27 +180,26 @@ const SOON_MS = 60 * 60_000
 
 /**
  * The one card on the home: what you're due at next, when, where, and when to leave, or what you're at now and till
- * when, which opens it
+ * when, which opens it, saying how long till it as the clock moves
  */
-const Next = ({ next }: { next: Mine }) => {
-  const till = next.start - nowMs()
-  return (
-    <button type="button" class="poster next" onclick={next.open}>
-      <span class="poster-label">{till <= 0 ? "Now" : till < SOON_MS ? `In ${minutesText(Math.max(1, Math.round(till / 60_000)))}` : "Next"}</span>
-      <strong>{next.title}</strong>
-      <span class="next-facts">
-        {till <= 0 && next.end > next.start ? <>till <ClockTime at={new Date(next.end)} /></> : <ClockTime at={new Date(next.start)} />} · {next.where}{next.note && <> · {next.note}</>}
-      </span>
-    </button>
-  )
-}
+const Next = ({ next }: { next: Mine }) =>
+  <button type="button" class="poster next" onclick={next.open}>
+    <span class="poster-label">{() => {
+      const till = next.start - nowMs()
+      return till <= 0 ? "Now" : till < SOON_MS ? `In ${minutesText(Math.max(1, Math.round(till / 60_000)))}` : "Next"
+    }}</span>
+    <strong>{next.title}</strong>
+    <span class="next-facts">
+      {() => next.start <= nowMs() && next.end > next.start ? <>till <ClockTime at={new Date(next.end)} /></> : <ClockTime at={new Date(next.start)} />} · {next.where()}{() => {
+        const leave = leaveAt(next.place, next.start)
+        return leave !== undefined && <> · leave <ClockTime at={new Date(leave)} /></>
+      }}
+    </span>
+  </button>
 
-/** Everything of yours with a time, and which of it the card leads with, made once the home is, as the state is by then */
+/** Everything of yours with a time, made again only as what's in it changes, not as the clock moves */
 const yoursNow = () =>
-  r(() => {
-    const all = mine()
-    return { all, next: nextOf(all) }
-  })
+  r(mine, { isEqual: isSameKeys })
 
 type YoursNow = ReturnType<typeof yoursNow>
 
@@ -202,17 +210,18 @@ type YoursNow = ReturnType<typeof yoursNow>
  * today is in the day's own list, in its place
  */
 const Yours = ({ yours }: { yours: YoursNow }) => {
-  const due = r(dueSoon)
-  const later = r(() => yours.value.all.filter(item => !isToday(item)))
+  const due = r(dueSoon, { isEqual: (a, b) => isSameList(a, b, (a, b) => a.day === b.day && a.until === b.until && a.title === b.title) })
+  const later = r(() => yours.value.filter(item => !isToday(item)), { isEqual: isSameKeys })
+  const rows = keeping<unknown>()
   const list: HTMLUListElement =
     <ul class="rows" aria-label="Yours">
-      {r(() => later.value.map(({ row }) => row()))}
-      {r(() => due.value.map(date => <DateRow date={date} />))}
+      {() => rows(row => later.value.map(({ key, row: make }) => row(key, make)))}
+      {() => due.value.map(date => <DateRow date={date} />)}
       <Goals />
     </ul>
   return (
     <section class="yours">
-      {r(() => (later.value.length > 0 || state.goals.value.length > 0 || due.value.length > 0) && <h2 class="eyebrow">Yours</h2>)}
+      {() => (later.value.length > 0 || state.goals.value.length > 0 || due.value.length > 0) && <h2 class="eyebrow">Yours</h2>}
       {list}
     </section>
   )
@@ -229,39 +238,52 @@ const NewEvent = ({ place }: { place?: string }) =>
 /** How many of today's one-offs the home shows before the week's page */
 const NEXT_FEW = 4
 
+/** Whether two moments' halls serving are told the same: the same halls, standing, and meal */
+const isSameServing = (a: HallNow[], b: HallNow[]) =>
+  isSameList(a, b, (a, b) => a.id === b.id && a.meal === b.meal && JSON.stringify(a.standing) === JSON.stringify(b.standing))
+
 /**
  * Today, one day read down: the card, then dining while it's on, then what's on now, then the next few things later
  * today with the rest of what's yours today among them by its time, each kind of what recurs folded under them, and
- * New event as the last row
+ * New event as the last row. Each part is drawn as what it shows changes, and its rows kept as they are, so neither
+ * the clock nor a hall's menu loading makes the rest again under a tap or the keyboard's focus
  */
-const Today = ({ yours }: { yours: YoursNow }) =>
-  r(() => {
-    const now = nowMs()
-    const { all, next } = yours.value
-    // The card says what's next and the day's events stay whole under it, so one starred stays where it was starred.
-    // What else is yours today, which has no star, takes its place by its time, but for the card's own, said already
-    const on = state.todayList.value.filter(event => event.start <= now && now < event.end)
-    const later = state.todayList.value.filter(event => event.start > now)
-    const also = [
-      ...all.filter(item => item !== next && !item.event && isToday(item) && item.start > now).map(({ start, row }) => ({ start, row: row() })),
-      ...todayReminders()
-    ]
-    const { serving } = state.dining.value
-    return <>
-      {next && <Next next={next} />}
-      {serving.length > 0 && <DiningSoon halls={serving} />}
-      {on.length > 0 && <>
-        <h2 class="eyebrow">Now</h2>
-        <ul class="rows" aria-label="Now"><EventLines events={on} standing={<span class="on">On</span>} rows={NEXT_FEW} /></ul>
-      </>}
-      {/* Under the part's own name, the day's list needs none unless something comes between them */}
-      {(on.length > 0 || next || serving.length > 0) && <h2 class="eyebrow">{on.length ? "Later today" : "Today"}</h2>}
-      <ul class="rows" aria-label="Today">
-        <EventLines events={later} rows={NEXT_FEW} also={also} />
-        <NewEvent />
-      </ul>
-    </>
-  })
+const Today = ({ yours }: { yours: YoursNow }) => {
+  const isEqual = (a: (Event | Pin)[], b: (Event | Pin)[]) => isSameList(a, b)
+  // The card says what's next and the day's events stay whole under it, so one starred stays where it was starred
+  const next = r(() => nextOf(yours.value), { isEqual: (a, b) => a?.key === b?.key })
+  const on = r(() => state.todayList.value.filter(event => event.start <= nowMs() && nowMs() < event.end), { isEqual })
+  const later = r(() => state.todayList.value.filter(event => event.start > nowMs()), { isEqual })
+  // What else is yours today, which has no star, takes its place by its time, but for the card's own, said already
+  const also = r((): Also[] => [
+    ...yours.value.filter(item => item.key !== next.value?.key && !item.event && isToday(item) && item.start > nowMs()),
+    ...todayReminders()
+  ], { isEqual: isSameKeys })
+  const serving = r(() => state.dining.value.serving, { isEqual: isSameServing })
+  const isOn = r(() => on.value.length > 0)
+  const card = keeping<unknown>()
+  return <>
+    {() => card(row => {
+      const shown = next.value
+      return shown && row(shown.key, () => <Next next={shown} />)
+    })}
+    {() => serving.value.length > 0 && <DiningSoon halls={serving.value} />}
+    {() => isOn.value && <>
+      <h2 class="eyebrow">Now</h2>
+      <ul class="rows" aria-label="Now"><EventLines events={on} standing={() => <span class="on">On</span>} rows={NEXT_FEW} /></ul>
+    </>}
+    {/* Under the part's own name, the day's list needs none unless something comes between them, and one under
+        what's on now heads something later */}
+    {() => isOn.value
+      ? (later.value.length > 0 || also.value.length > 0) && <h2 class="eyebrow">Later today</h2>
+      : (next.value || serving.value.length > 0) && <h2 class="eyebrow">Today</h2>}
+    <EventsFailing />
+    <ul class="rows" aria-label="Today">
+      <EventLines events={later} rows={NEXT_FEW} also={also} />
+      <NewEvent />
+    </ul>
+  </>
+}
 
 const PARTS = ["today", "campus"] as const
 type Part = typeof PARTS[number]
@@ -292,13 +314,15 @@ const Parts = () => {
               return
             // To just under the names where they stick, at the body's top, wherever they are now
             const top = part === PARTS[0] ? 0 : body.scrollTop + to.getBoundingClientRect().top - body.getBoundingClientRect().top - nav.offsetHeight
+            // The keyboard's focus goes with it, so the next Tab is within the part
+            to.focus({ preventScroll: true })
             body.scrollTo({ top, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })
           }}
         >
           {part[0].toUpperCase() + part.slice(1)}
         </a>
       )}
-      <span class="parts-day eyebrow">{r(() => <Day of={localDay(nowMs())} weekday="short" month="short" day="numeric" />)}</span>
+      <span class="parts-day eyebrow">{() => <Day of={today.value} weekday="short" month="short" day="numeric" />}</span>
     </nav>
   // The last part whose top has reached the names is the one in view, and at the page's foot the last is, as it may
   // be too short to reach them. Heard as the sheet's body scrolls, which doesn't bubble, so on its way down
@@ -320,18 +344,18 @@ export const Home = () => {
       <div class="agenda" inert={isSearching} aria-hidden={r(() => isSearching.value ? "true" : undefined)}>
         <ReminderStrip />
         <Parts />
-        <section id="today" class="agenda-part" aria-label="Today">
+        <section id="today" class="agenda-part" aria-label="Today" tabindex="-1">
           <Today yours={yours} />
           <DaysAhead />
           <Yours yours={yours} />
           <PlanAhead />
         </section>
-        <section id="campus" class="agenda-part" aria-label="Campus">
+        <section id="campus" class="agenda-part" aria-label="Campus" tabindex="-1">
           <CampusIndex />
           <a class="more about" href="/">About notunh ›</a>
         </section>
       </div>
-      {r(() => isSearching.value && <Suggestions />)}
+      {() => isSearching.value && <Suggestions />}
     </div>
   </section>
 }

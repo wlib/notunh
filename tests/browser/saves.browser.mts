@@ -3,32 +3,20 @@
 // page then says; and a laptop linked to the phone shows the same save and follow, kept for the person by the Worker.
 // Screenshots go to NOTUNH_SHOTS when it's set
 
-import { test as base, expect, devices, type Page } from "@playwright/test"
-import { type Fixture, type Worker, open, shoot, startFixture, startWorker } from "./fixture.mts"
+import { expect, devices, type Page } from "@playwright/test"
+import { open, shoot } from "./fixture.mts"
+import { test as harness } from "./support/contexts.mts"
 import { atClock, localDay } from "../../src/shared/time.mts"
 
-/** The Worker's app, started once for every test this process runs of this file, for each browser in turn */
-let worker: Worker | undefined
-
-const test = base.extend<{ fixture: Fixture }>({
-  fixture: async ({}, use) => {
-    worker ??= await startWorker(process.env.NOTUNH_DIST!)
-    const fixture = await startFixture(process.env.NOTUNH_DIST!, { worker: worker!.origin })
-    await use(fixture)
-    await fixture.close()
-  }
-})
-
-test.afterAll(() => {
-  worker?.process.kill()
-  worker = undefined
-})
+// A phone whose storage is kept across loads, as a throwaway WebKit context's isn't, since a page here writes your
+// things as it loads and the next reads them
+const test = harness.extend({ context: async ({ persistentContext }, use) => use(persistentContext) })
 
 const { defaultBrowserType, ...phone } = devices["iPhone 13"]
 // Every other origin out of reach, and no service worker, which would answer the events from its copy rather than the
 // route
 const away = { proxy: { server: "http://127.0.0.1:9", bypass: "127.0.0.1" }, timezoneId: "America/New_York", serviceWorkers: "block" as const }
-test.use({ ...phone, ...away })
+test.use({ ...phone, ...away, hasWorker: true })
 
 const HOUR = 3_600_000
 const WEEK = 7 * 24 * HOUR

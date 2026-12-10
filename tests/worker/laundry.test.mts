@@ -178,6 +178,7 @@ test("overnight, the rounds starting every 15 minutes poll", async () => {
 const cache = () => {
   const entries = new Map<string, Response>()
   return {
+    entries,
     match: async (request: Request) => entries.get(request.url)?.clone(),
     put: async (request: Request, response: Response) => void entries.set(request.url, response)
   }
@@ -188,13 +189,15 @@ const ask = (env: Env, path: string, init?: RequestInit) =>
 
 test("a room's live status is asked for with the asker's own User-Agent, shared for 30 s at the edge only, and not for made-up rooms", async () => {
   const requests: Request[] = []
-  vi.stubGlobal("caches", { default: cache() })
+  const edge = cache()
+  vi.stubGlobal("caches", { default: edge })
   vendor(at163302, requests)
   const { env } = environment()
   const headers = { "user-agent": "Phone/1" }
 
   const response = await ask(env, `/api/laundry/rooms/${STOKE}`, { headers })
-  expect(response.headers.get("cache-control")).toBe("public, max-age=0, s-maxage=30")
+  expect(edge.entries.get(`https://notunh.app/api/laundry/rooms/${STOKE}`)?.headers.get("cache-control")).toBe("public, s-maxage=30")
+  expect(response.headers.get("cache-control")).toBe("no-store")
   expect((await response.json<RoomLive>()).machines).toHaveLength(11)
   expect((await ask(env, `/api/laundry/rooms/${STOKE}?skip=cache`, { headers })).ok).toBe(true)
   expect((await ask(env, "/api/laundry/rooms/loc_000000", { headers })).status).toBe(404)
@@ -225,9 +228,11 @@ test("every room's counts come from the collector's records alone, shared for 5 
     await round(env, at)
   const requests: Request[] = []
   vendor(503, requests)
-  vi.stubGlobal("caches", { default: cache() })
+  const edge = cache()
+  vi.stubGlobal("caches", { default: edge })
   const response = await ask(env, "/api/laundry/rooms")
-  expect(response.headers.get("cache-control")).toBe("public, max-age=0, s-maxage=300")
+  expect(edge.entries.get("https://notunh.app/api/laundry/rooms")?.headers.get("cache-control")).toBe("public, s-maxage=300")
+  expect(response.headers.get("cache-control")).toBe("no-store")
   const { rooms } = await response.json<Summaries>()
   expect(Object.keys(rooms)).toHaveLength(ROOMS.length)
   expect(rooms[STOKE]).toMatchObject({ washer: { total: 6 }, dryer: { total: 5 } })

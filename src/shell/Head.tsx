@@ -1,8 +1,9 @@
 /** @jsxImportSource bruh/server */
 
 import { SURFACE } from "./theme.mts"
-import { AUTHOR, IMAGE, NAME, PAGES, SITE, type Path, imageOf, scriptJson } from "./pages.mts"
+import { AUTHOR, IMAGE, NAME, PAGES, SITE, type Path, imageOf } from "./pages.mts"
 import { structuredDataOf } from "./structured.mts"
+import { StructuredData } from "./served.tsx"
 
 // When this build was made, the same for every page of it. It orders releases, so a copy of a page from an edge not
 // yet caught up can be told from a newer one (manifest.mts' isOlder)
@@ -74,7 +75,7 @@ export const Head = ({ path, script, data = {} }: {
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={image} />
     <meta name="twitter:image:alt" content={alt} />
-    <script type="application/ld+json">{scriptJson(structuredDataOf(path))}</script>
+    <StructuredData data={structuredDataOf(path)} />
 
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />

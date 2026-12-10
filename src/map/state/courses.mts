@@ -21,7 +21,9 @@ export const createCoursesState = ({ coursesIndex, prereqsIndex, now }: Pick<Map
   /** Whether anything has asked for the courses yet */
   const isAsked = r(false)
   const savedKeys = synced(SAVED, SavedFormat)
-  const { courses, hasFailed: coursesFailed } = createCourses(coursesIndex, r(() => isAsked.value || savedKeys.value.length > 0))
+  const { courses, hasFailed } = createCourses(coursesIndex, r(() => isAsked.value || savedKeys.value.length > 0))
+  /** Whether a term's file is failing to load, or the index couldn't, which leaves the empty one it falls back to */
+  const coursesFailed = r(() => hasFailed.value || coursesIndex.value.built === 0)
 
   /** Loads the live terms, if nothing has yet */
   const wantCourses = () => {
@@ -29,17 +31,24 @@ export const createCoursesState = ({ coursesIndex, prereqsIndex, now }: Pick<Map
       isAsked.value = true
   }
 
-  /** The terms still to come, as the index lists them, and once wanted, loaded */
+  /**
+   * The terms still to come, as the index lists them, and once wanted, loaded: by a page, or as soon as a section of
+   * one is saved, so it's listed with the rest
+   */
   const laterAsked = r(false)
-  const later = createLaterTerms(coursesIndex, laterAsked)
   const laterListed = r(() => laterTerms(coursesIndex.value, dayStart(today.value)))
+  const isLaterSaved = r(() => savedKeys.value.some(key => laterListed.value.some(term => term.code === parseKey(key)?.term)))
+  const later = createLaterTerms(coursesIndex, r(() => laterAsked.value || isLaterSaved.value))
   const wantLater = () => {
     if (!laterAsked.peek())
       laterAsked.value = true
   }
 
-  /** The sections saved here among the live terms, each class once: a term past its end has dropped out */
-  const saved = r((): Found[] => courses.value ? savedIn(savedKeys.value, courses.value.terms) : [])
+  /**
+   * The sections saved here among the terms not over, each class once, a term yet to begin among them as the calendar
+   * feed has it: a term past its end has dropped out
+   */
+  const saved = r((): Found[] => courses.value ? savedIn(savedKeys.value, [...courses.value.terms, ...isLaterSaved.value ? later.value ?? [] : []]) : [])
   const save = (found: Found) =>
     void savedKeys.edit(keys => withSaved(keys, found))
   const unsave = (found: Found) =>
@@ -79,7 +88,7 @@ export const createCoursesState = ({ coursesIndex, prereqsIndex, now }: Pick<Map
 
   /** The list of programs, once a page has wanted it, and each program's file by its own, loaded once and kept */
   const programsAsked = r(false)
-  const programs = createPrograms(prereqsIndex, programsAsked)
+  const { value: programs, hasFailed: programsFailed } = createPrograms(prereqsIndex, programsAsked)
   const wantPrograms = () => {
     wantPrereqs()
     if (!programsAsked.peek())
@@ -87,12 +96,12 @@ export const createCoursesState = ({ coursesIndex, prereqsIndex, now }: Pick<Map
   }
   // Each as long as the courses' state, whichever view asked first
   const scope = getScope()
-  const programFiles = new Map<string, Read<Program | undefined>>()
+  const programFiles = new Map<string, { value: Read<Program | undefined>, hasFailed: Read<boolean> }>()
   const programIn = (file: string) => {
     if (!programFiles.has(file))
       programFiles.set(file, runIn(scope, () => createProgram(file)))
     return programFiles.get(file)!
   }
 
-  return { courses, coursesFailed, wantCourses, later, laterTerms: laterListed, wantLater, savedKeys, saved, save, unsave, classes, resolveClass, prereqs, wantPrereqs, programs, wantPrograms, programIn }
+  return { courses, coursesFailed, wantCourses, later, laterTerms: laterListed, wantLater, savedKeys, saved, save, unsave, classes, resolveClass, prereqs, wantPrereqs, programs, programsFailed, wantPrograms, programIn }
 }

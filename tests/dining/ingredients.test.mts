@@ -51,3 +51,31 @@ test("real label shapes", () => {
     ["Yogurt", ["milk", ["cultures", ["L. bulgaricus", "S. thermophilus"]]]]
   ])
 })
+
+/** Whether a name in a tree, or anything it's listed under, says "may contain" */
+const saysMayContain = (ingredients: Ingredient[], wanted: string, isUnder = false): boolean =>
+  ingredients.some(ingredient => {
+    const [name, parts] = typeof ingredient === "string" ? [ingredient, []] : ingredient
+    const says = isUnder || /may contain/i.test(name)
+    return name.includes(wanted) && says || saysMayContain(parts, wanted, says)
+  })
+
+// Allergens as a label's "may contain" list names them, none a word of the ingredients above
+const allergen = fc.constantFrom("peanut", "tree nut", "sesame", "shellfish", "egg", "milk")
+
+test("[DINE-08] every item of a label's \"may contain\" list is kept as something it may contain, not only the first", () =>
+  fc.assert(fc.property(
+    fc.array(name, { minLength: 1, maxLength: 3 }),
+    fc.uniqueArray(allergen, { minLength: 2, maxLength: 4 }),
+    fc.constantFrom("may contain", "May contain", "May Contain"),
+    fc.boolean(),
+    (names, allergens, lead, hasAnd) => {
+      const last = allergens.at(-1)!
+      const parsed = parseIngredients(`${names.join(", ")}, ${lead} ${[...allergens.slice(0, -1), hasAnd ? `and ${last}` : last].join(", ")}`)
+      // The first says so today, as it follows the words
+      expect(saysMayContain(parsed, allergens[0])).toBe(true)
+      for (const each of allergens)
+        expect(saysMayContain(parsed, each), each).toBe(true)
+    }
+  ))
+)

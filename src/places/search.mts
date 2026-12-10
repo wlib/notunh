@@ -28,13 +28,47 @@ export type Place = {
 /** What a search ranks matches by beyond how well they match: how near `near` they are, and how often they've been chosen */
 export type Ranking = { near?: Point, uses?: (place: Place) => number }
 
-/** Text as a search compares it: Greek letters spelled out, as "ΣΦΕ" is "Sigma Phi Epsilon", and without accents */
+/**
+ * Text as a search compares it, as it's said: Greek letters spelled out, as "ΣΦΕ" is "Sigma Phi Epsilon", "&" as
+ * "and", and without accents or apostrophes, so "womens" is "Women's"
+ */
 const searchable = (text: string) =>
-  latinize(spellGreek(text))
+  latinize(spellGreek(text)).replaceAll("&", " and ").replace(/['’]/g, "").replace(/\s+/g, " ").trim()
 
 /** Text as an exact match compares it: case, spaces and punctuation aside, so "t hall", "T-Hall" and "THall" are one */
 const keyOf = (text: string) =>
   searchable(text).toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")
+
+/**
+ * Text as its words are said, lowercased, punctuation between words a space and within one nothing: "T-Hall" as "t
+ * hall" and "thall" alike
+ */
+const saidOf = (text: string) =>
+  [" ", ""].map(within => searchable(text).toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, within).replace(/\s+/g, " ").trim())
+
+/**
+ * Whether what's typed is a name as said, or, unless `exactly`, its first words: "b lot" names "B Lot", and "cs 518"
+ * names "CS 518 (01)" by its start
+ */
+export const isNamedBy = (name: string, typed: string, exactly = false) => {
+  const said = saidOf(name)
+  return saidOf(typed).some(start => start !== "" && said.some(said => said === start || !exactly && said.startsWith(`${start} `)))
+}
+
+// A key typed this long or longer finds one a letter off, as "mubb" finds "MUB", where shorter would find too much
+const NEAR_KEY = 4
+
+/** Whether two keys are one letter apart: one dropped, added, changed, or two beside each other swapped */
+const isOneOff = (a: string, b: string) => {
+  if (Math.abs(a.length - b.length) > 1 || a === b)
+    return false
+  let i = 0
+  while (a[i] === b[i])
+    i++
+  return a.length === b.length
+    ? a.slice(i + 1) === b.slice(i + 1) || a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2)
+    : (a.length > b.length ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1))
+}
 
 /**
  * Searches things by their names, each by any of its own, the first its own name and the rest what else it's called:
@@ -54,7 +88,15 @@ export const createNameSearch = (namesOf: readonly (readonly string[])[]) => {
     const needle = searchable(query.trim())
     if (!needle)
       return []
-    const found = new Map<number, { isExact: boolean, byName: boolean }>([...byKey.get(keyOf(needle)) ?? []].map(([index, byName]) => [index, { isExact: true, byName }]))
+    const key = keyOf(needle)
+    const found = new Map<number, { isExact: boolean, byName: boolean }>([...byKey.get(key) ?? []].map(([index, byName]) => [index, { isExact: true, byName }]))
+    // Then those a letter off what's typed, which the fuzzy search misses in a name as short as "MUB"
+    if (key.length >= NEAR_KEY)
+      for (const [other, indexes] of byKey)
+        if (isOneOff(key, other))
+          for (const index of indexes.keys())
+            if (!found.has(index))
+              found.set(index, { isExact: false, byName: false })
     for (const { index: row } of fuzzySearch(names, needle))
       if (!found.has(rows[row].index))
         found.set(rows[row].index, { isExact: false, byName: false })
@@ -62,19 +104,28 @@ export const createNameSearch = (namesOf: readonly (readonly string[])[]) => {
   }
 }
 
+/** Of some things, those found by what's typed, by any of their names, best first, as `createNameSearch` finds them */
+export const findByName = <T,>(things: readonly T[], namesOf: (thing: T) => readonly string[], typed: string) =>
+  createNameSearch(things.map(namesOf))(typed).map(({ index }) => things[index])
+
 /**
- * Searches some places, each name once, and each by its aliases, by its name. Of the places sharing a name, the one
- * nearest `near` is kept, so a chain's branch in town is found rather than its branch in the next
+ * Searches some places, each name once, as it's said, and each by its aliases, by its name. Of the places sharing a
+ * name, the one nearest `near` is kept, so a chain's branch in town is found rather than its branch in the next; and a
+ * name written another way, as "Parking and Transit Center" is "Parking & Transit Center", is one name, the other
+ * written ways the kept place's aliases
  */
 export const createPlaceSearch = (places: readonly Place[], near: Point, aliases: ReadonlyMap<string, readonly string[]> = new Map()) => {
-  const byName = new Map<string, Place>()
+  const byKey = new Map<string, { place: Place, names: Set<string> }>()
   for (const place of places) {
-    const kept = byName.get(place.name)
-    if (!kept || distance(place, near) < distance(kept, near))
-      byName.set(place.name, place)
+    const key = keyOf(place.name)
+    const kept = byKey.get(key)
+    const names = (kept?.names ?? new Set()).add(place.name)
+    for (const alias of aliases.get(place.name) ?? [])
+      names.add(alias)
+    byKey.set(key, { place: !kept || distance(place, near) < distance(kept.place, near) ? place : kept.place, names })
   }
-  const unique = [...byName.values()]
-  const search = createNameSearch(unique.map(({ name }) => [name, ...aliases.get(name) ?? []]))
+  const unique = [...byKey.values()].map(({ place }) => place)
+  const search = createNameSearch([...byKey.values()].map(({ place, names }) => [place.name, ...[...names].filter(name => name !== place.name)]))
 
   /**
    * The places a search finds, best first, and those named exactly as searched before all, by name before by an

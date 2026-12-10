@@ -6,13 +6,14 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import { type Page, urlOf } from "./link.mts"
 import { againstOf, scoreOf } from "./sports.mts"
-import { plain, areaPreview, coursePreview, eventPreview, meetingWhen, parkingPreview, personPreview, placePreview, programPreview, programsPreview, roomPreview, roomsOf, sectionPreview, spacePreview, stopPreview, weeklyOf, whenOf } from "../social/preview.mts"
+import { plain, areaPreview, coursePreview, eventPreview, meetingWhen, parkingPreview, personPreview, placePreview, programPreview, programsPreview, roomPreview, roomsOf, sectionPreview, stopPreview, weeklyOf, whenOf } from "../social/preview.mts"
 import { type Event, type Pin, EventsData, calendarOf, eventById, gazetteerPlaceOf, whereOf } from "../social/event.mts"
 import { type GazetteerPlace, Gazetteer } from "../places/gazetteer.mts"
 import { Places } from "../places/buildings.mts"
 import { chapterNamed } from "../places/chapters.mts"
 import { type Profile, Profiles, eraParts, profileNamed, ratingText, statusText } from "../places/profiles.mts"
 import { type Term, type TermEntry, CoursesIndex, KINDS, TermFile, activeTerms, codeOf, courseOf, termOf } from "../courses/course.mts"
+import type { Calendar } from "../courses/calendar.mts"
 import { createPeople } from "../courses/people.mts"
 import { roomKey } from "../courses/rooms.mts"
 import { RoomsData } from "../courses/bookings.mts"
@@ -20,7 +21,7 @@ import { spaceFor } from "../courses/spaces.mts"
 import { PrereqsIndex } from "../programs/prereqs.mts"
 import { Program, Programs } from "../programs/program.mts"
 import { ParkingData } from "../parking/sources.mts"
-import { FeedData, scheduledFrom } from "../transit/feed.mts"
+import { FeedData, scheduledFrom, withIndexes } from "../transit/feed.mts"
 import { pathOf, roomAtSlug } from "../laundry/rooms.mts"
 import { HOUR, clockOf, localDay } from "../shared/time.mts"
 import type { Part, Summary } from "../shell/served.tsx"
@@ -40,12 +41,6 @@ export const OF_SOMETHING: readonly Page["kind"][] = ["event", "place", "section
 /** The kinds whose pages are kept out of search: instructors, who are people */
 export const UNLISTED: readonly Page["kind"][] = ["person"]
 
-/** What a page's title adds to say it's of UNH, by its kind, unless the title says so already */
-export const CONTEXTS: Partial<Record<Page["kind"], string>> = {
-  event: "UNH event", place: "UNH map", section: "UNH class", course: "UNH course", person: "UNH", room: "UNH classroom",
-  program: "UNH catalog", parking: "UNH parking", area: "UNH parking", stop: "UNH bus stop"
-}
-
 /** How far ahead a stop's body lists the timetable's buses, and how many of each route it says */
 const SCHEDULE_HOURS = 4
 const TIMES_SHOWN = 4
@@ -54,14 +49,18 @@ const TIMES_SHOWN = 4
 const ON_SHOWN = 10
 
 /** The terms whose files are worth reading, with their sections */
-export const termsOf = async (site: Site, which: (entries: readonly TermEntry[]) => readonly TermEntry[]) => {
+export const termsOf = async (site: Site, which: (entries: readonly TermEntry[], calendar: Calendar) => readonly TermEntry[]) => {
   const index = await site.named("courses", CoursesIndex)
-  return Promise.all(which(index.terms).map(async entry => termOf(index, entry, await site.file(entry.file, TermFile))))
+  return Promise.all(which(index.terms, index.calendar).map(async entry => termOf(index, entry, await site.file(entry.file, TermFile))))
 }
 
 /** The terms not over by an instant, which have pages worth finding */
 export const notOver = (now: number) =>
   (entries: readonly TermEntry[]) => entries.filter(({ to }) => to >= localDay(now))
+
+/** The terms live at an instant, as a page loads them (activeTerms) */
+export const live = (now: number) =>
+  (entries: readonly TermEntry[], calendar: Calendar) => activeTerms(entries, now, calendar)
 
 const sectionUrl = (term: Pick<Term, "code">, crn: string) =>
   urlOf({ kind: "section", term: term.code, crn })
@@ -110,7 +109,7 @@ const profileParts = (profile: Profile, ranked: number): Part[] => [
 
 const placeResolved = async (site: Site, name: string, now: number): Promise<Resolved | undefined> => {
   const [{ places }, { events }, { buildings }, terms, profiles] = await Promise.all([
-    site.named("gazetteer", Gazetteer), site.named("events", EventsData), site.named("places", Places), termsOf(site, entries => activeTerms(entries, now)), site.named("profiles", Profiles)
+    site.named("gazetteer", Gazetteer), site.named("events", EventsData), site.named("places", Places), termsOf(site, live(now)), site.named("profiles", Profiles)
   ])
   const place = gazetteerPlaceOf(places, name)
   if (!place)
@@ -148,7 +147,7 @@ const placeResolved = async (site: Site, name: string, now: number): Promise<Res
 }
 
 const stopResolved = async (site: Site, id: string, now: number): Promise<Resolved | undefined> => {
-  const feed = await site.named("gtfs", FeedData)
+  const feed = withIndexes(await site.named("gtfs", FeedData))
   const preview = stopPreview(feed, id)
   if (!preview)
     return
@@ -213,29 +212,22 @@ export const resolve = async (site: Site, page: Page, now: number): Promise<Reso
     }
     case "person": {
       // Only for the link's own preview: an instructor's page is kept out of search, so its body says nothing more
-      const person = createPeople(await termsOf(site, entries => activeTerms(entries, now))).find(({ id }) => id === page.id)
+      const person = createPeople(await termsOf(site, live(now))).find(({ id }) => id === page.id)
       return person && { preview: personPreview(person), parts: [] }
     }
     case "room": {
-      const terms = await termsOf(site, entries => activeTerms(entries, now))
+      const [terms, { spaces }] = await Promise.all([termsOf(site, live(now)), site.named("rooms", RoomsData)])
       const isRoom = (where: string) => roomKey(where) === roomKey(page.where)
-      const preview = roomPreview(page.where, terms, isRoom)
-      if (!preview) {
-        // A room with no classes, but one anyone can book, like a study room or a court
-        const space = spaceFor((await site.named("rooms", RoomsData)).spaces, page.where)
-        return space && { preview: spacePreview(space), parts: [] }
-      }
-      return {
-        preview,
-        parts: [{
-          heading: "Classes here",
-          items:   terms.flatMap(term => term.sections.flatMap(section => section.meetings.filter(meeting => isRoom(meeting.where)).map(meeting => ({
-            text:   `${codeOf(section)} ${section.title}`,
-            href:   sectionUrl(term, section.crn),
-            detail: `${meetingWhen(meeting)}, ${term.name}`
-          }))))
-        }]
-      }
+      // A space anyone can book, like a study room or a court, by its own name, as the page finds it first, classes or none
+      const preview = roomPreview(page.where, terms, isRoom, spaceFor(spaces, page.where))
+      if (!preview)
+        return
+      const classes = terms.flatMap(term => term.sections.flatMap(section => section.meetings.filter(meeting => isRoom(meeting.where)).map(meeting => ({
+        text:   `${codeOf(section)} ${section.title}`,
+        href:   sectionUrl(term, section.crn),
+        detail: `${meetingWhen(meeting)}, ${term.name}`
+      }))))
+      return { preview, parts: classes.length ? [{ heading: "Classes here", items: classes }] : [] }
     }
     case "program": {
       const index = await site.named("prereqs", PrereqsIndex)

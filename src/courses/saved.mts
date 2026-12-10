@@ -7,7 +7,7 @@
 
 import type { Calendar } from "./calendar.mts"
 import { LETTERS } from "./calendar.mts"
-import { type CourseEvent, type Meeting, type Section, type Term, byStart, occurrences, standing } from "./course.mts"
+import { type CourseEvent, type Meeting, type Section, type Term, byStart, meetingSpan, occurrences, standing } from "./course.mts"
 import type { Found } from "./search.mts"
 import { type Visit, visitOf } from "../shared/visit.mts"
 import { type Day, addDays, localDay, weekday } from "../shared/time.mts"
@@ -93,18 +93,14 @@ export const weekOf = (found: readonly Found[], calendar: Calendar, day: Day) =>
   return Array.from({ length: 7 }, (_, i) => addDays(monday, i)).map(day => ({ day, classes: datedOn(found, calendar, day) }))
 }
 
-/** The next of some sections' classes to start after an instant, looking up to `days` ahead, or none */
-export const nextOf = (found: readonly Found[], calendar: Calendar, now: number, days = 21): Dated | undefined =>
+/** The next of some sections' classes to start after an instant, however far off, or none */
+export const nextOf = (found: readonly Found[], calendar: Calendar, now: number): Dated | undefined =>
   found
     .flatMap(({ term, section }) => {
-      const { next } = standing(term, section, calendar, now, days)
+      const { next } = standing(term, section, calendar, now)
       return next ? [{ event: next, term, section }] : []
     })
     .sort((a, b) => byStart(a.event, b.event))[0]
-
-/** The last day a section meets, which a meeting may run past the section's own dates to */
-const lastDay = (section: Section) =>
-  section.meetings.reduce((last, { to }) => to > last ? to : last, section.to)
 
 /**
  * The courses as a class reminder's queue resolves them: by a section's key, its meetings still to come as of an
@@ -117,7 +113,7 @@ export const resolverOf = (terms: readonly Term[], calendar: Calendar, now: () =
     return []
   const at = now()
   const visits: Visit[] = []
-  for (let day = localDay(at), last = lastDay(found.section); day <= last; day = addDays(day, 1))
+  for (let day = localDay(at), last = meetingSpan(found.section).to; day <= last; day = addDays(day, 1))
     for (const event of occurrences(found.term, found.section, calendar, day))
       if (event.start > at && event.place)
         visits.push(visitOf(event)!)
@@ -132,16 +128,32 @@ const indexOf = (letter: string) =>
 export const daysOf = (days: string) =>
   [...days].map(indexOf).filter(day => day >= 0)
 
+/** Whether a meeting is held on one day alone, as the registrar lists an exam's slot, rather than weekly */
+export const isOneOff = ({ from, to }: Pick<Meeting, "from" | "to">) =>
+  from === to
+
 /**
- * A section's weekly meetings, as its Weekly lines say them: those with days, each pattern once whatever its dates,
- * in the order of the week, so CS 518's Tuesday and Thursday in N343 is one line and its Friday in N113 another
+ * Whether a meeting is its section's exam slot: one day alone within its term's finals, as the registrar lists an
+ * exam. A day alone outside them, as a J-Term class's is, is a class
+ */
+export const isExamSlot = (meeting: Pick<Meeting, "from" | "to">, finals: readonly [Day, Day] | undefined) =>
+  isOneOff(meeting) && finals !== undefined && finals[0] <= meeting.from && meeting.from <= finals[1]
+
+/**
+ * A section's weekly meetings, as its Weekly lines say them: those with days that run for more than a day, each
+ * pattern once whatever its dates, in the order of the week, so CS 518's Tuesday and Thursday in N343 is one line and
+ * its Friday in N113 another. A meeting of one day, as an exam's slot is, is one of its one-offs (oneOffsOf) instead
  */
 export const patternsOf = (section: Section): Meeting[] => {
   const patterns = new Map<string, Meeting>()
   for (const meeting of section.meetings) {
     const key = `${meeting.days} ${meeting.start} ${meeting.end} ${meeting.where}`
-    if (meeting.days && !patterns.has(key))
+    if (meeting.days && !isOneOff(meeting) && !patterns.has(key))
       patterns.set(key, meeting)
   }
   return [...patterns.values()].sort((a, b) => indexOf(a.days[0]) - indexOf(b.days[0]) || a.start - b.start)
 }
+
+/** A section's meetings of one day, as an exam's slot is, each on its own date, soonest first */
+export const oneOffsOf = (section: Section): Meeting[] =>
+  section.meetings.filter(meeting => meeting.days && isOneOff(meeting)).sort((a, b) => a.from.localeCompare(b.from) || a.start - b.start)

@@ -8,15 +8,15 @@
 // "Meeting · Theta Chi") unless this device's UNH email is verified, as a title may name someone. A room 25Live
 // doesn't book is the registrar's alone: its classes, which never make it free
 
-import { type Read, r } from "bruh/reactive"
+import { type Read, r, watch } from "bruh/reactive"
 import type { Page } from "../link.mts"
 import { state } from "../state/map.mts"
 import { ASK_AHEAD, type Booking, type Space, type Standing, bookingsOf, fetchedOf, kindOf, reserveUrl } from "../../courses/bookings.mts"
-import { type FoundSpace, asksRooms, parseAsked, spaceFor } from "../../courses/spaces.mts"
+import { type FoundSpace, asksRooms, spaceFor } from "../../courses/spaces.mts"
 import { CAMPUS_REC, SCHEDULE } from "../../courses/rec.mts"
 import { courseOf } from "../../courses/course.mts"
 import type { Courses } from "../../courses/browser/terms.mts"
-import { type Scheduled, roomKey } from "../../courses/rooms.mts"
+import { type Scheduled, coursesOf, roomKey } from "../../courses/rooms.mts"
 import { type Day, addDays, clockOf, localDay } from "../../shared/time.mts"
 import { ClockTime, Counted, List } from "../../shell/intl.tsx"
 import { capture } from "../../shell/usage.tsx"
@@ -61,12 +61,13 @@ const BookingRow = ({ booking }: { booking: Booking }) => {
 }
 
 /** A class's row, as the registrar schedules it there */
-const ClassRow = ({ scheduled: { term, section, event, also } }: { scheduled: Scheduled }) => {
+const ClassRow = ({ scheduled }: { scheduled: Scheduled }) => {
+  const { term, section, event } = scheduled
   const at = nowMs()
   return (
     <Row
       time={<Span {...event} />}
-      what={<List type="unit" items={[section, ...also].map(courseOf)} />}
+      what={<List type="unit" items={coursesOf(scheduled)} />}
       sub={section.title}
       standing={event.end <= at ? "ended" : event.start <= at ? "now" : undefined}
       onclick={() => state.go(sectionPage(term, section))}
@@ -141,7 +142,7 @@ const ClassroomView = ({ courses, where }: { courses: Courses, where: string }) 
         {place && <button type="button" class="button primary" onclick={() => directions(placeNamed(place), named)}>Directions</button>}
         <button type="button" class="button" onclick={() => share(named)}>Share</button>
       </div>
-      <h3 class="eyebrow">Today</h3>
+      <h2 class="eyebrow">Today</h2>
       {() => {
         const today = courses.schedule.on({ room: named }, localDay(nowMs()))
         return today.length
@@ -156,7 +157,7 @@ const ClassroomView = ({ courses, where }: { courses: Courses, where: string }) 
 /** A room's page: a space, at once from what's known, else the registrar's room, once the courses load */
 export const RoomView = ({ where }: { where: string }) => {
   const space = spaceFor(state.spaces.peek(), where)
-  return space ? <SpaceView space={space} where={where} /> : withCourses(courses => <ClassroomView courses={courses} where={where} />)
+  return space ? <SpaceView space={space} where={where} /> : withCourses(where, courses => <ClassroomView courses={courses} where={where} />)
 }
 
 /** A space's row, which opens its page: how it stands, its name, or its room alone on its place's page, and what it is */
@@ -169,11 +170,15 @@ const SpaceRow = ({ found: { space, standing }, what = space.where }: { found: F
     onclick={() => state.go({ kind: "room", where: space.where })}
   />
 
-/** Asks the Worker about the day a search asks rooms of, so what it finds is current: today, or the day of a time typed */
+/**
+ * Asks the Worker about the day a search asks rooms of, or finds any for, so what it finds is current: today, or the
+ * day of a time typed
+ */
 export const wantRoomsFor = (text: string) => {
-  const asked = parseAsked(text, Date.now())
-  if (asksRooms(asked))
-    state.wantRooms(localDay(asked.freeAt ?? Date.now()))
+  const at = Date.now()
+  const { asked, matched } = state.searchSpaces.peek()(text, at, state.roomStanding)
+  if (asksRooms(asked) || matched > 0)
+    state.wantRooms(localDay(asked.freeAt ?? at))
 }
 
 /** The heading of search's rooms: free at the time asked, else to book. A heading is text, not elements, so its time is formatted here */
@@ -204,6 +209,11 @@ const SHOWN = 4
  */
 export const SpacesHere = ({ name }: { name: string }) => {
   const all = r(false)
+  // Today's bookings asked of the Worker once the place has spaces, so none is said to be free while it's booked
+  watch([state.spaces], () => {
+    if (state.spaces.value.some(space => space.place === name))
+      state.wantRooms(localDay(nowMs()))
+  })
   return () => {
     const here = state.spaces.value.filter(space => space.place === name)
     if (!here.length)
@@ -214,13 +224,13 @@ export const SpacesHere = ({ name }: { name: string }) => {
     const source = sourceOf(found[0].space)
     if (found.length === 1 && found[0].space.room === "")
       return <>
-        <h3 class="eyebrow">{source}</h3>
+        <h2 class="eyebrow">{source}</h2>
         <ul class="rows"><SpaceRow found={found[0]} what="Today's schedule" /></ul>
       </>
     const free = found.filter(({ standing }) => standing.isFree).length
     return (
       <>
-        <h3 class="eyebrow">{source === "25Live" ? "Rooms to book" : source} · {free ? `${free} free now` : "none free now"}</h3>
+        <h2 class="eyebrow">{source === "25Live" ? "Rooms to book" : source} · {free ? `${free} free now` : "none free now"}</h2>
         <ul class="rows">{(all.value ? found : found.slice(0, SHOWN)).map(found => <SpaceRow found={found} what={found.space.room} />)}</ul>
         {found.length > SHOWN && !all.value && <button type="button" class="more" onclick={() => all.value = true}>All {found.length} ›</button>}
       </>

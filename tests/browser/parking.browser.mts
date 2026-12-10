@@ -5,19 +5,16 @@
 // parking before anything Photon finds further off. Dates come from today, the winter's from the coming January.
 // Screenshots go to NOTUNH_SHOTS when it's set
 
-import { test as base, expect, devices, type Page } from "@playwright/test"
-import { type Fixture, open as openPage, shoot, startFixture, synced } from "./fixture.mts"
+import { expect, devices, type Page } from "@playwright/test"
+import { open as openPage, shoot, synced } from "./fixture.mts"
+import { test as harness } from "./support/contexts.mts"
 import { emptyIndex } from "../../src/courses/course.mts"
 import { fieldOf, segmentOf } from "../../src/map/link.mts"
 import { type Day, addDays, atClock, localDay, weekday } from "../../src/shared/time.mts"
 
-const test = base.extend<{ fixture: Fixture }>({
-  fixture: async ({}, use) => {
-    const fixture = await startFixture(process.env.NOTUNH_DIST!)
-    await use(fixture)
-    await fixture.close()
-  }
-})
+// A phone whose storage is kept across loads, as a throwaway WebKit context's isn't, since a page here writes your
+// things as it loads and the next reads them
+const test = harness.extend({ context: async ({ persistentContext }, use) => use(persistentContext) })
 
 const { defaultBrowserType, ...phone } = devices["iPhone 13"]
 test.use({ ...phone, proxy: { server: "http://127.0.0.1:9", bypass: "127.0.0.1" }, timezoneId: "America/New_York", serviceWorkers: "block" })
@@ -58,7 +55,7 @@ test("B Lot from 6:30 to 8:30 on a weekday says a permit is required from 7 AM, 
   await expect(view.locator(".verdict")).toContainText(/permit required from 7 AM/i)
   await expect(view.locator(".verdict")).toContainText("open from 6 PM")
   await expect(view.locator(".line").first()).toContainText("faculty/staff permit")
-  await expect(view.getByText("Zone 98714 ›")).toBeVisible()
+  await expect(view.getByRole("button", { name: / · Zone 98714 ›$/ })).toBeVisible()
   await shoot(page, "parking-area")
 
   // The sheet for a class at Kingsbury: what's asked in a line, the best few areas, each in words with whether it fits
@@ -117,6 +114,8 @@ test("the permit chosen in the sheet's fields changes a verdict, and is kept on 
   await asked.click()
   await expect(view.getByLabel("Permit", { exact: true })).toHaveValue("faculty")
   await view.getByLabel("Permit", { exact: true }).selectOption("")
+  // Kept before the page is left, as the choice above was
+  await expect.poll(() => synced(page, "parking-permit")).toBeNull()
   await page.goto(fixture.origin + `/map/area/B${stayOn(tuesday, "06:30", "08:30")}`)
   await expect(view.locator(".view-when")).toHaveText("Doesn't fit")
 })
@@ -130,8 +129,13 @@ test("on a winter night, B Lot isn't said to fit or not, it links to UNH's rules
   await expect(view.getByText("ban may apply, 12 – 7 AM")).toBeVisible()
   await shoot(page, "parking-winter")
 
-  // Kept as a browser kept it before its things were one document, which the next page makes its document of
-  await page.evaluate(() => localStorage.setItem("parking-permit", JSON.stringify({ resident: "E" })))
+  // Kept as a browser kept it before its things were one document, which the next page makes its document of: so the
+  // document the pages above made is taken away, with no page of the app open to write it back
+  await page.goto(`${fixture.origin}/icon.svg`)
+  await page.evaluate(async () => {
+    await (await caches.open("reminders-v1")).delete("/prefs.json")
+    localStorage.setItem("parking-permit", JSON.stringify({ resident: "E" }))
+  })
   await page.goto(fixture.origin + `/map/area/E${stayOn(january, "00:30", "05:30")}`)
   await expect(view.locator(".view-when")).toHaveText("Fits")
   await expect(view.getByText("permit holders stay all night")).toBeVisible()

@@ -38,10 +38,11 @@ export const isSaved = (saves: Saves, event: Pick<Event, "id" | "also">) =>
 export const isFollowed = (saves: Saves, key: string) =>
   saves.follows.includes(key)
 
+/** Whether an event is one you're going to, or a pin of yours, which you host, as the Worker told this device */
 export const isGoing = (event: Event | Pin) =>
-  "isGoing" in event && event.isGoing === true
+  "isGoing" in event && (event.isGoing === true || event.yours === true)
 
-/** Whether an event is yours: saved, a session of an activity followed, or one you're going to */
+/** Whether an event is yours: saved, a session of an activity followed, or one you're going to or host */
 export const isYours = (saves: Saves, event: Event | Pin) =>
   isSaved(saves, event) || isFollowed(saves, seriesOf(event)?.key ?? "") || isGoing(event)
 

@@ -272,14 +272,39 @@ export const walkFrom = (area: Area, to: Point, walks?: Pick<Walks, "between">):
 
 const RANK = { yes: 0, unknown: 1, no: 2 }
 
+/** How much further an area that costs nothing may be than one that charges and still rank ahead of it: a few minutes' walk */
+export const PAID_WALK = 300
+
+/** How many areas a sheet ranks for a stay: the best few, as the rest are further or don't fit */
+export const TOP = 5
+
+/** How far an option is, as ranking weighs it: its walk, and a few minutes more where the stay costs money */
+export const reachOf = (option: Pick<Option, "walk" | "cost">) =>
+  (option.walk?.meters ?? 0) + (option.cost > 0 ? PAID_WALK : 0)
+
 /**
  * Areas for a stay and a person, best first: by whether the stay fits (yes, unknown, no), then by the walk to the
- * destination if one is given, then by what it costs. Ranked, not chosen: the person picks
+ * destination if one is given, one that charges taken as PAID_WALK further, then by what it costs. Ranked, not
+ * chosen: the person picks
  */
 export const options = (areas: readonly Area[], who: Who, stay: Stay, holidays: readonly Day[], near?: { to: Point, walks?: Pick<Walks, "between"> }): Option[] =>
   areas
     .map(area => ({ area, ...fits(area, who, stay, holidays), walk: near && walkFrom(area, near.to, near.walks) }))
-    .sort((a, b) => RANK[a.fits] - RANK[b.fits] || (a.walk && b.walk ? a.walk.meters - b.walk.meters : 0) || a.cost - b.cost)
+    .sort((a, b) => RANK[a.fits] - RANK[b.fits] || (a.walk && b.walk ? reachOf(a) - reachOf(b) : 0) || a.cost - b.cost)
+
+/**
+ * The few of the areas ranked that a sheet shows: the first TOP; the nearest a permit is good for where the stay fits
+ * it and none shown is, as a permit holder's own lot is free and theirs however far; and the nearest that doesn't
+ * fit where it's nearer than some shown, so the lot a driver would try first says why not
+ */
+export const shortlist = (ranked: readonly Option[], permit?: Permit): Option[] => {
+  const [shown, rest] = [ranked.slice(0, TOP), ranked.slice(TOP)]
+  const isOwn = (option: Option) => option.fits === "yes" && holds(option.area, permit)
+  const own = shown.some(isOwn) ? undefined : rest.find(isOwn)
+  const furthest = Math.max(...shown.map(option => option.walk?.meters ?? 0))
+  const nearer = rest.filter(option => option.fits === "no" && option.walk && option.walk.meters < furthest).sort((a, b) => a.walk!.meters - b.walk!.meters)[0]
+  return [...shown, ...own ? [own] : [], ...nearer ? [nearer] : []]
+}
 
 /**
  * ParkMobile, where a zone's number is entered to pay: its web app's front page, as the zone links it has aren't

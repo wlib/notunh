@@ -115,7 +115,7 @@ for (const permission of ["granted", "prompt"] as const)
   })
 
 for (const answer of ["denied", "refused at the prompt"] as const)
-  test(`with your location ${answer}, directions start empty and inviting, with nothing said against it`, async ({ page, fixture }) => {
+  test(`[TRIP-15] with your location ${answer}, directions start empty and inviting, and say why once there's somewhere to go`, async ({ page, fixture }) => {
     await shareLocation(page, answer === "denied" ? "denied" : "prompt", "refuse")
     await open(page, fixture.origin, "/map/directions")
     const from = page.getByPlaceholder("Search or tap the map")
@@ -123,6 +123,7 @@ for (const answer of ["denied", "refused at the prompt"] as const)
     await choose(page, "Where to?", "Kingsbury Hall")
     await expect(from).toHaveValue("")
     expect(await asks(page)).toBe(answer === "denied" ? 0 : 1)
-    await expect(page.locator(".notice")).toHaveCount(0)
+    await expect(page.locator(".notice")).toHaveCount(1)
+    await expect(page.locator(".notice")).toContainText("isn't allowed to see your location")
     await shoot(page, `directions-${answer === "denied" ? "denied" : "refused"}`)
   })

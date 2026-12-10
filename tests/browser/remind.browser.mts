@@ -224,7 +224,9 @@ test("the home shows today's reminder in Today at the time it pings, and the nex
   // Not under Yours, which is beyond today
   await expect(page.getByRole("list", { name: "Yours" }).getByText(/Leave for/)).toHaveCount(0)
   await shootBoth(page, "built-home")
-  await today.getByRole("button", { name: /Leave for Kingsbury Hall/ }).scrollIntoViewIfNeeded()
+  // Scrolled to as it's found, without waiting for it to hold still, as Today is made again whole while a hall serving
+  // loads its menu, which a build of the night's menus has today and the fixtures' never do
+  await today.getByRole("button", { name: /Leave for Kingsbury Hall/ }).evaluate(row => row.scrollIntoView({ block: "nearest" }))
   await shootBoth(page, "built-home-today")
   await page.locator(".panel-body").evaluate(body => body.scrollTo({ top: 0 }))
   await strip.click()

@@ -6,6 +6,7 @@ import { datedOn, isSaved, keyOf, nextOf, parseKey, patternsOf, readSaved, resol
 import { thereBy } from "../../src/shared/visit.mts"
 import { DAY, addDays, atClock, dayStart, localDay, weekday } from "../../src/shared/time.mts"
 import { calendar, fall, jterm, spring } from "./fixtures.mts"
+import { aYearAndTerm } from "./generated.mts"
 
 const terms = [fall, jterm, spring]
 const timed = fall.sections.filter(section => section.meetings.some(meeting => meeting.days && meeting.place))
@@ -83,7 +84,7 @@ test("a class reminder's queue resolves to the section's meetings still to come,
         expect(visit.arriveBy).toBeGreaterThanOrEqual(visits[i - 1].arriveBy)
     }
     // Its first is the section's next meeting at a place, as standing finds it
-    const { next } = standing(fall, section, calendar, now, 400)
+    const { next } = standing(fall, section, calendar, now)
     if (next?.place)
       expect(visits[0]?.arriveBy).toBe(next.start)
     expect(resolverOf(terms, calendar, () => now)("202610:00000")).toEqual([])
@@ -110,3 +111,24 @@ test("a section's weekly lines are each pattern with days once, in the week's or
     expect(new Set(patterns.map(({ days, start, end, where }) => `${days} ${start} ${end} ${where}`)).size).toBe(patterns.length)
   }))
 })
+
+/** A made term's section that sits an exam in finals week, which the registrar lists as a meeting of one day */
+const anExamined = aYearAndTerm().chain(([year, i]) => fc.constantFrom(...year.terms[i].sections)).filter(section => section.meetings.some(({ from, to }) => from === to))
+
+test("[CRS-06] a meeting of one day, as an exam's slot is, is never one of a section's weekly lines", () =>
+  fc.assert(fc.property(anExamined, section => {
+    const patterns = patternsOf(section)
+    // Its weekly meetings are all there, as they are today
+    for (const meeting of section.meetings.filter(({ from, to }) => from !== to))
+      expect(patterns.some(({ days, start, where }) => days === meeting.days && start === meeting.start && where === meeting.where)).toBe(true)
+    for (const { from, to } of patterns)
+      expect(from).not.toBe(to)
+  }))
+)
+
+test("[CRS-06] a section's first weekly line, which leads its row, is a meeting that runs for weeks, whatever weekday its exam is on", () =>
+  fc.assert(fc.property(anExamined, section => {
+    const [first] = patternsOf(section)
+    expect(first.from).not.toBe(first.to)
+  }))
+)

@@ -3,7 +3,7 @@ import fc from "fast-check"
 import { serviceDayStart, withIndexes, type Trip } from "../../src/transit/feed.mts"
 import type { Visit } from "../../src/transit/inference/events.mts"
 import { NO_FORECAST } from "../../src/transit/observations/predictions.mts"
-import { BOARDING, type Run, type Sighting, buildRuns, spread } from "../../src/transit/models/forecast.mts"
+import { BOARDING, type Run, type Sighting, buildRuns, runOf, spread } from "../../src/transit/models/forecast.mts"
 import { NO_PACE } from "../../src/transit/models/movement.mts"
 import { emptyModel } from "../../src/transit/models/model.mts"
 import { update } from "../../src/transit/models/fit.mts"
@@ -291,5 +291,26 @@ test("a followed bus's band is never below its chain's spread scaled by the mode
       expect(sd).toBeGreaterThan(0)
       expect(band).toBeGreaterThanOrEqual(sd * tracked!.scale(time - at - ahead, 0.7) - 1e-9)
     }
+  }))
+)
+
+test("[BUS-02] of the buses Umo tags with one trip, each one's own run is the one it's followed on", () =>
+  fc.assert(fc.property(fc.uniqueArray(fc.constantFrom("A", "B", "C", "D"), { minLength: 2, maxLength: 4 }), fc.nat(), fc.integer({ min: -1800, max: 1800 }), (vehicles, pick, around) => {
+    // Loops of one trip a half hour apart, each with its own bus on it, as chaining leaves buses bunched on one tag
+    const feed = lineFeed(vehicles.map((_, i) => ({ id: i ? `L${i}` : "T0", times: hours(10 + i / 2, 10.1 + i / 2, 10.2 + i / 2, 10.3 + i / 2) })))
+    const runs = buildRuns(feed, TODAY).filter(run => run.base === BASE).map((run, i): Run => ({ ...run, trip: { ...run.trip, id: "T0" }, vehicle: vehicles[i], isLive: true }))
+    const id = vehicles[pick % vehicles.length]
+    expect(runOf(runs, { id, tripTag: "T0" }, BASE + 36000 + around)?.vehicle).toBe(id)
+  }))
+)
+
+test("a bus with no trip tagged, or one the timetable hasn't, is on the run it's followed on that ends soonest, and one followed on none is on none", () =>
+  fc.assert(fc.property(fc.constantFrom(undefined, null, "Nowhere_T99"), fc.integer({ min: 0, max: 3600 }), (tripTag, into) => {
+    const feed = lineFeed([{ times: hours(10, 10.1, 10.2, 10.3) }, { times: hours(10.5, 10.6, 10.7, 10.8) }])
+    const runs = buildRuns(feed, TODAY).filter(run => run.base === BASE).map((run): Run => ({ ...run, vehicle: "V" }))
+    const now = BASE + 36000 + into
+    const still = runs.filter(run => run.departures.at(-1)! >= now)
+    expect(runOf(runs, { id: "V", tripTag }, now)).toBe(still[0])
+    expect(runOf(runs, { id: "W", tripTag }, now)).toBeUndefined()
   }))
 )

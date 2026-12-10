@@ -11,7 +11,7 @@ import * as v from "valibot"
 import { clockOf } from "../shared/time.mts"
 import { type Feed, routeLabel } from "../transit/feed.mts"
 import { type Itinerary, cost, wayKey } from "../routing/plan.mts"
-import { walkAllowance } from "../routing/walks.mts"
+import { walkAllowance, walkSeconds } from "../routing/walks.mts"
 import { slack } from "../transit/models/forecast.mts"
 import { type Watch, Wake } from "./watch.mts"
 import { Visit, thereBy } from "../shared/visit.mts"
@@ -19,9 +19,12 @@ import { Visit, thereBy } from "../shared/visit.mts"
 /** A place as planned from or to, and whether it was where you were, which a replan takes from where you are then */
 export const Place = v.object({ lat: v.number(), lon: v.number(), name: v.string(), isYou: v.optional(v.literal(true)) })
 
-/** A leg as kept: a walk, with s allowed for it and where it ends, or a ride, with the bus's run and stop by the timetable's ids and as the map shows them */
+/**
+ * A leg as kept: a walk, with s allowed for it, s it takes, as its minutes are said, missing from one kept before,
+ * and where it ends; or a ride, with the bus's run and stop by the timetable's ids and as the map shows them
+ */
 export const Leg = v.variant("kind", [
-  v.object({ kind: v.literal("walk"), walk: v.number(), to: v.string() }),
+  v.object({ kind: v.literal("walk"), walk: v.number(), seconds: v.optional(v.number()), to: v.string() }),
   v.object({
     kind:      v.literal("ride"),
     trip:      v.string(),
@@ -71,7 +74,8 @@ export type Target = v.InferOutput<typeof Target>
  * The visits a class reminder goes on to after the one it's for (queue.mts): the section they're of, by the id the
  * courses give it, kept on the phone alone; the next ones, soonest first; whether those reach the section's last
  * meeting, or more were left for a later top-up; s door to door as last planned, which a visit not yet planned is
- * left that long before; and epoch seconds the current visit was moved on to, before which a push is of one before
+ * left that long before; and epoch seconds by which every watch of a visit gone before was due, as of when it was
+ * set or last moved on, so a push of a watch due by then is of one before
  */
 export const Queue = v.object({ section: v.string(), next: v.array(Target), complete: v.boolean(), travel: v.number(), since: v.number() })
 export type Queue = v.InferOutput<typeof Queue>
@@ -111,6 +115,13 @@ export const walkOf = ({ legs }: Pick<Reminder, "legs">) => {
   const [first] = legs
   return first?.kind === "walk" ? first.walk : 0
 }
+
+/**
+ * Whole minutes of the walk to the first bus, or the whole way, as the page says a walk (walkMinutes): the walk itself,
+ * as its allowance is counted in the leave time alone
+ */
+export const walkMinutesOf = ({ legs: [first] }: Pick<Reminder, "legs">) =>
+  first?.kind === "walk" ? Math.max(1, Math.round((first.seconds ?? first.walk) / 60)) : 0
 
 /**
  * Seconds before its time to wake the phone: for a watch on a bus, the walk to its stop, the heads-up, and a minute
@@ -173,7 +184,7 @@ export const reminderOf = (feed: Feed, itinerary: Itinerary, id: string, now: nu
   const placeOf = ({ lat, lon, name, isYou }: v.InferOutput<typeof Place> & { isYou?: boolean }): v.InferOutput<typeof Place> => ({ lat, lon, name, ...isYou && { isYou: true as const } })
   const legs = itinerary.legs.map((leg): Leg => {
     if (leg.kind === "walk")
-      return { kind: "walk", walk: walkAllowance(leg.meters, leg.via), to: leg.to.name }
+      return { kind: "walk", walk: walkAllowance(leg.meters, leg.via), seconds: walkSeconds(leg.meters), to: leg.to.name }
     const { run, fromPosition, start } = leg
     const stop = feed.stops[run.trip.stops[fromPosition]]
     return {
@@ -287,12 +298,26 @@ export const laundryOf = (id: string, to: Reminder["to"], laundry: Laundry, done
 /** What a reminder is for, as its words name it: a class by its course, an event by its title, else where it goes */
 export const whatOf = ({ visit, to }: Pick<Kept, "visit" | "to">) => {
   const occurrence = visit?.occurrence
-  return !occurrence ? to.name : occurrence.id.startsWith("course:") ? occurrence.title.split(" · ")[0] : occurrence.title
+  return !occurrence ? to.name : isClass(visit) ? occurrence.title.split(" · ")[0] : occurrence.title
 }
 
-/** Where a reminder goes, as its words say it: a visit's building and room, else the place */
+/** Whether a visit is to a class's meeting, by its occurrence's id (src/courses/course.mts) */
+const isClass = ({ occurrence }: Pick<NonNullable<Kept["visit"]>, "occurrence">) =>
+  occurrence?.id.startsWith("course:") ?? false
+
+/**
+ * Where in its building a visit is, said after the building's name: a class's room alone, as the registrar writes
+ * the building before it ("Kingsbury N343", "Paul College Business&Econ 215"), else as written, less the building's
+ * name where it starts with it
+ */
+const roomOf = (visit: NonNullable<Kept["visit"]>) => {
+  const { place, where } = visit.destination
+  return isClass(visit) ? where.split(" ").at(-1)! : where.startsWith(place) ? where.slice(place.length).trim() : where
+}
+
+/** Where a reminder goes, as its words say it: a visit's building, once, and where in it, else the place */
 export const whereOf = ({ visit, to }: Pick<Kept, "visit" | "to">) =>
-  visit ? [visit.destination.place, visit.destination.where].filter(Boolean).join(" ") : to.name
+  visit ? [visit.destination.place, roomOf(visit)].filter(Boolean).join(" ") : to.name
 
 /** What a reminder is, as a row's title says it: leaving for what it's for, or a laundry machine done */
 export const titleOf = (reminder: Pick<Kept, "visit" | "to" | "laundry">) =>
@@ -337,7 +362,7 @@ const wordsOf = (wake: Wake, reminder: Kept | undefined, now: number): { title: 
   // A visit not planned yet goes by the last plan's length, so its way is the map's to say
   if (!reminder.legs.length)
     return { title: leave(leaving), body: `${reminder.end > reminder.start ? `About ${minutesOf(reminder.end - reminder.start)} min to ${where}, there` : `Be at ${where}`} by ${clockOf(reminder.end * 1000)}` }
-  const walk = `${minutesOf(walkOf(reminder))} min walk`
+  const walk = `${walkMinutesOf(reminder)} min walk`
   if (!ride)
     return { title: leave(leaving), body: `${walk} to ${where}, there ${clockOf(reminder.end * 1000)}${by === undefined ? "" : `, before your ${clockOf(by * 1000)}`}` }
   const change = reminder.legs.filter(leg => leg.kind === "ride")[1]

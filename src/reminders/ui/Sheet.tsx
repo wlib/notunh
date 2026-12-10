@@ -13,7 +13,7 @@
 
 import { type Read, type Write, r } from "bruh/reactive"
 import type { BruhChild } from "bruh/browser"
-import { HEADS_UP, HEADS_UPS, type Kept, type Queue, type Reminder, firstRide, isTooSoon, pingOf, walkOf, watchOf } from "../reminder.mts"
+import { HEADS_UP, HEADS_UPS, type Kept, type Queue, type Reminder, firstRide, isTooSoon, pingOf, walkMinutesOf, watchOf } from "../reminder.mts"
 import { reminderFor, targetOf } from "../status.mts"
 import { randomBase64Url } from "../../shared/base64url.mts"
 import { cancel, kept, loadKept, lookAgain, prepare, reachable, ready, remind, statusIn, subscribeAgain, support } from "../../map/state/reminders.mts"
@@ -75,7 +75,7 @@ export const Says = ({ reminder }: { reminder: Reminder }) => {
   const there = <>, there <ClockTime at={new Date(reminder.end * 1000)} /></>
   return (
     ride                          ? <>{before} for the <ClockTime at={new Date(ride.expected * 1000)} /> {ride.routeName} at {ride.stopName}. Moves if the bus runs late.</> :
-    reminder.legs.length          ? <>{before} at <ClockTime at={new Date(reminder.start * 1000)} /> · <Minutes value={Math.max(1, Math.round(walkOf(reminder) / 60))} /> walk to {reminder.to.name}{there}</> :
+    reminder.legs.length          ? <>{before} at <ClockTime at={new Date(reminder.start * 1000)} /> · <Minutes value={walkMinutesOf(reminder)} /> walk to {reminder.to.name}{there}</> :
     reminder.end > reminder.start ? <>{before} at <ClockTime at={new Date(reminder.start * 1000)} /> · about <Minutes value={Math.round((reminder.end - reminder.start) / 60)} /> to {reminder.to.name}{there}</> :
                                     <>{headsUp} before you're due at {reminder.to.name}, at <ClockTime at={new Date(reminder.end * 1000)} /></>
   )
@@ -146,6 +146,9 @@ const Contents = ({ remindable, set: kept }: { remindable: Remindable, set: Kept
     ).finally(() => isSetting.value = false)
   }
 
+  /** Whether there's none set and the one to set is too soon to remind of, as the clock ticks */
+  const isTooSoonNow = r(() => !isAt && !set.value && planned.value !== undefined && isTooSoon(planned.value, now.value / 1000))
+
   /** How this phone stands, for the reminder set or one to set: fine, or why it won't arrive and what to do */
   const Standing = () =>
     () => {
@@ -155,6 +158,9 @@ const Contents = ({ remindable, set: kept }: { remindable: Remindable, set: Kept
         return <StatusLine isWarned><strong>{problem.value}</strong></StatusLine>
       if (status?.kind === "refused")
         return <StatusLine isWarned><strong>{status.reason}</strong></StatusLine>
+      // Come too soon while it's open, as the time to leave neared or the walk there became known, it says why it can't be set
+      if (isTooSoonNow.value)
+        return <StatusLine isWarned><strong>Too soon for a reminder:</strong> leave at <ClockTime at={new Date(planned.value!.start * 1000)} />.</StatusLine>
       if (reach === "denied")
         return <StatusLine isWarned><strong>Notifications are off for notunh.</strong> Turn them on in {settingsOf()}, then come back.</StatusLine>
       if (reach !== "push" && reach !== "ask")
@@ -186,17 +192,17 @@ const Contents = ({ remindable, set: kept }: { remindable: Remindable, set: Kept
     }
 
   return <>
-    <h2>
-      <span id="remind-title">Remind me</span>
+    <div class="remind-head">
+      <h2 id="remind-title">Remind me</h2>
       <button type="button" class="link" onclick={close}>{r(() => set.value ? "Close" : "Cancel")}</button>
-    </h2>
-    {r(() => {
+    </div>
+    {() => {
       const reminder = planned.value
       return reminder && <div>
         <p class="remind-when"><ClockTime at={new Date((isAt ? reminder.start : pingOf(reminder)) * 1000)} /></p>
         <p class="muted">{isAt ? isAt.says(reminder) : <Says reminder={reminder} />}</p>
       </div>
-    })}
+    }}
     {choices?.(kept)}
     {!isAt && <HeadsUps headsUp={headsUp} />}
     <Standing />

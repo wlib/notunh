@@ -45,14 +45,15 @@ const LINK_MS = 2 * 60_000
 /** A linking code as shown, once the Worker has given one */
 const CODE = /^[2-9A-Z]{4}-[2-9A-Z]{4}$/
 
-type Timed = { start: number, end: number, place?: string, source: string, game?: { result?: unknown } }
+type Timed = { id: string, start: number, end: number, place?: string, source: string, game?: { result?: unknown } }
 
 /**
  * The build's placed events, or others given, moved to today, each starting an hour after the last from a whole hour
- * ahead, so the list has them, a game among them as yet unplayed
+ * ahead, so the list has them, a game among them as yet unplayed; gives them as moved, once the page has asked
  */
-const eventsToday = (page: Page, base: number, given?: Timed[]) =>
-  page.route(/\/assets\/events-[\w-]+\.json$/, async route => {
+const eventsToday = async (page: Page, base: number, given?: Timed[]) => {
+  const moved: Timed[] = []
+  await page.route(/\/assets\/events-[\w-]+\.json$/, async route => {
     const data = await (await route.fetch()).json() as { fetched: number, events: Timed[] }
     data.events = (given ?? data.events).filter(event => event.place).map((event, i) => ({
       ...event,
@@ -60,14 +61,26 @@ const eventsToday = (page: Page, base: number, given?: Timed[]) =>
       end:   base + (i + 2) * 3_600_000,
       ...event.game && { game: { ...event.game, result: undefined } }
     }))
+    moved.splice(0, moved.length, ...data.events)
     await route.fulfill({ json: data })
   })
+  return moved
+}
 
 /** Fills a day, a start and an end, the nth offered, with an hour from a moment */
 const fillWhen = async (page: Page, n: number, at: number) => {
   await page.locator("input[name=day]").nth(n).fill(localDay(at))
   await page.locator("input[name=start]").nth(n).fill(hhmm(at))
   await page.locator("input[name=end]").nth(n).fill(hhmm(at + 3_600_000))
+}
+
+/**
+ * Moves the page's clock on, 15 s at a time, firing what's due by each step rather than every frame between, as
+ * `runFor` would, which with the map loaded takes longer than a test has, and minutes in WebKit (docs/testing.md)
+ */
+const moveOn = async (page: Page, ms: number) => {
+  for (let left = ms; left > 0; left -= 15_000)
+    await page.clock.fastForward(Math.min(left, 15_000))
 }
 
 /**
@@ -125,14 +138,14 @@ test("the new-event form finds a place by what people call it, taking the first 
   // Filled on slowly, over a few of the clock's ticks, everything stays as typed and picked
   await exactly.fill("by the steps")
   await page.getByRole("button", { name: "Tomorrow" }).first().tap()
-  await page.clock.runFor(60_000)
+  await moveOn(page, 60_000)
   await expect(page.getByLabel("What")).toHaveValue("Pickup frisbee")
   await expect(where).toHaveValue("Memorial Union Building")
   await expect(exactly).toHaveValue("by the steps")
   await expect(page.getByRole("button", { name: "Tomorrow" }).first()).toHaveAttribute("aria-pressed", "true")
 
   // A nickname typed whole is its place once the field is left, by Enter, which posts nothing, or by a tap elsewhere,
-  // and nothing the map knows leaves the field empty
+  // and words naming nothing the map knows stay as typed, said to be nowhere it knows (PIN-02)
   const elsewhere = page.getByLabel("What")
   await where.fill("hoco")
   await where.press("Enter")
@@ -143,7 +156,8 @@ test("the new-event form finds a place by what people call it, taking the first 
   await expect(where).toHaveValue("Thompson Hall")
   await where.fill("nowhere at all")
   await elsewhere.tap()
-  await expect(where).toHaveValue("")
+  await expect(where).toHaveValue("nowhere at all")
+  await expect(where).toHaveAttribute("aria-invalid", "true")
 
   // Posted, the event is at the place taken
   await where.fill("Philly")
@@ -157,17 +171,22 @@ test("today's list opens an event's page, whose Directions plans a trip to its p
   // Mid-morning today, so the events after it are today's whatever the time this runs
   const base = atClock(localDay(Date.now()), "10:00")
   await page.clock.setFixedTime(base)
-  await eventsToday(page, base)
+  const moved = await eventsToday(page, base)
   await openMap(page, fixture.origin)
-  const rows = page.getByRole("list", { name: "Today" }).locator(".row")
+  // An event's own row, not a fold's line nor New event, as the build's classes on Campus Rec's calendar are an
+  // activity's sessions, folded (HOME-05), and may leave one such row
+  const rows = page.getByRole("list", { name: "Today" }).locator(":scope > li > button.row:not(.add)")
   await expect(rows.first()).toBeVisible()
   await shoot(page, "today")
-  await rows.nth(1).click()
+  await rows.first().click()
   await expect(page).toHaveURL(/\/map\/event\//)
   await expect(page.locator(".back")).toHaveText(/Map/)
+  // The event opened, whichever the build's events put second, as a series' sessions are told once
+  const id = decodeURIComponent(new URL(page.url()).pathname.split("/").at(-1)!)
+  const event = moved.find(event => event.id === id)!
   await page.getByRole("button", { name: "Directions" }).click()
   await expect(page.getByRole("button", { name: "Arrive by" })).toHaveAttribute("aria-pressed", "true")
-  await expect(page.locator("input[type=time]")).toHaveValue(hhmm(base + 2 * 3_600_000))
+  await expect(page.locator("input[type=time]")).toHaveValue(hhmm(event.start))
   await expect(page.getByPlaceholder("Where to?")).not.toHaveValue("")
   await shoot(page, "planned-from-event")
   // Back from the trip is the event's page again
@@ -212,6 +231,8 @@ test("an event made here opens for anyone with the link, who can say they're goi
   await expect(guest.getByRole("button", { name: "Delete", exact: true })).toHaveCount(0)
   await guest.getByRole("button", { name: "Going · 0 of 2" }).click()
   await expect(guest.getByRole("button", { name: "Going · 1 of 2" })).toHaveAttribute("aria-pressed", "true")
+  // Pressed as it's tapped, it's the Worker's once it's no longer busy
+  await expect(guest.getByRole("button", { name: "Going · 1 of 2" })).not.toHaveAttribute("aria-busy", "true")
   await shoot(guest, "event-guest")
   // The page the Worker serves carries the event for link previews
   const html = await (await fetch(fixture.origin + path)).text()
@@ -228,7 +249,8 @@ test("an event made here opens for anyone with the link, who can say they're goi
   // The host takes the last spot, after which it's full to anyone else
   await page.reload()
   await page.getByRole("button", { name: "Going · 1 of 2" }).click()
-  await expect(page.getByRole("button", { name: "Going · 2 of 2" })).toBeVisible()
+  // Shown at once, and busy until the Worker has taken it, which is when it's full to anyone else
+  await expect(page.getByRole("button", { name: "Going · 2 of 2" })).not.toHaveAttribute("aria-busy", "true")
   const late = await stranger(browser)
   const third = await late.newPage()
   await open(third, fixture.origin, path)
@@ -463,11 +485,12 @@ test("a device's own code opened on it says to approve it on the other, a code u
   await page.goto(`${fixture.origin}/map/#link=${code.replace("-", "")}`)
   await page.getByRole("button", { name: "Not now" }).click()
   await expect(page.getByRole("region", { name: "Link a device" })).toHaveCount(0)
-  // Two minutes on, the laptop says its code expired, and so does approving it
-  await laptop.clock.install()
-  await laptop.clock.runFor(LINK_MS + 3_000)
+  // Two minutes on by the Worker's clock, which a code's time is kept by, the laptop says its code expired, and so
+  // does approving it
+  await fetch(`${worker!.origin}/__clock?by=${LINK_MS + 3_000}`, { method: "POST" })
   await laptop.evaluate(() => dispatchEvent(new FocusEvent("focus")))
   await expect(laptop.getByText("The code expired before it was approved. Show a new one.")).toBeVisible()
+  await fetch(`${worker!.origin}/__clock?by=${-(LINK_MS + 3_000)}`, { method: "POST" })
   await shoot(laptop, "link-expired")
   await other.close()
 })
@@ -615,7 +638,7 @@ test("a code asked for again, whose first email came late, still verifies, and a
   const again = page.getByRole("button", { name: "Send again" })
   await expect(again).toBeDisabled()
   await fetch(`${worker!.origin}/__clock?by=31000`, { method: "POST" })
-  await page.clock.runFor(31_000)
+  await moveOn(page, 31_000)
   await expect(again).toBeEnabled()
   await again.click()
   await expect(page.getByText("Sent again to eli@unh.edu at")).toBeVisible()
@@ -715,7 +738,7 @@ test("an event's host edits it, its title and time, and sees it changed on its p
   const later = atClock(localDay(tomorrow), "18:30")
   await fillWhen(page, 0, later)
   // Filled on over a few of the clock's ticks, it stays as typed
-  await page.clock.runFor(60_000)
+  await moveOn(page, 60_000)
   await expect(page.getByLabel("What")).toHaveValue("Ultimate frisbee")
   await expect(page.locator("input[name=start]").first()).toHaveValue("18:30")
   if (SHOTS) {
@@ -756,7 +779,7 @@ test("a permit set or removed on one of two linked devices reaches the other, an
   const parking = `${fixture.origin}/map/parking/Kingsbury+Hall`
   const permitOf = (on: Page) => on.locator(".view .parking-ask summary")
   /** The device's id, as its storage keeps it */
-  const deviceOf = (on: Page) => on.evaluate(async () => (await (await (await caches.open("reminders-v1")).match("/state.json"))?.json())?.document?.local?.device?.id as string | undefined)
+  const deviceOf = (on: Page) => on.evaluate(async () => (await (await (await caches.open("reminders-v1")).match("/state.json"))?.json())?.document?.device?.id as string | undefined)
   /** The page opened again until it says what's asked, as the other device's write reaches the Worker within a moment */
   const reaches = (on: Page, text: string) =>
     expect(async () => {

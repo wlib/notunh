@@ -13,6 +13,9 @@ export type Match = {
   ingredients: Map<string, number[]>
 }
 
+/** Words that only join others, "mac and cheese", which would find any label listing "and Caramel Color" */
+const SMALL_WORDS = new Set(["and", "&", "with", "the", "or", "of"])
+
 /** Ranges of every match of a needle across some names, by name */
 const rangesIn = (names: string[], needle: string) =>
   new Map(fuzzySearch(latinize(names), needle).flatMap(({ index, ranges }) => ranges ? [[names[index], ranges]] : []))
@@ -24,7 +27,7 @@ export const createSearch = (foods: Pick<Food, "name" | "ingredients">[]) => {
   const labels = latinize(ingredients.map(list => list.join(", ")))
 
   return (query: string): Match[] => {
-    const needle = latinize(query.trim())
+    const needle = latinize(query).split(/\s+/).filter(word => word && !SMALL_WORDS.has(word.toLowerCase())).join(" ")
     if (!needle)
       return []
 

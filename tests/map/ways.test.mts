@@ -3,6 +3,7 @@ import fc from "fast-check"
 import type { Itinerary, Leg } from "../../src/routing/plan.mts"
 import type { Run } from "../../src/transit/models/forecast.mts"
 import type { Place } from "../../src/places/search.mts"
+import { clockOf } from "../../src/shared/time.mts"
 import { byPattern, othersOf } from "../../src/map/state/ways.mts"
 
 const PLACES: Place[] = [
@@ -70,12 +71,13 @@ test("departures of the same way are grouped, each group in the order of its bes
   }))
 )
 
-test("a way's other departures are all but the one shown, soonest first", () =>
+test("a way's other departures are all but the one shown, one a minute of the clock, soonest first", () =>
   fc.assert(fc.property(ranked, fc.nat(), (departures, pick) => {
     const [group] = byPattern(departures.map(({ itinerary }) => itinerary))
     const shown = group[pick % group.length]
     const others = othersOf(group, shown)
-    expect(others).toHaveLength(group.length - 1)
+    const minutes = new Set(group.map(departure => Math.floor(departure.start / 60)))
+    expect(others).toHaveLength(minutes.size - 1)
     expect(others).not.toContain(shown)
     expect(others.map(it => it.start)).toEqual(others.map(it => it.start).sort((a, b) => a - b))
   }))
@@ -92,3 +94,29 @@ test("a transfer, another stop, or another route is another way", () => {
   const transfer = of(ride("G", 1, 4, 100), ride("3", 4, 2, 800))
   expect(byPattern([best, otherStop, later, otherRoute, transfer])).toEqual([[best, later], [otherStop], [otherRoute], [transfer]])
 })
+
+/** A ride of route G from stop 1 to 2 leaving at `start`, ten minutes long */
+const rideAt = (start: number): Itinerary => ({
+  legs:  [{ kind: "ride", run: { trip: { id: `G${start}`, route: "G", stops: [1, 2] }, base: 0 } as unknown as Run, fromPosition: 0, toPosition: 1, start, end: start + 600 }],
+  start,
+  end:   start + 600
+})
+
+/** Three departures of one way, the two after the first half a minute apart, which a random search mostly finds */
+const HALF_A_MINUTE = [0, 600, 630].map(start => ({ shape: [], itinerary: rideAt(start) }))
+
+test("[TRIP-12] two other departures of a way half a minute apart, in one minute of the clock, read as one time", () => {
+  const [group] = byPattern(HALF_A_MINUTE.map(({ itinerary }) => itinerary))
+  const labels = othersOf(group, group[0]).map(other => clockOf(other.start * 1000))
+  expect(labels).toHaveLength(1)
+})
+
+test("[TRIP-12] a way's other departures each read as another time: none repeats a minute of the clock another has", () =>
+  fc.assert(fc.property(ranked, fc.nat(), (departures, pick) => {
+    const [group] = byPattern(departures.map(({ itinerary }) => itinerary))
+    const shown = group[pick % group.length]
+    // As the card labels them, by the clock's minute alone (ui/Itineraries.tsx)
+    const labels = othersOf(group, shown).map(other => clockOf(other.start * 1000))
+    expect(new Set(labels).size).toBe(labels.length)
+  }), { examples: [[HALF_A_MINUTE as never, 0]] })
+)

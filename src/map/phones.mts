@@ -6,6 +6,8 @@
 
 import { type Box, holds } from "../geo/boxes.mts"
 import type { Point } from "../geo/projection.mts"
+import { foundBy } from "../shared/words.mts"
+import { walkMinutes } from "../routing/plan.mts"
 
 export type Phone = {
   name:   string,
@@ -72,24 +74,14 @@ export const PHONES: Phones[] = [
 /** What the page's own row is found by, besides any number's name or words */
 const WORDS = ["phone", "numbers", "help"]
 
-/** Text as words, lowercased, without punctuation */
-const wordsOf = (text: string) =>
-  text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)
-
 /**
- * What search finds for what's typed, three letters or more: the numbers each of whose words a word of the number's
+ * What search finds for what's typed (src/shared/words.mts): the numbers each of whose words a word of the number's
  * name, or of what else it's searched by, starts with, and the page of them all, for those or a word like "phone".
  * Never by a note's prose, whose "and", "the" and "week" are in anything typed
  */
 export const phonesFor = (typed: string) => {
-  const typedWords = wordsOf(typed)
-  if (typedWords.join(" ").length < 3)
-    return { isPage: false, phones: [] }
-  const phones = PHONES.flatMap(({ phones }) => phones).filter(phone => {
-    const words = wordsOf(`${phone.name} ${phone.words ?? ""}`)
-    return typedWords.every(typed => words.some(word => word.startsWith(typed)))
-  })
-  return { isPage: phones.length > 0 || typedWords.some(typed => WORDS.some(word => word.startsWith(typed))), phones }
+  const { isPage, found } = foundBy(typed, PHONES.flatMap(({ phones }) => phones), phone => `${phone.name} ${phone.words ?? ""}`, WORDS)
+  return { isPage, phones: found }
 }
 
 //#region The walking escort
@@ -98,8 +90,8 @@ export const phonesFor = (typed: string) => {
 // https://www.unh.edu/upd/about-department/support-services-division: Transportation is the first to call, and where
 // the shuttle isn't running Security walks you to and from on-campus locations, asked for on dispatch's number
 
-/** How far a walk is before an escort's worth offering, about ten minutes */
-const ESCORT_METERS = 800
+/** How long a walk is, as the page shows it, before an escort's worth offering */
+const ESCORT_MINUTES = 10
 
 /**
  * Whether directions offer UNH Police's walking escort: with no bus to take, for a walk of some length from one place
@@ -107,6 +99,6 @@ const ESCORT_METERS = 800
  * src/places/gazetteer.mts), and without it nothing's offered
  */
 export const offersEscort = ({ from, to, hasBus, meters, campus }: { from: Point, to: Point, hasBus: boolean, meters: number, campus: Box | undefined }) =>
-  !hasBus && meters >= ESCORT_METERS && campus !== undefined && holds(campus, from) && holds(campus, to)
+  !hasBus && walkMinutes(meters) >= ESCORT_MINUTES && campus !== undefined && holds(campus, from) && holds(campus, to)
 
 //#endregion

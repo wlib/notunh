@@ -7,6 +7,7 @@ import { r } from "bruh/reactive"
 import { MemoMap } from "bruh/components/misc"
 import { KINDS, type Counts, type Kind } from "../infer.mts"
 import { ROOMS, pathOf } from "../rooms.mts"
+import { seenAt } from "../counts.mts"
 import { COUNTS_FRESH_MS, counted, favorites, open, summaryOf } from "../state.mts"
 import { now } from "../../shell/lifecycle.mts"
 import { ClockTime, Count } from "../../shell/intl.tsx"
@@ -65,12 +66,16 @@ export const RoomList = () =>
     </ul>
     <footer class="muted">
       {() => {
-        // As fresh as when the counts were made, which a failing ask, or one not made for a while, leaves behind
+        // As fresh as when the rooms were last seen, which a failing ask, or a collector fallen behind, leaves behind
         const value = counted.last.value?.value
         const isFailing = counted.error.value !== undefined
-        return value && (isFailing || now.value - value.at > COUNTS_FRESH_MS)
-          ? <>{isFailing ? "Couldn't refresh the counts. " : ""}Showing counts from <ClockTime at={new Date(value.at)} />. Select a room to see its machines.</>
-          : <>Counts update every few minutes. Select a room to see the latest machine status and remaining times.</>
+        const at = value ? seenAt(value) : undefined
+        const isOld = at !== undefined && (isFailing || now.value - at > COUNTS_FRESH_MS)
+        return (
+          isOld     ? <>{isFailing ? "Couldn't refresh the counts. " : ""}Showing counts from <ClockTime at={new Date(at)} />. Select a room to see its machines.</> :
+          isFailing ? <>Couldn't check the counts just now; trying again. Select a room to see its machines.</> :
+                      <>Counts update every few minutes. Select a room to see the latest machine status and remaining times.</>
+        )
       }}
     </footer>
   </>

@@ -21,6 +21,8 @@ const NOW = 1_790_000_000
 let storage: ReturnType<typeof browserStorage>
 
 const stub = () => {
+  // A Worker whose cookie keeps no device of this browser's
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 204 }))
   vi.stubGlobal("caches", storage.caches)
   vi.stubGlobal("navigator", { locks: storage.locks })
   vi.stubGlobal("BroadcastChannel", storage.BroadcastChannel)
@@ -312,29 +314,32 @@ test("what another version kept is only its device, whose Worker object still ho
     expect(migrate(other)).toEqual(empty)
 })
 
-test("a page asks the Worker's cookie for its device once however many ask, again only where it couldn't reach it, and still sees a device made since", async () => {
+test("a page asks the Worker's cookie for its device once however many ask, again only where it couldn't reach it, makes none while it can't, and still sees a device made since", async () => {
   let answer: () => Response | Promise<Response> = () => { throw new TypeError("Failed to fetch") }
   const asked = vi.fn(async () => answer())
   vi.stubGlobal("fetch", asked)
   const store = await context()
-  // Unreachable, as offline: none, and asked again the next time
+  // Unreachable, as offline: none, and asked again the next time; and no device is made, as the cookie may keep one
   expect(await store.recovered()).toBeUndefined()
+  await expect(store.device()).rejects.toThrow()
+  expect(await store.deviceKept()).toBeUndefined()
   answer = () => new Response(null, { status: 204 })
   expect(await Promise.all([store.recovered(), store.recovered(), store.deviceKept()])).toEqual([undefined, undefined, undefined])
   expect(await store.recovered()).toBeUndefined()
-  expect(asked).toHaveBeenCalledTimes(2)
+  expect(asked).toHaveBeenCalledTimes(3)
   // A device made since is the one every later ask sees, without asking the cookie again
   const made = await store.device()
   expect(await store.device()).toEqual(made)
-  expect(asked).toHaveBeenCalledTimes(2)
+  expect(asked).toHaveBeenCalledTimes(3)
 
   // Another page, whose storage was cleared, takes back what the cookie keeps, once
   storage = browserStorage()
   stub()
+  vi.stubGlobal("fetch", asked)
   const cleared = await context()
   answer = () => Response.json({ device: made.id, secret: made.secret })
   expect(await Promise.all([cleared.recovered(), cleared.device(), cleared.device()])).toEqual([made, made, made])
-  expect(asked).toHaveBeenCalledTimes(3)
+  expect(asked).toHaveBeenCalledTimes(4)
 })
 
 test("what version 3 kept is made the document the first time any context reads it, written as 5 before anyone has it, its old entry retired, what it held kept after the mark", async () => {

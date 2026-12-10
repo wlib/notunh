@@ -5,7 +5,7 @@
 // the others in `also`
 
 import type { Calendar } from "./calendar.mts"
-import { type CourseEvent, type Meeting, type Section, type Term, eventOf, meetingKeys, sessionOf } from "./course.mts"
+import { type CourseEvent, type Meeting, type Section, type Term, courseOf, eventOf, meetingKeys, sessionOf } from "./course.mts"
 import { occursOn } from "../shared/recur.mts"
 import { plainDay } from "../shared/temporal.mts"
 import { type Day, localDay } from "../shared/time.mts"
@@ -16,11 +16,36 @@ export type Scheduled = { term: Term, section: Section, meeting: Meeting, event:
 /** A building by its gazetteer name, or a room as the registrar writes it, "Kingsbury N343" */
 export type Where = { place: string } | { room: string }
 
+/**
+ * A registrar's room, "Kingsbury N343", as its building and its number, which has a digit: none for text that isn't
+ * a room, like "On-line course", "TBA" or "Off Campus TBD"
+ */
+export const roomParts = (where: string) => {
+  const [, building, room] = where.trim().match(/^(.*\S)\s+([A-Z]{0,3}\d{1,4}[A-Z]?(?:\/\d{1,4}[A-Z]?)?)$/i) ?? []
+  return building ? { building, room } : undefined
+}
+
+/**
+ * Where a meeting is, said after another's of its section: its room alone in the same building, else whole, so
+ * "Kingsbury N343 · Fri in N113" but "Horton 210 · Tue Thu in Kingsbury S320"
+ */
+export const whereAfter = (where: string, first: string | undefined) => {
+  const [parts, before] = [roomParts(where), first === undefined ? undefined : roomParts(first)]
+  return parts && before && parts.building === before.building ? parts.room : where
+}
+
 /** A room as compared: its words in capitals, single-spaced */
 export const roomKey = (where: string) =>
   where.trim().replace(/\s+/g, " ").toUpperCase()
 
-/** The scheduled classes with each physical class once: a section cross-listed with an earlier one in the same room and time joins it */
+/** Whether two sections meet as one class where they're in one room at one time: cross-listed, or of one course */
+const isOneClass = (a: Section, b: Section) =>
+  a.crossListed.includes(b.crn) || b.crossListed.includes(a.crn) || courseOf(a) === courseOf(b)
+
+/**
+ * The scheduled classes with each physical class once: a section cross-listed with an earlier one in the same room
+ * and time, or another section of its course there then, joins it
+ */
 export const dedupe = <T extends Pick<Scheduled, "section" | "meeting" | "also">,>(scheduled: readonly T[]): T[] => {
   const kept: T[] = []
   for (const item of scheduled) {
@@ -28,7 +53,7 @@ export const dedupe = <T extends Pick<Scheduled, "section" | "meeting" | "also">
       other.meeting.where === item.meeting.where &&
       other.meeting.start === item.meeting.start &&
       other.meeting.end === item.meeting.end &&
-      (other.section.crossListed.includes(item.section.crn) || item.section.crossListed.includes(other.section.crn)))
+      [other.section, ...other.also].some(joined => isOneClass(joined, item.section)))
     if (twin)
       twin.also.push(item.section)
     else
@@ -36,6 +61,10 @@ export const dedupe = <T extends Pick<Scheduled, "section" | "meeting" | "also">
   }
   return kept
 }
+
+/** The courses a class is of, each once: "OE 754, OE 854" of OE 754 (01) and (02) cross-listed with OE 854 */
+export const coursesOf = ({ section, also }: Pick<Scheduled, "section" | "also">) =>
+  [...new Set([section, ...also].map(courseOf))]
 
 type Entry = { term: Term, section: Section, meeting: Meeting, key: string }
 

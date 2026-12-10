@@ -25,7 +25,8 @@ const { app } = await import("../../worker/api.mts")
 Object.assign(globalThis, { caches: { default: { match: async () => undefined, put: async () => {} } } })
 const context = { waitUntil: (promise: Promise<unknown>) => void promise.catch(() => {}), passThroughOnException: () => {} }
 
-// The Worker's clock, which a test moves on by POST /__clock?by=<ms>, as waiting out a code's resend would
+// The Worker's clock, which a test moves on by POST /__clock?by=<ms>, as waiting out a code's resend would, and puts
+// right by POST /__clock?to=0, as each test's fixture does as it ends
 const started = Date.now
 let ahead = 0
 Date.now = () => started() + ahead
@@ -52,7 +53,7 @@ const env = {
 const server = createServer(async (request, response) => {
   const url = new URL(request.url!, "http://notunh.app")
   if (url.pathname === "/__clock") {
-    ahead += Number(url.searchParams.get("by"))
+    ahead = url.searchParams.has("to") ? Number(url.searchParams.get("to")) : ahead + Number(url.searchParams.get("by"))
     return response.writeHead(204).end()
   }
   if (url.pathname === "/__mail")

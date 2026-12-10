@@ -5,8 +5,10 @@ import "./index.css"
 
 import { r, untrack, watch } from "bruh/reactive"
 import { mount } from "bruh/browser"
-import { createMap } from "./render/map.mts"
 import { startMap } from "./state/map.mts"
+import { DATA_WORDS } from "./state/data.mts"
+import { missing } from "../shell/build.mts"
+import { notLoaded } from "../shell/observed.mts"
 import { AppTitle } from "../shell/ui.tsx"
 import { Home } from "./ui/Home.tsx"
 import { topUpClasses } from "./ui/Remind.tsx"
@@ -19,7 +21,9 @@ import { RideSuggestion } from "./ui/BusView.tsx"
 import { editing } from "./ui/Search.tsx"
 import { makeSheet, raise } from "./ui/sheet.mts"
 import { capture } from "../shell/usage.tsx"
-import { isSameView } from "./link.mts"
+import { carried } from "../shell/lifecycle.mts"
+import { type Page, CONTEXTS, isSameView } from "./link.mts"
+import { PAGES, titled } from "../shell/pages.mts"
 import { nameAt } from "../places/gazetteer.mts"
 import { coarseName } from "../places/coarse.mts"
 import type { Place } from "../places/search.mts"
@@ -27,6 +31,8 @@ import { localDay, localHour, weekday } from "../shared/time.mts"
 import { type Kept, type Reminder, firstRide, replanned } from "../reminders/reminder.mts"
 import { kept, loadKept, replan } from "./state/reminders.mts"
 
+// The map's drawing, MapLibre's with it, is loaded beside the data, not ahead of it, so the sheet is usable first
+const drawing = import("./render/map.mts")
 const state = await startMap()
 
 // Who this device is, asked once there's state to keep the finals a verified one is told (state/finals.mts)
@@ -71,6 +77,10 @@ mount(document.getElementById("app")!, () => {
   body =
     <div class="panel-body">
       <div class="panel-content">
+        {() => {
+          const what = missing.value.flatMap(name => DATA_WORDS[name] ?? [])
+          return what.length > 0 && <p class="notice" role="status">{notLoaded(what)}</p>
+        }}
         <RideSuggestion />
         <div hidden={isPage}><Home /></div>
         {/* Only another page replaces the one shown: what a view reads as it's made, like the clock, is its own to follow */}
@@ -89,14 +99,58 @@ mount(document.getElementById("app")!, () => {
       <Toast />
       <RemindSheet />
     </aside>
-  return [mapElement, panel]
+  // The panel first, so the keyboard reaches the search before the map's controls, which it's painted over anyway
+  return [panel, mapElement]
 })
 
 const sheet = makeSheet(panel, grabber, header, body, { hasPage: () => isPage.peek(), back: state.back })
 // How far down the page shown is, for the history to keep as another opens over it
 body.addEventListener("scroll", () => state.scrolled.value = sheet.scrolled(), { passive: true })
-// A page opened starts at its top, and one returned to is where it was left, once the views swapped in have rendered
-watch([state.scrollTo], () => queueMicrotask(() => sheet.scrollTo(state.scrollTo.peek().top)))
+// A page opened starts at its top, and one returned to is where it was left, once the views swapped in have rendered.
+// The page a reload for newer code opens is where it was, held there as its rows load above it
+let scrolledBefore = carried("scrolled", () => sheet.scrolled())
+watch([state.scrollTo], () => queueMicrotask(() => {
+  if (typeof scrolledBefore === "number")
+    sheet.scrollTo(scrolledBefore, { isHeld: true })
+  else
+    sheet.scrollTo(state.scrollTo.peek().top)
+  scrolledBefore = undefined
+  // Kept as asked for at once, as the scroll's own event comes a frame later, and Back or Forward may come before it
+  state.scrolled.value = sheet.scrolled()
+}))
+// The keyboard's focus follows the pages: a page opened, or put in the place of another, starts at its heading, unless
+// it's put focus somewhere in it already, as Directions does in To; Back gives it to what opened the page returned to,
+// where that's still there to take it. What had focus last in the panel is what opened a page, as the home hidden
+// under one loses it
+let lastFocused: Element | null = null
+panel.addEventListener("focusin", event => lastFocused = event.target as Element)
+/** What opened the page over each in the history, by its depth */
+const openers: (Element | null)[] = []
+let shownDepth = state.depth()
+watch([shownPage], () => {
+  const left = shownDepth
+  const depth = shownDepth = state.depth()
+  if (depth > left)
+    openers[left] = lastFocused
+  const opener = depth < left ? openers[depth] : undefined
+  queueMicrotask(() => {
+    const view = body.querySelector<HTMLElement>(".view")
+    if (opener instanceof HTMLElement && opener.isConnected && opener.getClientRects().length > 0)
+      opener.focus({ preventScroll: true })
+    else if (view && !view.contains(document.activeElement))
+      view.querySelector<HTMLElement>("h1[tabindex]")?.focus({ preventScroll: true })
+  })
+}, { skipFirst: true })
+// The tab's title names the page shown, once it's said what it's called, as the Worker titles its link
+// (worker/preview.mts), and is the map's own on the home
+watch(() => {
+  const shown = shownPage.value
+  const called = state.name.value
+  if (!shown)
+    document.title = PAGES["/map/"].title
+  else if (called)
+    document.title = titled(called, CONTEXTS[shown.kind])
+})
 // Something new to show brings the sheet back up
 watch([from, to, page], raise, { skipFirst: true })
 // And so does a question or a problem for you
@@ -184,6 +238,7 @@ let dropped: Place | undefined
 const doneTyping = () =>
   (document.activeElement as HTMLElement | null)?.blur()
 
+const { createMap } = await drawing
 createMap(
   mapElement,
   panel,
@@ -192,23 +247,26 @@ createMap(
     const shown = page.peek()
     // In directions, the field being typed in as the map was touched, which whatever's tapped then is for
     const field = shown?.kind === "directions" && (picking === "from" || picking === "to") ? picking : undefined
-    if (tap.kind === "place" && field) {
-      const place = placeNamed(tap.name)
+    if ((tap.kind === "place" || tap.kind === "area") && field) {
+      const place = tap.kind === "area" ? tap.place : placeNamed(tap.name)
       const end = field === "from" ? from : to
       if (place)
         end.value = place
       doneTyping()
     }
-    // A place tapped opens its page, as its marker, its outline and a search for it all do; a stop or a bus its own
-    else if (tap.kind === "place") {
-      if (shown?.kind !== "place" || shown.name !== tap.name)
-        state.go({ kind: "place", name: tap.name })
-      capture("place_opened")
+    // A place tapped opens its page, as its marker, its outline and a search for it all do; a parking area, a stop or
+    // a bus its own. The page shown, tapped again, stays as it is
+    else if (tap.kind !== "spot") {
+      const next: Page =
+        tap.kind === "place" ? { kind: "place", name: tap.name } :
+        tap.kind === "area"  ? { kind: "area", id: tap.id } :
+        tap.kind === "stop"  ? { kind: "stop", id: feed.peek().stops[tap.stop].id } :
+                               { kind: "bus", id: tap.id }
+      if (!isSameView(next, shown))
+        state.go(next)
+      if (tap.kind === "place")
+        capture("place_opened")
     }
-    else if (tap.kind === "stop")
-      state.go({ kind: "stop", id: feed.peek().stops[tap.stop].id })
-    else if (tap.kind === "bus")
-      state.go({ kind: "bus", id: tap.id })
     else {
       // A spot tapped is one end of the trip only when asked for: the end whose field was being typed in, else a pin
       // dropped there, the trip's way there, from the home alone. Anywhere else it puts away what the map marks, the

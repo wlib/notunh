@@ -1,7 +1,8 @@
 import { test, expect } from "vitest"
 import fc from "fast-check"
 import { readFile } from "node:fs/promises"
-import { type Event, LINGER, daysFrom, isOn, pinPath, placeNames, placeOf, today, upcoming } from "../../src/social/event.mts"
+import { type Event, LINGER, daysFrom, gazetteerPlaceOf, isOn, pinPath, placeNames, placeOf, today, upcoming, whereOf } from "../../src/social/event.mts"
+import { ALIASES } from "../../src/social/aliases.mts"
 import type { Gazetteer } from "../../src/places/gazetteer.mts"
 import { DAY, addDays, atClock, dayStart, localDay } from "../../src/shared/time.mts"
 
@@ -128,4 +129,44 @@ test("an event across midnight is on both days, and the days the clocks change a
     expect(list.map(({ day }) => day)).toEqual([before, change, addDays(change, 1), addDays(change, 2)])
     expect(list.map(({ events }) => events.map(({ id }) => id))).toEqual([[], ["early", "late"], ["late"], []])
   }
+})
+
+//#region A place by its name as a link has it, typed or shared (MAP-06)
+
+/** The gazetteer's names that are one place's whatever their case, so a name in another case means that place alone */
+const OWN_NAMES = placeNames(gazetteer).filter((name, _, names) => names.filter(other => other.toLowerCase() === name.toLowerCase()).length === 1)
+
+test("a place is found by its name exactly, the nearest the middle of campus of those by it", () =>
+  fc.assert(fc.property(fc.constantFrom(...placeNames(gazetteer)), name => {
+    expect(gazetteerPlaceOf(gazetteer, name)?.name).toBe(name)
+    expect(gazetteerPlaceOf(gazetteer, `${name} that isn't`)).toBeUndefined()
+  }))
+)
+
+test("[MAP-06] a place is found by its name in any case, as a link typed by hand has it", () =>
+  fc.assert(fc.property(fc.constantFrom(...OWN_NAMES), fc.boolean(), (name, isLower) => {
+    const place = gazetteerPlaceOf(gazetteer, name)
+    expect(place?.name).toBe(name)
+    expect(gazetteerPlaceOf(gazetteer, isLower ? name.toLowerCase() : name.toUpperCase())).toBe(place)
+  }))
+)
+
+test("[MAP-06] a place is found by every other name it goes by, as MUB is the Memorial Union Building", () => {
+  const known = Object.entries(ALIASES).filter(([alias, name]) => gazetteerPlaceOf(gazetteer, name) && !gazetteer.some(place => place.name === alias))
+  expect(known.length).toBeGreaterThan(0)
+  for (const [alias, name] of known)
+    expect(gazetteerPlaceOf(gazetteer, alias), alias).toBe(gazetteerPlaceOf(gazetteer, name))
+})
+
+//#endregion
+
+test("where an event is says its place once: whole where its where starts with it, and by its whole name where the registrar shortens it to a word and a room", () => {
+  expect(whereOf({ place: "Kingsbury Hall", where: "Kingsbury N343" })).toBe("Kingsbury Hall N343")
+  expect(whereOf({ place: "Spaulding Life Sciences", where: "Spaulding G25" })).toBe("Spaulding Life Sciences G25")
+  expect(whereOf({ place: "Paul College", where: "Paul College 215" })).toBe("Paul College 215")
+  expect(whereOf({ place: "Hamel Rec Center", where: "Studio 2" })).toBe("Hamel Rec Center · Studio 2")
+  expect(whereOf({ place: "New Hampshire Hall", where: "New England Center" })).toBe("New Hampshire Hall · New England Center")
+  expect(whereOf({ place: "Thompson Hall", where: "" })).toBe("Thompson Hall")
+  expect(whereOf({ where: "behind the MUB" })).toBe("behind the MUB")
+  expect(whereOf({ where: "" })).toBe("Place to be decided")
 })

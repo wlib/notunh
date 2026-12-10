@@ -11,7 +11,7 @@ import type { Event } from "../../src/social/event.mts"
 import { FOLDS, directory, folded, forGoing, interestOf, joinOf, leadsOf, recurs, seriesOf } from "../../src/social/series.mts"
 import { NO_SAVES, isFollowed, isSaved, pruned, readSaves, savedId, setOccurrenceSaved, setSeriesFollowed } from "../../src/social/saves.mts"
 import { isPractice } from "../../src/social/sport.mts"
-import { atClock } from "../../src/shared/time.mts"
+import { atClock, hhmm, localDay } from "../../src/shared/time.mts"
 
 const HOUR = 3_600_000
 
@@ -21,6 +21,9 @@ const at = (days = 0) =>
 
 const meeting = (club: string, days = 0): Event =>
   ({ id: `presence:${club}/meeting/2026-11-${17 + days}`, title: `${club} meeting`, start: at(days), end: at(days) + HOUR, where: "MUB 120", place: "Memorial Union Building", source: "presence", url: `https://unh.presence.io/organization/${club}` })
+
+/** An appointment's id on a Campus Rec program's calendar, which a weekly class's sessions are told by */
+const CLASS = "e2a93f69-836e-4930-b52b-dbcff8152609"
 
 const rec = (title: string, program: string, days = 0): Event =>
   ({ id: `rec:${program}-${days}`, title, start: at(days), end: at(days) + HOUR, where: "Studio 2", place: "Hamel Rec Center", source: "rec", url: `https://crec.unh.edu/Program/GetProgramDetails?courseId=${program}&semesterId=x` })
@@ -48,10 +51,12 @@ test("a session's series is the same whatever day it's on, and a game, a booking
   expect(seriesOf({ ...oneOff("curated:russian-conversation-hour-2026-11-20-1400"), source: "curated" })?.key).toBe("curated:russian-conversation-hour")
 })
 
-test("a club's meeting always recurs; anything else once it's on in two weeks, so two days of one fair don't", () => {
+test("a club's meeting, a curated series, and a class on Campus Rec's calendar always recur; anything else once it's on in two weeks, so two days of one trip don't", () => {
   expect(recurs("club", [meeting("a")])).toBe(true)
-  expect(recurs("curated", [{ start: at(0) }, { start: at(1) }])).toBe(false)
-  expect(recurs("rec", [{ start: at(0) }, { start: at(7) }])).toBe(true)
+  expect(recurs("curated", [{ id: "curated:a-2026-11-16-1400", start: at(0) }])).toBe(true)
+  expect(recurs("rec", [{ id: `rec:${CLASS}-202611161215`, start: at(0) }])).toBe(true)
+  expect(recurs("rec", [{ id: "rec:trip", start: at(0) }, { id: "rec:trip", start: at(1) }])).toBe(false)
+  expect(recurs("rec", [{ id: "rec:trip", start: at(0) }, { id: "rec:trip", start: at(7) }])).toBe(true)
 })
 
 test("the directory lists each series once, with the weekdays it meets, its sessions to come soonest first, and an interest from its name", () => {
@@ -170,4 +175,64 @@ test("saves let go of a session once it's over, keep what's followed, and read a
   expect(pruned(saves, at(1))).toEqual({ sessions: {}, follows: ["presence:hillel"] })
   expect(readSaves({ sessions: [], follows: "x" })).toEqual(NO_SAVES)
   expect(readSaves(null)).toEqual(NO_SAVES)
+})
+
+//#region A term's last weeks, and a program of several sessions
+
+/** A Monday in Durham, by how many weeks from one in term, so the days of a week here are all in one week */
+const monday = (weeks: number) =>
+  atClock("2026-11-16", "00:00") + weeks * 7 * 24 * HOUR
+
+const curated = (slug: string, title: string, start: number): Event =>
+  ({ id: `curated:${slug}-${localDay(start)}-${hhmm(start).replace(":", "")}`, title, start, end: start + HOUR, where: "Murkland G10 Lounge", place: "Murkland Hall", source: "curated", url: "https://cola.unh.edu/languages" })
+
+test("[HOME-05] a weekly class or curated series with only one week of sessions left to come is still an activity, joined as its kind is", () =>
+  fc.assert(fc.property(
+    fc.integer({ min: -8, max: 8 }),
+    fc.uniqueArray(fc.integer({ min: 0, max: 4 }), { minLength: 1, maxLength: 5 }),
+    fc.integer({ min: 0, max: 4 }),
+    fc.integer({ min: 8, max: 20 }),
+    fc.boolean(),
+    (weeks, days, day, hour, hasSpots) => {
+      // The build's events start today (src/social/sources.mts), so in a term's last week these are all there is
+      const now = monday(weeks)
+      // Sessions on the program's calendar, as Fusion schedules its weekly classes, each by its appointment and start
+      const classes = days.map((day): Event => ({ ...rec("Vinyasa Yoga", "yoga"), id: `rec:${CLASS}-20261116${String(day).padStart(2, "0")}00`, start: now + day * 24 * HOUR + hour * HOUR, end: now + day * 24 * HOUR + (hour + 1) * HOUR, ...hasSpots && { left: 8 } }))
+      const hour_ = curated("russian-conversation-hour", "Russian Conversation Hour", now + day * 24 * HOUR + hour * HOUR)
+      const listings = directory([...classes, hour_], [], now)
+      expect(listings.map(({ key, join }) => ({ key, join }))).toEqual([
+        { key: "curated:russian-conversation-hour", join: "drop-in" },
+        { key: "rec:yoga", join: hasSpots ? "sign-up" : "drop-in" }
+      ])
+    }
+  ))
+)
+
+test("a fair on two days of one week isn't an activity, as only a series by its source's own word should be", () => {
+  // A one-off 25Live booking on two days is no series by any key, whatever weeks it's in
+  const fair = (days: number): Event => ({ ...oneOff(`25live:${days}`, days), source: "25live", title: "Study Abroad Fair" })
+  expect(directory([fair(0), fair(1), fair(7)], [], at(-1))).toEqual([])
+})
+
+test.fails("[HOME-15] a Campus Rec program whose sessions have different titles isn't named after its first session alone", () =>
+  fc.assert(fc.property(fc.boolean(), isFirst => {
+    const sessions = [rec("Lonesome Lake Snowshoe", "trips", 2), rec("Cross Country Skiing", "trips", 9)]
+    const [listing] = directory(isFirst ? sessions : sessions.toReversed(), [], at(-1))
+    expect(listing.key).toBe("rec:trips")
+    expect(listing.sessions).toHaveLength(2)
+    expect(["Lonesome Lake Snowshoe", "Cross Country Skiing"]).not.toContain(listing.name)
+  }))
+)
+
+test("a Campus Rec program whose sessions share a title is named by it", () => {
+  const [listing] = directory([rec("Vinyasa Yoga", "y", 2), rec("Vinyasa Yoga", "y", 9)], [], at(-1))
+  expect(listing.name).toBe("Vinyasa Yoga")
+})
+
+//#endregion
+
+test("[HOME-13] a sport club's practice tells the next meeting of its club on Wildcat Link, which isn't listed again as unposted", () => {
+  const club = { key: "presence:tennis", name: "Tennis", url: "https://unh.presence.io/organization/tennis", categories: ["Sport Clubs"] }
+  const listings = directory([practice(22)], [club], at(-1))
+  expect(listings.map(({ key, name, url, sessions }) => ({ key, name, url, sessions: sessions.length }))).toEqual([{ key: "dserec:22", name: "Tennis", url: club.url, sessions: 1 }])
 })

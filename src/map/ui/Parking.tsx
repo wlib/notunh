@@ -10,23 +10,26 @@
 
 import type { BruhChild } from "bruh/browser"
 import { type Read, r } from "bruh/reactive"
-import { type Answer, type Area, type Kind, type Permit, type Purpose, type Segment, type Stay, type Verdict, type Who, EVERY_DAY, PARKMOBILE_APP, WEEKDAYS, fits, nextChange, options } from "../../parking/model.mts"
+import { type Answer, type Area, type Kind, type Permit, type Purpose, type Segment, type Stay, type Verdict, type Who, EVERY_DAY, PARKMOBILE_APP, TOP, WEEKDAYS, fits, nextChange, options, shortlist } from "../../parking/model.mts"
 import { type ParkingData, TOWN_PAGE, WINTER_PAGE, checkedAt } from "../../parking/sources.mts"
 import { type Page, type Parking, fieldOf, fromField } from "../link.mts"
 import { defaultStay, purposeOfVisit, readPermit, stayOfVisit } from "../state/parking.mts"
 import { state } from "../state/map.mts"
+import type { Place } from "../../places/search.mts"
 import type { Visit } from "../../shared/visit.mts"
-import { localDay } from "../../shared/time.mts"
+import { HOUR, localDay } from "../../shared/time.mts"
 import { Counted, Day, DayTimeRange, Hour, HourRange, List, Minutes, Money, Quantity, Weekdays } from "../../shell/intl.tsx"
 import { minutes } from "./common.tsx"
+import { notLoaded } from "../../shell/observed.mts"
 import { Group } from "./Courses.tsx"
-import { Go, Head, Line, Row, placeNamed, share } from "./Pages.tsx"
+import { Head, Line, LinkLine, Row, directions, placeNamed, share } from "./Pages.tsx"
+import { chooseEnd } from "./Search.tsx"
 
 type ParkingPage = Extract<Page, { kind: "parking" }>
 type AreaPage = Extract<Page, { kind: "area" }>
 
-/** How many areas the sheet ranks: the best few, as the rest are further or don't fit */
-const TOP = 5
+/** How long after a stay that fits what comes next is still worth saying: about as it ends, not hours after */
+const SOON = HOUR
 
 const FITS = { yes: "Fits", no: "No", unknown: "Maybe" }
 const HEADLINE = { yes: "Fits", no: "Doesn't fit", unknown: "Winter ban may apply" }
@@ -38,6 +41,10 @@ const nowMs = () => state.now.peek() * 1000
 
 const lower = (text: string) =>
   text[0].toLocaleLowerCase() + text.slice(1)
+
+/** An area as a place to go to, at its point */
+const placeOf = (area: Area): Place =>
+  ({ lat: area.at[1], lon: area.at[0], name: area.name })
 
 /** Who's parking, by the permit kept here and what it's for */
 const whoOf = (purpose?: Purpose): Who =>
@@ -64,15 +71,17 @@ const becomes = (area: Area, next: Segment) =>
 
 /**
  * What changes next: where a stay is refused by the clock, when it opens again, "open from 6 PM"; where it fits, what
- * comes after it, "then permit required from 7 AM", where isAfter asks. Nothing where it's refused for another
- * reason, like its purpose
+ * comes after it, "then permit required from 7 AM", where isAfter asks and that's within SOON of its end. Nothing
+ * where it's refused for another reason, like its purpose
  */
 const NextChange = ({ area, verdict, stay, who, isAfter }: { area: Area, verdict: Verdict, stay: Stay, who: Who, isAfter?: boolean }) => {
   const isTimed = verdict.segments.some(segment => segment.kind === "closed" && segment.from === verdict.from)
   if (verdict.fits === "unknown" || (verdict.fits === "no" && !isTimed) || (verdict.fits === "yes" && !isAfter))
     return null
   const next = nextChange(area, who, verdict.fits === "no" ? verdict.from : verdict.segments.at(-1)!.from, state.holidays.peek())
-  return next && <> · {verdict.fits === "yes" && "then "}{becomes(area, next)} from <At at={next.from} stay={stay} /></>
+  if (!next || (verdict.fits === "yes" && next.from > stay.to + SOON))
+    return null
+  return <> · {verdict.fits === "yes" && "then "}{becomes(area, next)} from <At at={next.from} stay={stay} /></>
 }
 
 /** The stay as a thin bar, a run for each state, as long as it lasts */
@@ -136,7 +145,7 @@ const WinterRules = () =>
   <a class="go" href={WINTER_PAGE} target="_blank" rel="noopener">UNH's winter rules ›</a>
 
 const Missing = () =>
-  <p class="muted">Parking couldn't load. Try again once online.</p>
+  <p class="muted">{() => notLoaded(["parking"])}</p>
 
 /** The four fields a stay is asked for by: arrive, leave, your permit, and what for */
 const Fields = ({ stay, purpose, set }: { stay: Read<Stay>, purpose: Read<Purpose>, set: (change: Parking) => void }) => {
@@ -211,7 +220,20 @@ const OptionRow = ({ option, stay, purpose }: { option: ReturnType<typeof option
     onclick={() => state.go({ kind: "area", id: option.area.id, stay, purpose })}
   />
 
-/** Parking near a place for a stay: its four fields, and the areas ranked for it, the best few, and the nearest that doesn't fit, where it's nearer than those */
+/**
+ * Whether the address asked for a stay a page couldn't take, one that ends before it starts or times that aren't
+ * times, which the link leaves out (src/map/link.mts), so the page says what it shows instead rather than swap it in
+ * silence
+ */
+const isStayRefused = (page: ParkingPage | AreaPage) => {
+  const query = new URLSearchParams(globalThis.location.search)
+  return !page.stay && (query.has("arrive") || query.has("leave"))
+}
+
+const StayRefused = () =>
+  <p class="notice" role="status">The link's stay didn't make sense, so this is a stay from now</p>
+
+/** Parking near a place for a stay: its four fields, and the areas ranked for it, the few a sheet shows (shortlist) */
 export const ParkingView = ({ page }: { page: ParkingPage }) => {
   const fallback = defaultStay(nowMs())
   const asked = r(() => {
@@ -223,21 +245,19 @@ export const ParkingView = ({ page }: { page: ParkingPage }) => {
   const set = (change: Parking) =>
     state.amend({ ...asked.peek(), stay: stay.peek(), purpose: purpose.peek(), ...change })
   const place = placeNamed(page.place)
+  const isRefused = isStayRefused(page)
   state.focusAt(page, place && { place, label: place.name })
   return (
     <>
       <Head title={page.place ? `Parking near ${page.place}` : "Parking"} name="Parking" />
       <Fields stay={stay} purpose={purpose} set={set} />
+      {() => isRefused && !asked.value.stay && <StayRefused />}
       {() => {
         const data = state.parking.value
         if (!data.areas.length)
           return <Missing />
-        const all = options(data.areas, whoOf(purpose.value), stay.value, state.holidays.value, place && { to: place, walks: state.walks.value })
-        // The nearest area that doesn't fit, where it's nearer than some shown, so the lot a driver would try first says why not
-        const shown = all.slice(0, TOP)
-        const furthest = Math.max(...shown.map(option => option.walk?.meters ?? 0))
-        const nearer = all.slice(TOP).filter(option => option.fits === "no" && option.walk && option.walk.meters < furthest).sort((a, b) => a.walk!.meters - b.walk!.meters)[0]
-        const ranked = [...shown, ...nearer ? [nearer] : []]
+        const who = whoOf(purpose.value)
+        const ranked = shortlist(options(data.areas, who, stay.value, state.holidays.value, place && { to: place, walks: state.walks.value }), who.permit)
         return (
           <>
             <ul class="rows parking-rows" aria-label="Parking areas">
@@ -280,7 +300,7 @@ const Rules = ({ data, area, page }: { data: ParkingData, area: Area, page: Area
         <WinterRules />
       </Line>
       {within.map(other =>
-        <Line label={other.name}><Go to={{ ...page, id: other.id }}>{other.zone ? `Zone ${other.zone.number} ›` : "›"}</Go></Line>)}
+        <LinkLine to={{ ...page, id: other.id }}>{other.zone ? `${other.name} · Zone ${other.zone.number}` : other.name}</LinkLine>)}
     </div>
   )
 }
@@ -314,10 +334,11 @@ const AreaView = ({ data, area, page }: { data: ParkingData, area: Area, page: A
     <>
       <Head kind={kindOf(area)} title={area.name} />
       <p class="view-label">Your stay · <DayTimeRange from={new Date(stay.from)} to={new Date(stay.to)} /></p>
+      {isStayRefused(page) && <StayRefused />}
       <Answered area={area} stay={stay} purpose={page.purpose} />
       <div class="view-actions">
         {!area.guessed &&
-          <button type="button" class="button primary" onclick={() => { void state.directTo({ lat: area.at[1], lon: area.at[0], name: area.name }); state.go() }}>Directions</button>}
+          <button type="button" class="button primary" onclick={() => directions(placeOf(area), area.name)}>Directions</button>}
         <button type="button" class="button" onclick={() => share(area.name)}>Share</button>
         {area.zone && <a class="button" href={PARKMOBILE_APP} target="_blank" rel="noopener">Pay · ParkMobile zone {area.zone.number}</a>}
       </div>
@@ -329,36 +350,48 @@ const AreaView = ({ data, area, page }: { data: ParkingData, area: Area, page: A
   )
 }
 
-/** A parking area's page, once the areas have loaded */
+/** A parking area's page, once the areas have loaded, by its id however it's capitalized, as no two differ only so */
 export const AreaPageView = ({ page }: { page: AreaPage }) =>
   () => {
     const data = state.parking.value
-    const area = data.areas.find(area => area.id === page.id)
+    const id = page.id.toLocaleLowerCase()
+    const area = data.areas.find(area => area.id.toLocaleLowerCase() === id)
     if (area)
       return <AreaView data={data} area={area} page={page} />
-    return data.areas.length
-      ? <><Head title={page.id} /><p class="muted">No parking area by that name.</p></>
-      : <Missing />
+    return <>
+      <Head title={page.id} />
+      {data.areas.length ? <p class="muted">No parking area by that name.</p> : <Missing />}
+    </>
   }
 
 /** Parking's page for a visit: near its place, for its stay, for what it's for */
 export const parkingFor = (visit: Visit): ParkingPage =>
   ({ kind: "parking", place: visit.destination.place, stay: stayOfVisit(visit), purpose: purposeOfVisit(visit) })
 
-/** Search's parking: the sheet near where you're going, for "parking", and the areas by name, each with its kind */
+/** What search finds of parking: whether it's asked for, as "parking", and the areas by name */
+export const parkingFound = (typed: string) => {
+  const text = typed.trim().toLocaleLowerCase()
+  const areas = state.parking.value.areas
+  return {
+    isParking: text.length >= 3 && ("parking".startsWith(text) || text.includes("park")),
+    named:     text.length < 2 ? [] : areas.filter(area => area.name.toLocaleLowerCase().includes(text) || area.id.toLocaleLowerCase() === text)
+  }
+}
+
+/**
+ * Search's parking: the sheet near where you're going, for "parking", and the areas by name, each with its kind,
+ * which in the planner's fields is the trip's end, as a place is, where a route can go to it, and else its page
+ */
 export const ParkingResults = ({ query }: { query: Read<string> }) =>
   () => {
-    const text = query.value.trim().toLocaleLowerCase()
-    const areas = state.parking.value.areas
-    const named = text.length < 2 ? [] : areas.filter(area => area.name.toLocaleLowerCase().includes(text) || area.id.toLocaleLowerCase() === text)
-    const isParking = text.length >= 3 && ("parking".startsWith(text) || text.includes("park"))
+    const { isParking, named } = parkingFound(query.value)
     if (!named.length && !isParking)
       return null
     const to = state.to.value
     const near = to && placeNamed(to.name) ? to.name : undefined
     const rows: BruhChild[] = [
       isParking && <Row what={near ? `Parking near ${near}` : "Parking"} standing="›" onclick={() => state.go({ kind: "parking", place: near })} />,
-      ...named.slice(0, TOP).map(area => <Row what={area.name} sub={kindOf(area)} standing="›" onclick={() => state.go({ kind: "area", id: area.id })} />)
+      ...named.slice(0, TOP).map(area => <Row what={area.name} sub={kindOf(area)} standing="›" onclick={() => (!area.guessed && chooseEnd(placeOf(area))) || state.go({ kind: "area", id: area.id })} />)
     ]
     return <Group label="Parking">{rows}</Group>
   }

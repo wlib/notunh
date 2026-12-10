@@ -1,7 +1,7 @@
 // The static schedule, converted from GTFS by scripts/map/convert.mts
 
 import * as v from "valibot"
-import { arrayOf, objectOf, readJson } from "../shared/json.mts"
+import { arrayOf, objectOf, readJson, usable } from "../shared/json.mts"
 import { format } from "../shared/format.mts"
 import { Day, HOUR, addDays, localDay, offsetAt, weekday } from "../shared/time.mts"
 
@@ -52,7 +52,22 @@ export type Trip = {
   block?:   string
 }
 
-/** The JSON written at build time, by its version and the days it runs, its contents taken on trust */
+/**
+ * A trip, by the fields every page reads of every trip, the rest taken on trust, so one missing any is left out
+ * rather than thrown on where it's read
+ */
+const FitTrip = v.looseObject({
+  id:         v.string(),
+  route:      v.string(),
+  service:    v.string(),
+  headsign:   v.string(),
+  shape:      v.string(),
+  stops:      arrayOf<number>(),
+  times:      arrayOf<number>(),
+  timepoints: arrayOf<number>()
+}) as v.GenericSchema<unknown, Trip>
+
+/** The JSON written at build time, by its version and the days it runs, its contents taken on trust but its trips' */
 export const FeedData = v.object({
   version:  v.string(),
   start:    Day,
@@ -60,7 +75,7 @@ export const FeedData = v.object({
   routes:   arrayOf<Route>(),
   stops:    arrayOf<Stop>(),
   services: objectOf<Record<string, Service>>(),
-  trips:    arrayOf<Trip>(),
+  trips:    usable(FitTrip),
   shapes:   objectOf<Record<string, [number, number][]>>()
 })
 export type FeedData = v.InferOutput<typeof FeedData>
@@ -75,10 +90,23 @@ export const routeLabel = (route: Route) =>
     ? route.name
     : route.id.match(/[A-Z]/g)?.join("") ?? route.id[0]
 
+/**
+ * A stop's name as riders are told it, without GTFS's "Arrivals Only", which says only that nobody gets on there, as
+ * the trips' noPickup already do
+ */
+export const riderName = (name: string) =>
+  name.replace(/[\s(–-]*\barrivals only\b\)?\s*$/i, "")
+
+/** A timetable as read: its stops named for riders, and its routes by id */
 export const withIndexes = (data: FeedData): Feed => ({
   ...data,
+  stops:      data.stops.map(stop => ({ ...stop, name: riderName(stop.name) })),
   routesById: new Map(data.routes.map(route => [route.id, route]))
 })
+
+/** Whether a day is past the timetable's last, so its having no buses then says nothing of whether buses run */
+export const hasEnded = (feed: Pick<FeedData, "end">, day: Day) =>
+  day > feed.end
 
 /** The timetable a page loads, read as its format says (src/shared/format.mts): its own version is the timetable's */
 export const loadFeed = (response: Response) =>

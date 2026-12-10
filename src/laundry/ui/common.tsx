@@ -26,11 +26,13 @@ export const Star = ({ id }: { id: string }) =>
 export const When = ({ at, isSure }: { at: number, isSure?: boolean }) =>
   <>{isSure ? "" : "~"}<ClockTime at={new Date(at)} /></>
 
-/** A machine's number, and which of a stacked pair it is: "7 ↑" for the upper */
+/** A machine's number, and which of a stacked pair it is: "7 ↑" for the upper, said with its kind: "Dryer 7 upper," */
 export const Number = ({ machine }: { machine: Machine }) =>
   <span class="machine-number">
-    {machine.number}
+    <span class="visually-hidden">{machine.kind === "washer" ? "Washer" : "Dryer"} </span>
+    <span>{machine.number}</span>
     {machine.stack && <> <span aria-hidden="true">{machine.stack === "upper" ? "↑" : "↓"}</span><span class="visually-hidden">{machine.stack}</span></>}
+    <span class="visually-hidden">,</span>
   </span>
 
 /** When none is free, when the next should be: "next ~9:40 PM", or that one's done but not emptied; in short where there's little room */

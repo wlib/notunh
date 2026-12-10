@@ -7,37 +7,30 @@
 
 import { getScope, r, runIn, type Read } from "bruh/reactive"
 import { type Observed, poll, resource } from "bruh/time"
-import { type Status, status } from "../../dining/hours.mts"
-import { type Hall, type Meal, fileUrl } from "../../dining/menus.mts"
-import { diningNow, mealHour } from "../../dining/now.mts"
+import { type Status, menuDays, status } from "../../dining/hours.mts"
+import { type Hall, type Meal, Meals, fileUrl } from "../../dining/menus.mts"
+import { diningNow, mealFor, mealTime } from "../../dining/now.mts"
+import { COUNTS_POLL, askCounts } from "../../laundry/counts.mts"
 import type { RoomSummary, Summaries } from "../../laundry/infer.mts"
 import { ROOMS, STARRED, readStarred } from "../../laundry/rooms.mts"
 import type { Room } from "../../laundry/upstream.mts"
 import type { Building } from "../../places/buildings.mts"
-import { arrayOf, getJson } from "../../shared/json.mts"
 import { slug } from "../../shared/slug.mts"
 import { localDay, localMinutes } from "../../shared/time.mts"
-import { LIVE, LOADING, jsonOf, loadFile, reported } from "../../shell/observed.mts"
+import { LOADING, jsonOf, loadFile } from "../../shell/observed.mts"
 import { isVisible } from "../../shell/lifecycle.mts"
 import { toggled } from "../../shell/state.mts"
 import { synced } from "../../shell/sync.mts"
 import type { MapData } from "./data.mts"
 
-// The collector's counts are cached for 5 minutes, so asking sooner would only hear the same answer
-const COUNTS_POLL_MS = 5 * 60_000
-
-const MEALS = loadFile(jsonOf(arrayOf<Meal>()), () => {})
+const MEALS = loadFile(jsonOf(Meals), () => {})
 
 /** What a live source last answered, and when it was received, if ever, and whether the last ask of it failed */
 export type Live<T> = { value?: T, received?: number, isFailing: boolean }
 
-/** The meal a clock hour is for, as the dining page opens on it (src/dining/state.mts) */
-export const mealAt = (hour: number) =>
-  hour < 10 ? "breakfast" : hour < 15 ? "lunch" : "dinner"
-
 /**
- * A hall now: whether it's open and till when, and the meal it's serving, or serves as it opens later today, once
- * today's menu has loaded
+ * A hall now: whether it's open and till when, where its hours now are known, and the meal it's serving, or serves as
+ * it next opens, once that day's menu has loaded
  */
 export type HallNow = Hall & { standing?: Status, meal?: Meal }
 
@@ -54,36 +47,39 @@ export const createCampus = ({ menus, buildings, now }: Pick<MapData, "menus" | 
   const minute = r(() => Math.floor(now.value / 60))
   const day = r(() => localDay(minute.value * 60_000))
 
+  /** Durham's wall clock at the minute */
+  const wall = r(() => ({ day: day.value, minute: localMinutes(minute.value * 60_000) }))
+
+  /** Each hall's standing, where its hours now are known, and the day and meal it serves from now or next */
+  const standings = r(() =>
+    Object.fromEntries(menus.value.halls.map(({ id }) => {
+      const hours = menus.value.hours[id]
+      const standing = hours && status(hours, wall.value, menuDays(menus.value, id))
+      return [id, { standing, due: mealTime(standing, wall.value) }]
+    }))
+  )
+
   /**
-   * Each hall's meals today, as a resource of its own (bruh/time) of today's menu file, loaded however many tries it
-   * takes once anything shows the halls' meals, each as it loads, the day before's kept until today's has
+   * Each hall's meals on the day it serves from now or next, as a resource of its own (bruh/time) of that day's menu
+   * file, loaded however many tries it takes once anything shows the halls' meals, each as it loads, the day before's
+   * kept until the next's has
    */
   const loads = new Map<string, Observed<Meal[] | undefined>>()
   const servedAt = (id: string) => {
     let found = loads.get(id)
     if (!found)
       loads.set(id, found = runIn(scope, () => resource(r(() => {
-        const file = wantsMeals.value ? menus.value.days[id]?.[day.value]?.file : undefined
+        const file = wantsMeals.value ? menus.value.days[id]?.[standings.value[id].due.day]?.file : undefined
         return file && fileUrl(file)
       }), async (url, signal) => url ? MEALS(url, signal) : undefined, LOADING)))
     return found.last.value?.value
   }
 
-  /** Durham's wall clock at the minute */
-  const wall = r(() => ({ day: day.value, minute: localMinutes(minute.value * 60_000) }))
-
   /** Each hall now, once asked for */
   const halls = r((): HallNow[] =>
     menus.value.halls.map(hall => {
-      const hours = menus.value.hours[hall.id]
-      const meals = servedAt(hall.id) ?? []
-      const standing = hours && status(hours, wall.value)
-      const wanted = mealAt(mealHour(standing, wall.value))
-      return {
-        ...hall,
-        standing,
-        meal: meals.find(({ meal }) => meal === wanted) ?? meals.find(({ meal }) => meal === "brunch") ?? meals.at(-1)
-      }
+      const { standing, due } = standings.value[hall.id]
+      return { ...hall, standing, meal: mealFor(servedAt(hall.id) ?? [], due.meal) }
     })
   )
 
@@ -91,11 +87,7 @@ export const createCampus = ({ menus, buildings, now }: Pick<MapData, "menus" | 
   const dining = r(() => diningNow(halls.value, wall.value))
 
   /** Every laundry room's counts, as last answered while something shows them and the page is in view, and how asking is going */
-  const polled = poll(r(), reported((_, signal) => getJson<Summaries>("/api/laundry/rooms", { signal })), {
-    active: r(() => wantsCounts.value && isVisible.value),
-    every:  COUNTS_POLL_MS,
-    ...LIVE
-  })
+  const polled = poll(r(), askCounts, { active: r(() => wantsCounts.value && isVisible.value), ...COUNTS_POLL })
   const counted = r((): Live<Summaries> => ({ value: polled.last.value?.value, received: polled.last.value?.received, isFailing: polled.error.value !== undefined }))
 
   /** The rooms starred, as the laundry page stars them */

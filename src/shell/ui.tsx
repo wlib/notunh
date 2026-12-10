@@ -3,13 +3,20 @@
 // Rendered on either side: #jsx is bruh's browser JSX in a page's code and its server JSX where pages are rendered at
 // build time (package.json imports), so a page's shell and its app share these
 
-/** The app's name leading home, then the page's own */
-export const AppTitle = ({ page }: { page: string }) =>
-  <h1 class="app-title">
-    <a href="/">notunh</a>
-    <span aria-hidden="true">/</span>
-    {page}
-  </h1>
+/**
+ * The app's name leading home, then the page's own, the page's heading unless what it shows has one of its own, as an
+ * event's page has its title
+ */
+export const AppTitle = ({ page, isHeading = true }: { page: string, isHeading?: boolean }) => {
+  const Tag = isHeading ? "h1" : "p"
+  return (
+    <Tag class="app-title">
+      <a href="/">notunh</a>
+      <span aria-hidden="true">/</span>
+      {page}
+    </Tag>
+  )
+}
 
 /** An icon from base.css, like "close" */
 export const Icon = ({ name }: { name: string }) =>

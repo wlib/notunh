@@ -12,43 +12,47 @@
 // says where it is, which the map marks. What's said of a person is their scheduled teaching from the registrar's
 // sections, and of a room 25Live doesn't book its classes, which never make it free
 
+import { notLoaded } from "../../shell/observed.mts"
+import { isSameJson, isSameList } from "../../shell/state.mts"
 import type { BruhChild } from "bruh/browser"
-import { type Read, type Write, r, untrack, watch } from "bruh/reactive"
+import { type MaybeReactive, type Read, type Write, isReactive, r, untrack, watch } from "bruh/reactive"
 import type { Page } from "../link.mts"
 import { urlOf } from "../link.mts"
 import { state } from "../state/map.mts"
-import { type CourseEvent, type Meeting, type Section, type Term, KINDS, codeOf, courseOf, meets, registrarUrl, rmpUrl, standing } from "../../courses/course.mts"
+import { type CourseEvent, type Meeting, type Section, type Term, KINDS, codeOf, courseOf, meetingSpan, meets, registrarUrl, rmpUrl, standing } from "../../courses/course.mts"
 import type { Courses } from "../../courses/browser/terms.mts"
 import { type Person, nextTeaching } from "../../courses/people.mts"
 import { mailto } from "../../courses/email.mts"
-import { type Dated, datedFrom, daysOf, isSaved, keyOf, patternsOf } from "../../courses/saved.mts"
+import { type Dated, datedFrom, daysOf, isSaved, keyOf, oneOffsOf, patternsOf } from "../../courses/saved.mts"
+import { coursesOf, roomParts, whereAfter } from "../../courses/rooms.mts"
 import { type Room, eventOfFinal } from "../../courses/finals.mts"
 import type { YourFinal } from "../state/finals.mts"
 import { reqsOf } from "../../programs/prereqs.mts"
-import { type Event, type Pin, LINGER, WEEK, calendarOf, eventById, placeOf, upcoming, whereOf } from "../../social/event.mts"
+import { type Event, type Pin, LINGER, WEEK, calendarOf, eventById, gazetteerPlaceOf, isCampusWide, isPinId, placeOf, upcoming, whereOf } from "../../social/event.mts"
+import { placesIn } from "../../places/gazetteer.mts"
 import { calendarPath } from "../../social/calendar.mts"
 import { slugIn } from "../../social/curated.mts"
 import { isUnset } from "../../social/marks.mts"
 import { isPractice } from "../../social/sport.mts"
 import { type Fold, type FoldKind, folded, seriesOf } from "../../social/series.mts"
-import { askOf } from "../../social/ask.mts"
 import * as social from "../../social/browser/api.mts"
 import { share as shareStory } from "../../social/story.mts"
-import { type Act, Going, Moderate, SHARED, Times } from "../../social/ui.tsx"
-import { status as hallStatus, wallDate } from "../../dining/hours.mts"
+import { Asked, Going, Moderate, SHARED, Times, acting, following } from "../../social/ui.tsx"
+import { Opens, WallClock } from "../../dining/ui/common.tsx"
 import { boardableStops } from "../../transit/feed.mts"
 import { distance } from "../../geo/projection.mts"
 import { walkSeconds } from "../../routing/walks.mts"
 import { type Occurrence, type Visit, thereBy, visitOf } from "../../shared/visit.mts"
-import { type Day as CalendarDay, addDays, clockOf, daysBetween, localDay, localMinutes } from "../../shared/time.mts"
-import type { Place } from "../../places/search.mts"
+import { type Day as CalendarDay, TIME_ZONE, addDays, clockOf, daysBetween, localDay } from "../../shared/time.mts"
+import { today as currentDay } from "../../shell/lifecycle.mts"
+import { type Place, findByName } from "../../places/search.mts"
 import { type Chapter, chapterNamed } from "../../places/chapters.mts"
 import { servicesAt } from "../../places/services.mts"
 import { CATEGORIES, eraParts, profileNamed, statusText } from "../../places/profiles.mts"
-import { ClockRange, ClockTime, Count, Counted, Day, DayRange, List, Minutes, Weekdays, relativeDay } from "../../shell/intl.tsx"
+import { ClockRange, ClockTime, Count, Counted, Day, DayRange, List, Minutes, Weekdays, clockText, relativeDay } from "../../shell/intl.tsx"
 import { capture } from "../../shell/usage.tsx"
 import { Icon } from "../../shell/ui.tsx"
-import { minutes, nowMs, walkTo } from "./common.tsx"
+import { keeping, keyFrom, leaveFor, minutes, nowMs, walkTo } from "./common.tsx"
 import { RemindClass, RemindPlace, RemindVisit } from "./Remind.tsx"
 import { AreaPageView, ParkingView, parkingFor } from "./Parking.tsx"
 import { Group } from "./Courses.tsx"
@@ -85,9 +89,12 @@ const known = new Map<string, Pin>()
 export const learn = (id: string, pin: Pin | undefined) =>
   pin ? known.set(id, pin) : known.delete(id)
 
-/** An event by its id, or another calendar's id for it, if it's one of the build's, a game played, or a public pin listed, as it is there, so its page shows at once */
+/**
+ * An event by its id, or another calendar's id for it, if it's one of the build's, a game played, or a pin listed, as
+ * it is there, so its page shows at once, and follows the lists as they change
+ */
 const listedEvent = (id: string): Event | Pin | undefined =>
-  eventById([...state.pins.peek(), ...state.events.peek().events, ...state.events.peek().games], id)
+  eventById([...state.pins.value, ...state.events.value.events, ...state.events.value.games], id)
 
 /** Minutes after midnight on Durham's clock as a range, "2:10 – 3:30 PM", as the registrar's patterns are */
 export const Hours = ({ start, end }: Pick<Meeting, "start" | "end">) =>
@@ -95,7 +102,7 @@ export const Hours = ({ start, end }: Pick<Meeting, "start" | "end">) =>
 
 /** A Durham day as a row says it: "Today", "Tomorrow", "Thu" within the week, or "Nov 28" beyond it */
 export const DayName = ({ day }: { day: string }) => {
-  const away = daysBetween(localDay(nowMs()), day)
+  const away = daysBetween(currentDay.value, day)
   return (
     away >= 0 && away < 2 ? <>{relativeDay(away)}</> :
     away >= 0 && away < 7 ? <Day of={day} weekday="short" /> :
@@ -103,9 +110,21 @@ export const DayName = ({ day }: { day: string }) => {
   )
 }
 
+/** What the Tab key may stop at */
+const STOPS = "a[href], button, input, select, textarea, [tabindex]"
+
+/** The element the Tab key stops at next after one, or before it, as the page is now, if any */
+export const stopAfter = (from: HTMLElement, isBack = false): HTMLElement | undefined => {
+  const stops = [...document.querySelectorAll<HTMLElement>(STOPS)]
+    .filter(stop => stop === from || stop.tabIndex >= 0 && !stop.matches(":disabled") && stop.getClientRects().length > 0 && !stop.closest("[inert]"))
+  return stops[stops.indexOf(from) + (isBack ? -1 : 1)]
+}
+
 /**
  * A chip saying what's picked with the native picker laid invisibly over it, so a tap anywhere on it opens the
- * picker, which shows the value given whatever was picked in it before. Named, it's a form's field
+ * picker, which shows the value given whatever was picked in it before. Named, it's a form's field. One stop of the
+ * Tab key, as a chip is, where a browser would stop at each part of a date or a time; pressed, as a day picked,
+ * it's drawn so, its value saying what
  */
 export const PickChip = ({ type, name, label, value, min, max, isPressed, onpick, children }: {
   type: "date" | "time", name?: string, label: string, value: Read<string>, min?: string, max?: string,
@@ -119,6 +138,13 @@ export const PickChip = ({ type, name, label, value, min, max, isPressed, onpick
       max={max}
       aria-label={label}
       onclick={() => input.showPicker?.()}
+      onkeydown={event => {
+        const next = event.key === "Tab" && !event.altKey && !event.ctrlKey && !event.metaKey ? stopAfter(input, event.shiftKey) : undefined
+        if (next) {
+          event.preventDefault()
+          next.focus()
+        }
+      }}
       // What's picked is taken as it may be, and the field shows what that made of it, as iOS's Reset empties it
       onchange={() => {
         onpick(input.value)
@@ -128,7 +154,7 @@ export const PickChip = ({ type, name, label, value, min, max, isPressed, onpick
   watch([value], () => {
     input.value = value.value
   })
-  return <label class="chip pick" aria-pressed={isPressed && r(() => isPressed.value ? "true" : "false")}>{children}{input}</label>
+  return <label class={isPressed ? r(() => isPressed.value ? "chip pick pressed" : "chip pick") : "chip pick"}>{children}{input}</label>
 }
 
 /** Today, tomorrow, or any other day up to a last, as chips, the other day picked natively; named, it's a form's field */
@@ -156,7 +182,7 @@ export const DayChips = ({ day, last, name, onpick }: { day: Write<CalendarDay>,
         isPressed={r(() => day.value > tomorrow)}
         onpick={picked => pick(picked && picked >= today ? picked : today)}
       >
-        {r(() => day.value > tomorrow ? <DayName day={day.value} /> : "Other day")}
+        {() => day.value > tomorrow ? <DayName day={day.value} /> : "Other day"}
       </PickChip>
     </div>
   )
@@ -187,7 +213,7 @@ export const focusOn = (page: Page, name: string | undefined, at?: number) => {
 /** Directions to a place from where you are, leaving now, in place of any trip planned */
 const directNow = (place: Place) => {
   state.fromYou()
-  state.by.value = undefined
+  state.leaveNow()
   void state.directTo(place)
   return true
 }
@@ -205,15 +231,16 @@ export const directions = (to: Visit | Place | undefined, what: string) => {
     notice.value = `${what} is nowhere the map knows.`
 }
 
-/** The system's share sheet with the page's link, or the link copied where there's none */
-export const share = (title: string) => {
-  const url = location.origin + urlOf(state.page.peek())
+/** The system's share sheet with a page's link, the page shown's unless another's given, or the link copied where there's none */
+export const share = (title: string, page = state.page.peek()) => {
+  const url = location.origin + urlOf(page)
   ;(navigator.share?.({ title, url }) ?? navigator.clipboard?.writeText(url).then(() => notice.value = "Link copied."))?.catch(() => {})
 }
 
 /**
- * A page's head, whose title is the page's heading while the map's own is hidden: its name, which a Back to it says,
- * short where the title's long, over what kind of thing it is where the title alone doesn't say. The clubs' is a
+ * A page's head, whose title is the page's heading while the map's own is hidden, and where the keyboard's focus starts
+ * as the page opens (index.tsx): its name, which a Back to it says, short where the title's long, over what kind of
+ * thing it is where the title alone doesn't say. The clubs' is a
  * poster in sky, with what it gathers under its name, the one page in the sheet that is
  */
 export const Head = ({ kind, title, name, poster }: { kind?: BruhChild, title: string, name?: string, poster?: BruhChild }) => {
@@ -221,7 +248,7 @@ export const Head = ({ kind, title, name, poster }: { kind?: BruhChild, title: s
   return (
     <header class={poster ? "view-head poster sky" : "view-head"}>
       {kind && <p class="view-kind">{kind}</p>}
-      <h1>{title}</h1>
+      <h1 tabindex="-1">{title}</h1>
       {poster && <p class="poster-label">{poster}</p>}
     </header>
   )
@@ -263,9 +290,9 @@ export const LinkLine = ({ to, href, onclick, children }: { to?: Page, href?: st
     ? <a class="line link-line" href={href} {.../^https?:/.test(href) ? { target: "_blank", rel: "noopener" } : {}}><span>{children}</span><span>›</span></a>
     : <button type="button" class="line link-line" onclick={onclick ?? (() => state.go(to!))}><span>{children}</span><span>›</span></button>
 
-/** The room alone, "N343", where a page has already said the building */
+/** The room alone, "N343", where a page has already said the building, or all of what isn't a room: "On-line course" */
 export const roomOf = (where: string) =>
-  where.split(" ").at(-1) ?? where
+  roomParts(where)?.room ?? where
 
 /** The person a section's instructor is, by the id people are kept by */
 const personPage = ({ name, mail }: { name: string, mail?: string }): Page =>
@@ -286,46 +313,64 @@ export const sectionPage = (term: Pick<Term, "code">, section: Pick<Section, "cr
 const Days = ({ days }: { days: string }) =>
   <Weekdays days={daysOf(days)} style="narrow" />
 
-/** A section's weekly patterns as its time column says them: "Tue Thu" over "2:10 – 3:30 PM" */
+/**
+ * A section's weekly patterns as its time column says them: "Tue Thu" over "2:10 – 3:30 PM", or where it has none, its
+ * first meeting of one day by its date
+ */
 const Pattern = ({ section }: { section: Section }) => {
   const [first] = patternsOf(section)
-  return first ? <><Days days={first.days} /><small><Hours {...first} /></small></> : <>Arranged</>
+  const [once] = oneOffsOf(section)
+  return first ? <><Days days={first.days} /><small><Hours {...first} /></small></> :
+    once       ? <><Day of={once.from} month="short" day="numeric" /><small><Hours {...once} /></small></> :
+                 <>Arranged</>
 }
 
-/** Where a section meets, its first room, then any other in words: "Kingsbury N343 · Fri in N113" */
+/**
+ * Where a section meets, its first room, then any other in words, its building too where it's another's: "Kingsbury
+ * N343 · Fri in N113", "Horton 210 · Tue Thu in Kingsbury S320"
+ */
 const Where = ({ section }: { section: Section }) => {
   const [first, ...rest] = patternsOf(section)
   return first
-    ? <>{first.where}{rest.filter(({ where }) => where !== first.where).map(({ days, where }) => <> · <Days days={days} /> in {roomOf(where)}</>)}</>
-    : <>{section.meetings[0]?.where ?? ""}</>
+    ? <>{first.where}{rest.filter(({ where }) => where !== first.where).map(({ days, where }) => <> · <Days days={days} /> in {whereAfter(where, first.where)}</>)}</>
+    : <>{oneOffsOf(section)[0]?.where ?? section.meetings[0]?.where ?? ""}</>
 }
 
-const Loading = () =>
-  r(() => <p class="muted">{state.coursesFailed.value ? "The courses couldn't load. Try again once online." : "Loading courses…"}</p>)
+/** That the courses are loading, or couldn't, which they're tried again for, online or not, as it changes */
+const coursesStanding = () =>
+  state.coursesFailed.value ? notLoaded(["the courses"]) : "Loading courses…"
 
-/** The courses, once loaded, to show a page of */
-export const withCourses = (show: (courses: Courses) => BruhChild) =>
-  r(() => state.courses.value ? show(state.courses.value) : <Loading />)
+export const CoursesLoading = () =>
+  <p class="muted">{coursesStanding}</p>
 
-const Missing = ({ what, why = "Not in the terms notunh has now." }: { what: string, why?: string }) =>
+/**
+ * A page with nothing of its own to show, as what it's of is gone, was never there, or hasn't loaded: headed by what
+ * its link says it's of, so it's never without a heading, over why
+ */
+export const Missing = ({ what, why = "Not in the terms notunh has now." }: { what: string, why?: BruhChild }) =>
   <>
     <Head title={what} />
     <p class="muted">{why}</p>
   </>
 
+/** The courses, once loaded, to show a page of, which is headed by what its link says it's of until then */
+export const withCourses = (what: string, show: (courses: Courses) => BruhChild) =>
+  () => state.courses.value ? show(state.courses.value) : <Missing what={what} why={coursesStanding} />
+
 /** Where to go, how long it takes from here, and when to leave to be there in time, as a page's facts say */
 export const Facts = ({ where, place, visit, extra }: { where: string, place?: string, visit?: Visit, extra?: string }) =>
-  r(() => {
+  () => {
     const walk = walkTo(placeNamed(place))
+    const leave = visit && leaveFor(placeNamed(place), thereBy(visit))
     return (
       <p class="view-facts">
         <strong>{where}</strong>
         {extra && ` · ${extra}`}
         {walk !== undefined && <> · <Minutes value={minutes(walk)} /> walk</>}
-        {walk !== undefined && visit && thereBy(visit) - walk * 1000 > nowMs() && <> · leave by <ClockTime at={new Date(thereBy(visit) - walk * 1000)} /></>}
+        {leave !== undefined && leave > nowMs() && <> · leave by <ClockTime at={new Date(leave)} /></>}
       </p>
     )
-  })
+  }
 
 /** A class's place on the map, from the meeting, or else the section's first placed meeting */
 const placeOfSection = (section: Section, event?: CourseEvent) =>
@@ -333,7 +378,7 @@ const placeOfSection = (section: Section, event?: CourseEvent) =>
 
 /** What a course needs and unlocks, the unlocks as links to their pages, while the prerequisites load */
 const Needs = ({ code }: { code: string }) =>
-  r(() => {
+  () => {
     const prereqs = state.prereqs.value
     if (!prereqs)
       return <Line label="Needs · Unlocks"><span class="muted">…</span></Line>
@@ -346,7 +391,7 @@ const Needs = ({ code }: { code: string }) =>
         </span>
       </Line>
     )
-  })
+  }
 
 /** When the registrar's data was read, and what else a page's foot says */
 export const Source = ({ term, extra }: { term: Pick<Term, "fetched">, extra?: BruhChild }) =>
@@ -361,11 +406,11 @@ const FinalRoom = ({ room }: { room: Room }) =>
 
 /**
  * A section's final, each sitting, once this device is told it: its day, its time, and its room, or the rooms a
- * common exam is in, one of which is yours. A device the Worker says isn't verified is told how to see it, while the
- * term's finals are still to come
+ * common exam is in, one of which is yours. While the term's finals are still to come, a device the Worker says isn't
+ * verified is told how to see it, and a verified one that the term's finals aren't published yet, or couldn't be had
  */
 const SectionFinal = ({ term, section, finals }: { term: Term, section: Section, finals?: [string, string] }) =>
-  r(() => {
+  () => {
     const sittings = state.finalsOfSection(term, section)
     if (sittings.length)
       return sittings.map(final => {
@@ -379,10 +424,17 @@ const SectionFinal = ({ term, section, finals }: { term: Term, section: Section,
           </Line>
         )
       })
-    return verified.value === null && finals && localDay(nowMs()) <= finals[1] && meets(section) && (
-      <Line label="Final"><span class="muted">Verify your UNH email in <Go to={{ kind: "you" }}>You</Go> for its time and room</span></Line>
+    // Only while the term's finals are still to come, so never for a term without them, as J-Term is
+    if (!meets(section) || !finals || localDay(nowMs()) > finals[1])
+      return null
+    const missing = state.finalsMissing(term)
+    return (
+      verified.value === null ? <Line label="Final"><span class="muted">Verify your UNH email in <Go to={{ kind: "you" }}>You</Go> for its time and room</span></Line> :
+      missing === "unpublished" ? <Line label="Final"><span class="muted">Not published yet · finals <DayRange from={finals[0]} to={finals[1]} /></span></Line> :
+      missing === "failed" ? <Line label="Final"><span class="muted">Couldn't load its time and room</span></Line> :
+      null
     )
-  })
+  }
 
 const SectionView = ({ courses, term, section }: { courses: Courses, term: Term, section: Section }) => {
   const key = keyOf(term.code, section.crn)
@@ -407,7 +459,7 @@ const SectionView = ({ courses, term, section }: { courses: Courses, term: Term,
         title={section.title}
         name={codeOf(section)}
       />
-      {r(() => {
+      {() => {
         void nextId.value
         const event = next.peek()
         focusOn(sectionPage(term, section), event?.place ?? place, event?.start)
@@ -416,22 +468,22 @@ const SectionView = ({ courses, term, section }: { courses: Courses, term: Term,
         const visit = visitOf(event)
         return (
           <div>
-            <p class="view-label">{event.start <= nowMs() ? "Now" : event.key === "final" ? "Final" : "Next"}</p>
+            <p class="view-label">{event.start <= nowMs() ? "Now" : event.key === "final" ? "Final" : localDay(nowMs()) < meetingSpan(section).from ? "First class" : "Next"}</p>
             <p class="view-when"><When {...event} /></p>
             <Facts where={event.where} place={event.place} visit={visit} />
           </div>
         )
-      })}
-      {r(() => next.value?.place && <div class="view-actions">
+      }}
+      {() => next.value?.place && <div class="view-actions">
         <button type="button" class="button primary" onclick={() => directions(next.peek() && visitOf(next.peek()!), codeOf(section))}>Directions</button>
-      </div>)}
+      </div>}
       <div class="view-actions">
-        {r(() => {
+        {() => {
           void nextId.value
           const visit = !isFinal.peek() && next.peek() && visitOf(next.peek()!)
           // For this class, every meeting from the next on, or that one (src/reminders/queue.mts), saved or not
           return visit && <RemindClass visit={visit} section={key} code={courseOf(section)} />
-        })}
+        }}
         <button type="button" class="button" aria-pressed={r(() => saved.value ? "true" : "false")} onclick={() => saved.peek() ? state.unsave(found) : state.save(found)}>
           {r(() => saved.value ? "Saved" : "Save")}
         </button>
@@ -442,6 +494,10 @@ const SectionView = ({ courses, term, section }: { courses: Courses, term: Term,
           {patternsOf(section).map(meeting => <span class="muted"><Days days={meeting.days} /> <Hours {...meeting} /> · {meeting.place === place ? roomOf(meeting.where) : meeting.where}</span>)}
           <span class="muted">to <Day of={section.to} month="short" day="numeric" /></span>
         </Line>
+        {oneOffsOf(section).length > 0 &&
+          <Line label="Once">
+            {oneOffsOf(section).map(meeting => <span class="muted"><Day of={meeting.from} weekday="short" month="short" day="numeric" /> <Hours {...meeting} /> · {meeting.place === place ? roomOf(meeting.where) : meeting.where}</span>)}
+          </Line>}
         <SectionFinal term={term} section={section} finals={finals} />
         {section.instructors.map(instructor =>
           <Line label="Instructor">
@@ -453,11 +509,11 @@ const SectionView = ({ courses, term, section }: { courses: Courses, term: Term,
         <Needs code={courseOf(section)} />
         <Line label="Seats, restrictions"><a class="go" href={registrarUrl(term.code, section.crn)} target="_blank" rel="noopener">Course Search ›</a></Line>
         {place && <LinkLine to={{ kind: "place", name: place }}>{place}</LinkLine>}
-        {r(() => {
+        {() => {
           void nextId.value
           const visit = next.peek() && visitOf(next.peek()!)
           return visit && <LinkLine to={parkingFor(visit)}>Parking</LinkLine>
-        })}
+        }}
       </div>
       <Source term={term} extra={<> · CRN {section.crn}{finals && <> · finals <DayRange from={finals[0]} to={finals[1]} /></>}</>} />
     </>
@@ -471,7 +527,7 @@ const PersonView = ({ courses, person }: { courses: Courses, person: Person }) =
   return (
     <>
       <Head kind={<>Instructor · <List type="unit" items={codes} /></>} title={person.name} />
-      {r(() => {
+      {() => {
         void nextId.value
         const { current, next } = teaching.peek()
         focusOn({ kind: "person", id: person.id }, next?.place ?? current?.place, next?.start)
@@ -484,7 +540,7 @@ const PersonView = ({ courses, person }: { courses: Courses, person: Person }) =
               : <p class="muted">No more classes scheduled this term.</p>}
           </div>
         )
-      })}
+      }}
       <Week person={person} courses={courses} />
       <div class="lines">
         <LinkLine href={rmpUrl(person.name)}>RateMyProfessors</LinkLine>
@@ -503,11 +559,10 @@ const VisitActions = ({ visit, what, remind, children }: { visit: Visit, what: s
   <>
     <div class="view-actions">
       <button type="button" class="button primary" onclick={() => directions(visit, what)}>
-        Directions{r(() => {
-          const walk = walkTo(placeNamed(visit.destination.place))
-          const leave = walk === undefined ? undefined : thereBy(visit) - walk * 1000
+        Directions{() => {
+          const leave = leaveFor(placeNamed(visit.destination.place), thereBy(visit))
           return leave !== undefined && leave > nowMs() && <> · leave <ClockTime at={new Date(leave)} /></>
-        })}
+        }}
       </button>
     </div>
     <div class="view-actions">
@@ -532,23 +587,23 @@ const NextClass = ({ next }: { next: CourseEvent & { section: Section } }) => {
 
 /** Every class a person is scheduled to teach in the coming week, and their sections that don't meet in it */
 const Week = ({ person, courses }: { person: Person, courses: Courses }) =>
-  r(() => {
+  () => {
     const live = person.teaching.filter(({ term }) => courses.terms.includes(term))
     const week = datedFrom(live, courses.calendar, nowMs())
     const quiet = live.filter(({ section }) => !week.some(dated => dated.section === section))
     return (
       <>
-        <h3 class="eyebrow">This week</h3>
+        <h2 class="eyebrow">This week</h2>
         {week.length
           ? <ul class="rows">{week.map(dated => <ClassRow dated={dated} />)}</ul>
           : <p class="muted">No classes scheduled this week.</p>}
         {quiet.length > 0 && <>
-          <h3 class="eyebrow">Also teaching</h3>
+          <h2 class="eyebrow">Also teaching</h2>
           <ul class="rows">{quiet.map(({ term, section }) => <SectionRow term={term} section={section} />)}</ul>
         </>}
       </>
     )
-  })
+  }
 
 /** A dated class as a row: its day and time, its section, and its room, said to differ where it isn't the usual */
 const ClassRow =({ dated: { event, term, section } }: { dated: Dated }) => {
@@ -578,14 +633,17 @@ export const FinalRow = ({ yours: { term, section, final, event, clashes } }: { 
     onclick={() => state.go(sectionPage(term, section))}
   />
 
-/** A section as a row: its weekly pattern, its code and title, where it meets and who teaches it, and its CRN */
-export const SectionRow = ({ term, section, aside, class: className }: { term: Term, section: Section, aside?: BruhChild, class?: Read<string | undefined> }) =>
+/**
+ * A section as a row: its weekly pattern, its code and title, where it meets and who teaches it, and its CRN, and the
+ * term it's of while that's still to begin, unless what it's listed under says so
+ */
+export const SectionRow = ({ term, section, aside, class: className, isTermSaid = false }: { term: Term, section: Section, aside?: BruhChild, class?: Read<string | undefined>, isTermSaid?: boolean }) =>
   <Row
     class={className}
     aside={aside}
     time={<Pattern section={section} />}
     what={`${codeOf(section)} · ${section.title}`}
-    sub={<><Where section={section} />{section.instructors.length > 0 && <>{"\u00a0· "}<List items={section.instructors.map(({ name }) => name)} /></>}</>}
+    sub={<>{() => !isTermSaid && term.from > currentDay.value && <>{term.name} ·{"\u00a0"}</>}<Where section={section} />{section.instructors.length > 0 && <>{"\u00a0· "}<List items={section.instructors.map(({ name }) => name)} /></>}</>}
     standing={section.crn}
     onclick={() => state.go(sectionPage(term, section))}
   />
@@ -595,9 +653,9 @@ const Offered = ({ term, code, isLater }: { term: Term, code: string, isLater?: 
   const sections = term.sections.filter(section => courseOf(section) === code)
   return (!isLater || sections.length > 0) && (
     <>
-      <h3 class="eyebrow">{term.name}</h3>
+      <h2 class="eyebrow">{term.name}</h2>
       {sections.length
-        ? <ul class="rows">{sections.map(section => <SectionRow term={term} section={section} />)}</ul>
+        ? <ul class="rows">{sections.map(section => <SectionRow term={term} section={section} isTermSaid />)}</ul>
         : <p class="muted">Not offered.</p>}
     </>
   )
@@ -606,16 +664,22 @@ const Offered = ({ term, code, isLater }: { term: Term, code: string, isLater?: 
 /** A course's page: what it needs and unlocks, and its sections in each live term, then in the terms to come as they load */
 const CourseView = ({ courses, code }: { courses: Courses, code: string }) => {
   state.wantLater()
-  const title = courses.terms.flatMap(term => term.sections).find(section => courseOf(section) === code)?.title
+  /** Its title, from whichever term offers it, a term to come's once that loads */
+  const titled = (terms: readonly Term[]) =>
+    terms.flatMap(term => term.sections).find(section => courseOf(section) === code)?.title
   return (
     <>
-      <Head title={title ? `${code} · ${title}` : code} name={code} />
+      {() => {
+        const title = titled(courses.terms) ?? titled(state.later.value ?? [])
+        return <Head title={title ? `${code} · ${title}` : code} name={code} />
+      }}
       <div class="lines">
         <Needs code={code} />
         <ProgramsLine code={code} />
       </div>
+      {() => !courses.terms.length && state.coursesFailed.value && <CoursesLoading />}
       {courses.terms.map(term => <Offered term={term} code={code} />)}
-      {r(() => state.later.value?.map(term => <Offered term={term} code={code} isLater />) ?? (state.laterTerms.value.length > 0 && <p class="muted">Loading <List items={state.laterTerms.value.map(({ name }) => name)} />…</p>))}
+      {() => state.later.value?.map(term => <Offered term={term} code={code} isLater />) ?? (state.laterTerms.value.length > 0 && <p class="muted">Loading <List items={state.laterTerms.value.map(({ name }) => name)} />…</p>)}
       {courses.terms.length > 0 && <Source term={courses.terms[0]} />}
     </>
   )
@@ -641,7 +705,7 @@ export const EventRow = ({ event, day = localDay(nowMs()), standing, muted }: { 
     onclick={() => state.go({ kind: "event", id: event.id })}
   />
 
-const weekdayFormat = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "America/New_York" })
+const weekdayFormat = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: TIME_ZONE })
 
 /** What a save says for a few seconds, with the activity it offers to follow: "Saved Tuesday", Follow Yin Yoga */
 const savedNotice = r<{ day: string, follow?: { key: string, name: string } }>()
@@ -650,7 +714,7 @@ let noticeTimer: ReturnType<typeof setTimeout> | undefined
 /** The save's notice, at the sheet's foot */
 export const Toast = () =>
   <div class="toast-slot" aria-live="polite">
-    {r(() => {
+    {() => {
       const notice = savedNotice.value
       if (!notice)
         return
@@ -662,7 +726,7 @@ export const Toast = () =>
           savedNotice.value = undefined
         }}>Follow {follow.name}</button>}
       </p>
-    })}
+    }}
   </div>
 
 /** Saves one session, or takes the save back, never its activity, which the notice offers to follow */
@@ -683,7 +747,7 @@ const SaveStar = ({ event }: { event: Event }) =>
   <button
     type="button"
     class="star"
-    aria-label={`Save ${event.title} on ${weekdayFormat.format(event.start)}`}
+    aria-label={`Save ${event.title} on ${weekdayFormat.format(event.start)} at ${clockText(event.start)}`}
     aria-pressed={r(() => state.isSessionSaved(event) ? "true" : "false")}
     onclick={() => saveSession(event, !state.isSessionSaved(event))}
   >
@@ -707,13 +771,15 @@ const FoldRow = ({ fold: { fold, events, next }, day = localDay(nowMs()) }: { fo
   const now = nowMs()
   const id = `${location.pathname}:${day}:${fold}:${events[0].start <= now ? "now" : "later"}`
   const isToday = day === localDay(now)
+  // Told by one under way, as a fold of what's on now is, it says so, not that it's next
+  const isOn = next.start <= now
   const details: HTMLDetailsElement =
     <details open={openFolds.has(id)} ontoggle={() => details.open ? openFolds.add(id) : openFolds.delete(id)}>
       <summary class="row">
-        <span class="row-time">{localDay(next.start) === day || !day ? <ClockTime at={new Date(next.start)} /> : <DayName day={localDay(next.start)} />}<small>next</small></span>
+        <span class="row-time">{localDay(next.start) === day || !day ? <ClockTime at={new Date(next.start)} /> : <DayName day={localDay(next.start)} />}<small>{isOn ? "on" : "next"}</small></span>
         <span class="row-what">
           <strong class="truncate">{FOLDED[fold]} · <Count value={events.length} />{isToday && " today"}</strong>
-          <span class="muted truncate">Next: {next.title}{next.where && ` · ${next.where}`}</span>
+          <span class="muted truncate">{isOn ? "On" : "Next"}: {next.title}{next.where && ` · ${next.where}`}</span>
         </span>
         <span class="row-state">›</span>
       </summary>
@@ -722,54 +788,69 @@ const FoldRow = ({ fold: { fold, events, next }, day = localDay(nowMs()) }: { fo
   return <li class={`fold fold-${fold}`}>{details}</li>
 }
 
+/** Something else at a time a list of events takes in among its rows: its key, kept by, and its row, made once */
+export type Also = { start: number, key: unknown, row: () => BruhChild }
+
 /**
  * A list's events as folded in src/social/series.mts, the same in every list: one-offs and what's yours as rows, at
  * most `rows` of the one-offs, then each kind of what recurs as one line, the sooner next first, or in a list with
  * no cap, a kind with one event as a row among the rest by its time. What else is yours at a time, as a saved class is
- * on the home, is given as rows of its own and takes its place among them by when
+ * on the home, is given as rows of its own and takes its place among them by when. Drawn again as the clock and the
+ * lists move, each row kept by what it shows (`keeping`), so it stays where it is, focused or not, while the rest move
+ * around it; `standing` is drawn anew on each row
  */
-export const EventLines = ({ events, day, standing, rows: most, also = [] }: { events: (Event | Pin)[], day?: string, standing?: BruhChild, rows?: number, also?: { start: number, row: BruhChild }[] }) =>
-  r(() => {
+export const EventLines = ({ events, day, standing, rows: most, also = [] }: { events: MaybeReactive<readonly (Event | Pin)[]>, day?: string, standing?: () => BruhChild, rows?: number, also?: MaybeReactive<readonly Also[]> }) => {
+  const keep = keeping<unknown>()
+  return () => keep(row => {
+    const now = nowMs()
     const keys = state.recurringKeys.value
-    const { rows, folds } = folded(events, key => keys.has(key), state.yours, nowMs())
+    const { rows, folds } = folded(isReactive(events) ? events.value : events, key => keys.has(key), state.yours, now)
     // What's yours is never what the cap leaves out
     const kept = [...rows.filter(state.yours), ...rows.filter(event => !state.yours(event)).slice(0, most)]
     // A fold of one is a row, which in a list told whole, as a day of the week is, takes its place by its time
     const lone = most === undefined ? folds.filter(({ events }) => events.length === 1) : []
     const rest = folds.filter(fold => !lone.includes(fold))
-    return <>
-      {[
-        ...kept.map(event => ({ start: event.start, row: <EventRow event={event} day={day} standing={isPractice(event) ? undefined : standing} /> as BruhChild })),
-        ...lone.map(({ fold, events: [event] }) => ({ start: event.start, row: <EventRow event={event} day={day} muted={fold === "practice"} /> as BruhChild })),
-        ...also
+    const lineOf = ({ fold, events, next }: Fold<Event | Pin>) => events.length === 1
+      ? row(keyFrom(fold, next), () => <EventRow event={next} day={day} muted={fold === "practice"} />)
+      : row(keyFrom(fold, next.start <= now, next, ...events), () => <FoldRow fold={{ fold, events, next }} day={day} />)
+    return [
+      ...[
+        ...kept.map(event => ({ start: event.start, row: row(event, () => <EventRow event={event} day={day} standing={isPractice(event) ? undefined : standing} />) })),
+        ...lone.map(fold => ({ start: fold.next.start, row: lineOf(fold) })),
+        ...(isReactive(also) ? also.value : also).map(({ start, key, row: make }) => ({ start, row: row(key, make) }))
       ]
         .sort((a, b) => a.start - b.start)
-        .map(({ row }) => row)}
-      {rest.map(fold => fold.events.length === 1
-        ? <EventRow event={fold.events[0]} day={day} muted={fold.fold === "practice"} />
-        : <FoldRow fold={fold} day={day} />)}
-    </>
+        .map(({ row }) => row),
+      ...rest.map(lineOf)
+    ]
   })
+}
 
 /** How many events search lists */
 const FOUND = 5
 
-/** Search's events: those still to come whose title or place has every word typed, soonest first, but a series' sessions */
+/**
+ * The events still to come found by what's typed, by title, or by title and place together, a typo or an apostrophe
+ * aside (src/places/search.mts), soonest first, but a series' sessions, which Clubs & activities tells once
+ */
+export const eventsFound = (typed: string) => {
+  if (typed.trim().length < 2)
+    return []
+  const now = nowMs()
+  const keys = state.recurringKeys.value
+  const events = [...new Map([...state.events.value.events, ...state.pins.value].map(event => [event.id, event])).values()]
+    .filter(event => event.end + LINGER > now && !keys.has(seriesOf(event)?.key ?? ""))
+  return findByName(events, event => [event.title, `${event.title} ${event.place ?? ""} ${event.where}`], typed)
+    .sort((a, b) => a.start - b.start)
+    .slice(0, FOUND)
+}
+
+/** Search's events, as found */
 export const EventResults = ({ query }: { query: Read<string> }) =>
-  r(() => {
-    const words = query.value.trim().toLocaleLowerCase().split(/\s+/).filter(word => word.length > 1)
-    if (!words.length)
-      return null
-    const now = nowMs()
-    const events = [...new Map([...state.events.value.events, ...state.pins.value].map(event => [event.id, event])).values()]
-    const matched = events
-      .filter(event => event.end + LINGER > now && words.every(word => `${event.title} ${event.place ?? ""} ${event.where}`.toLocaleLowerCase().includes(word)))
-      .sort((a, b) => a.start - b.start)
-    // A series is told once, by Clubs & activities, so its sessions don't fill the events found
-    const keys = state.recurringKeys.value
-    const found = [...new Map(matched.filter(event => !keys.has(seriesOf(event)?.key ?? "")).map(event => [event.id, event])).values()].slice(0, FOUND)
+  () => {
+    const found = eventsFound(query.value)
     return found.length > 0 && <Group label="Events">{found.map(event => <EventRow event={event} />)}</Group>
-  })
+  }
 
 /** The dining hall a place is, by name, with its hours, where the menus know it */
 const hallOf = (name: string) => {
@@ -779,27 +860,39 @@ const hallOf = (name: string) => {
   return hours && { hall, hours }
 }
 
-/** A dining hall's standing now: "open till 8:00 PM", or "opens 11:00 AM", or "closed today" */
+/**
+ * A dining hall's standing now, as Campus has it and in dining's words: "open until 8:00 PM", "opens tomorrow 7:15 AM",
+ * "closed", or, where its hours today aren't known, that no menu is posted
+ */
 const HallHours = ({ name }: { name: string }) =>
-  r(() => {
-    const found = hallOf(name)
-    if (!found)
+  () => {
+    if (!hallOf(name))
       return null
-    const at = nowMs()
-    const standing = hallStatus(found.hours, { day: localDay(at), minute: localMinutes(at) })
+    const standing = state.hallsNow.value.find(hall => hall.name === name)?.standing
     return (
-      standing.isOpen ? <>open till <ClockTime at={wallDate(standing.closes)} timeZone="UTC" /></> :
-      standing.opens  ? <>opens {localDay(at) !== standing.opens.day && <><Day of={standing.opens.day} weekday="short" /> </>}<ClockTime at={wallDate(standing.opens)} timeZone="UTC" /></> :
+      !standing       ? <>no menu posted today</> :
+      standing.isOpen ? <>open until <WallClock at={standing.closes} /></> :
+      standing.opens  ? <>opens <Opens at={standing.opens} from={localDay(nowMs())} /></> :
                         <>closed</>
     )
-  })
+  }
+
+/** The places inside a building, as its offices and cafés, each opening its own page */
+const Inside = ({ name }: { name: string }) => {
+  const building = gazetteerPlaceOf(state.gazetteer.peek(), name)
+  const inside = building ? placesIn(state.gazetteer.peek(), building) : []
+  return inside.length > 0 && <>
+    <h2 class="eyebrow">Inside</h2>
+    <ul class="rows">{inside.map(place => <Row what={place.name} standing="›" onclick={() => state.go({ kind: "place", name: place.name })} />)}</ul>
+  </>
+}
 
 /** How far a stop may be to count as a place's own */
 const NEARBY_M = 400
 
 /** The stop nearest a place that buses pick up at, and its next departures in brief, which opens the stop */
 const NearestStop = ({ place }: { place: Place }) =>
-  r(() => {
+  () => {
     const feed = state.feed.value
     const boardable = boardableStops(feed)
     const nearest = feed.stops
@@ -811,21 +904,20 @@ const NearestStop = ({ place }: { place: Place }) =>
     const departures = departuresFrom(nearest.index)
     return (
       <>
-        <h3 class="eyebrow">Nearby</h3>
+        <h2 class="eyebrow">Nearby</h2>
         <ul class="rows">
           <Row
             what={nearest.stop.name}
-            sub={r(() => departures.value.length
+            sub={() => departures.value.length
               ? <span class="nearby-buses">{departures.value.slice(0, 3).map(({ route, shown, wait }) => <span><RouteBadge route={route} /> {shown[0] ? <Soon time={shown[0].time} /> : wait && <>every <Minutes value={minutes(wait.headway)} /></>}</span>)}</span>
-              : "No buses in the next few hours"
-            )}
+              : "No buses in the next few hours"}
             standing={<><Minutes value={minutes(walkSeconds(nearest.meters))} /> walk</>}
             onclick={() => state.go({ kind: "stop", id: nearest.stop.id })}
           />
         </ul>
       </>
     )
-  })
+  }
 
 /** A chapter's letters and whether it's a fraternity or sorority, as its page's head says over its name */
 export const ChapterKind = ({ chapter }: { chapter: Chapter }) =>
@@ -851,21 +943,31 @@ const PlaceView = ({ name }: { name: string }) => {
   const place = placeNamed(name)
   if (!place)
     return <Missing what={name} why="Nowhere the map knows." />
+  // A link typed in another case or by another name ("/map/place/MUB") is the place's own, once this view is done
+  if (place.name !== name) {
+    queueMicrotask(() => state.amend({ kind: "place", name: place.name }))
+    return null
+  }
   focusOn({ kind: "place", name }, name)
   const chapter = chapterNamed(name)
   const profile = profileNamed(state.profiles.peek(), name)
   const standing = profile && statusText(profile)
+  // Its events today and this week, each list drawn again only as what's in it changes, its rows kept (EventLines), so
+  // neither the clock nor the pins arriving makes the week anew under a tap
+  const here = r(() => state.todayList.value.filter(event => event.place === name), { isEqual: isSameList })
+  const isHere = r(() => here.value.length > 0)
+  const week = r(() => upcoming(state.events.value.events.filter(event => event.place === name), nowMs(), WEEK).flatMap(({ events }) => events), { isEqual: isSameList })
   return (
     <>
       <Head kind={chapter ? <ChapterKind chapter={chapter} /> : profile && CATEGORIES[profile.category]} title={name} />
       {chapter && <ChapterFacts chapter={chapter} />}
-      {r(() => {
+      {() => {
         const walk = walkTo(place)
         const hall = hallOf(name)
         const items: BruhChild[] = [...profile ? eraParts(profile) : hall ? ["Dining hall"] : [], ...walk !== undefined ? [<><Minutes value={minutes(walk)} /> walk</>] : [], ...hall ? [<HallHours name={name} />] : []]
         // Joined as text rather than by a list element, which fills in a tick later and would reflow the page under a scroll restored
         return items.length > 0 && <p class="view-facts">{items.flatMap((item, i) => i ? [" · ", item] : [item])}</p>
-      })}
+      }}
       {standing && <p class="view-facts">{standing}</p>}
       <div class="view-actions">
         <button type="button" class="button primary" onclick={() => directions(place, name)}>Directions</button>
@@ -875,22 +977,17 @@ const PlaceView = ({ name }: { name: string }) => {
       <PlaceGlance name={name} />
       {profile && profile.photos.length > 0 && <Photos name={name} photos={profile.photos} />}
       {profile && <Rating profile={profile} ranked={state.profiles.peek().ranked} />}
-      {r(() => {
-        const here = state.todayList.value.filter(event => event.place === name)
-        const week = upcoming(state.events.value.events.filter(event => event.place === name), nowMs(), WEEK).flatMap(({ day, events }) => events.map(event => ({ day, event })))
-        return <>
-          {here.length > 0 && <>
-            <h3 class="eyebrow">Here today</h3>
-            <ul class="rows"><EventLines events={here} /></ul>
-          </>}
-          <h3 class="eyebrow">This week</h3>
-          <ul class="rows">
-            <EventLines events={week.map(({ event }) => event)} day="" />
-            <NewEvent place={name} />
-          </ul>
-        </>
-      })}
+      {() => isHere.value && <>
+        <h2 class="eyebrow">Here today</h2>
+        <ul class="rows"><EventLines events={here} /></ul>
+      </>}
+      <h2 class="eyebrow">This week</h2>
+      <ul class="rows">
+        <EventLines events={week} day="" />
+        <NewEvent place={name} />
+      </ul>
       <SeriesHere name={name} />
+      <Inside name={name} />
       <NearestStop place={place} />
       <SpacesHere name={name} />
       <ScheduledNow name={name} />
@@ -911,7 +1008,7 @@ const PlaceView = ({ name }: { name: string }) => {
  * it today. Rooms, never a count of people, and a room with nothing on isn't said to be free
  */
 const ScheduledNow = ({ name }: { name: string }) =>
-  r(() => {
+  () => {
     const courses = state.courses.value
     if (!courses)
       return null
@@ -922,12 +1019,13 @@ const ScheduledNow = ({ name }: { name: string }) =>
     return (
       <details class="view-group">
         <summary><span class="eyebrow">Classes now · <Counted value={under.length} one="room" other="rooms" /></span><span class="row-state" aria-hidden="true">›</span></summary>
-        <ul class="rows">{under.map(({ term, section, meeting, event, also }) => {
+        <ul class="rows">{under.map(scheduled => {
+          const { term, section, meeting, event } = scheduled
           const then = courses.schedule.on({ room: meeting.where }, localDay(at)).find(({ event: later }) => later.start >= event.end)
           return (
             <Row
               time={<Span {...event} />}
-              what={<>{roomOf(meeting.where)} · <List type="unit" items={[section, ...also].map(courseOf)} /></>}
+              what={<>{roomOf(meeting.where)} · <List type="unit" items={coursesOf(scheduled)} /></>}
               sub={<>ends in <Minutes value={minutes((event.end - at) / 1000)} />{then && <> · then {courseOf(then.section)} at <ClockTime at={new Date(then.event.start)} /></>}</>}
               onclick={() => state.go(sectionPage(term, section))}
             />
@@ -936,58 +1034,82 @@ const ScheduledNow = ({ name }: { name: string }) =>
         {courses.terms.length > 0 && <Source term={courses.terms[0]} extra={CLASSES_ONLY} />}
       </details>
     )
-  })
+  }
 
 /**
- * An event: when and where, Directions and Remind me for getting there by its start, and for one made here, its
- * description, Going, the times to pick while its time is unset, its story to share, and editing, deleting or
- * reporting it; for UNH's, where it's from, as a line in the foot; for a game played, the sport and who against as
- * its title, then its final score, and nothing to save, add or get there by
+ * An event: when and where, and whether it's on now or ended; Directions and Remind me for getting there by its start,
+ * until it's ended, where it's somewhere to get to, not the whole campus; and for one made here, its description,
+ * Going, the times to pick while its time is unset, its story to share, and editing, deleting or reporting it; for
+ * UNH's, where it's from, as a line in the foot; for a game played, the sport and who against as its title, then its
+ * final score, and nothing to save, add or get there by. One of UNH's is as listed, and gone once no list has it; a
+ * pin is as the Worker tells this device (`following`), shown as known or listed meanwhile, as a list never says
+ * whose it is or who's going
  */
 const EventView = ({ id }: { id: string }) => {
   /** The curated series it's a session of, if it's one's */
   const series = slugIn(id)
-  const found = r<Event | Pin | null | undefined>(known.get(id) ?? listedEvent(id))
-  const problem = r<string>()
+  const isPin = isPinId(id)
+  /** The pin as the Worker last told this device of it, or none for one gone */
+  const answered = r<Pin | null | undefined>(known.get(id))
+  /** Why the pin's last read failed, while it's failing */
+  const failure = r<string>()
+  /** How it went, where that's known: deleted here by its host */
+  const went = r<string>()
+  /**
+   * The event shown, the same one for as long as it says the same, as the Worker's answer after a list's mostly does:
+   * the page is drawn again only for one that says something else, so what's open over it, as the question before
+   * deleting, isn't taken away by a read that changed nothing
+   */
+  const found = r((): Event | Pin | null | undefined =>
+    !isPin                       ? listedEvent(id) ?? null :
+    answered.value !== undefined ? answered.value :
+                                   listedEvent(id), { isEqual: isSameJson })
+  /** Whether it's to come, on now, or ended, which the page is drawn again for as it changes */
+  const phase = r(() => {
+    const event = found.value
+    const now = nowMs()
+    return !event ? undefined : now >= event.end ? "ended" : now >= event.start ? "on" : "ahead"
+  })
   /** What the Worker says of the pin now, shown and kept; none for one gone */
   const told = (pin: Pin | undefined) => {
-    found.value = pin ?? null
+    answered.value = pin ?? null
+    failure.value = undefined
     learn(id, pin)
   }
-  // A pin is asked for afresh, as what's known or listed may be stale, and a list never says whose it is or who's
-  // going; so is an id no list has, which may be a link-only pin's. One of UNH's is as listed
-  const shown = found.peek()
-  if (!shown || shown.source === "pin")
-    social.pin(id).then(told, (error: Error) => problem.value = error.message)
+  const read = isPin ? following(id, told, error => failure.value = error.message) : undefined
   // What comes back is shown, and the home's list asked again, as a time set or an event hidden changes it
-  const act: Act = f => () => {
-    notice.value = undefined
-    f().then(result => {
-      if (result && "refused" in result)
-        return notice.value = result.refused
-      if (result)
-        told(result)
-      void state.refreshPins()
-    }, (error: Error) => notice.value = error.message)
-  }
-  return r(() => {
-    if (found.value === undefined)
-      return <p class="muted">{problem.value ?? "Loading the event…"}</p>
-    if (found.value === null)
-      return <Missing what="This event is gone." why="It may have ended, or been taken down." />
+  const { act, isActing } = acting({
+    shown: () => answered.peek(),
+    show:  shown => answered.value = shown,
+    told,
+    gone:  () => told(undefined),
+    say:   words => notice.value = words,
+    read,
+    done:  () => void state.refreshPins()
+  })
+  return () => {
     const event = found.value
+    if (event === undefined)
+      return <p class="muted">{failure.value ?? "Loading the event…"}</p>
+    if (event === null) {
+      // Nowhere on the map any more
+      focusOn({ kind: "event", id }, undefined)
+      return <Missing what="This event is gone." why={went.value ?? (isPin ? "It may have ended, or been taken down." : "It's over, or no longer listed.")} />
+    }
     const pin = event.source === "pin" ? event as Pin : undefined
     const unset = isUnset(event)
     const { game } = event
     const result = game?.result
-    const visit = unset || result ? undefined : visitOf(event)
-    focusOn({ kind: "event", id }, event.place, visit && event.start)
-    const isAsked = pin && !unset && !pin.isGoing && pin.chosen !== undefined && (pin.marked?.includes(pin.chosen) ?? false)
+    const isEnded = phase.value === "ended"
+    /** Where it is, as somewhere to get to, which a place on the whole campus isn't */
+    const place = isCampusWide(state.gazetteer.value, event.place) ? undefined : event.place
+    const visit = unset || result || isEnded ? undefined : visitOf({ ...event, place })
+    focusOn({ kind: "event", id }, place, visit && event.start)
     const shareIt = () => pin
       ? shareStory(pin, location.origin).then(how => notice.value = SHARED[how], (error: Error) => error.name === "AbortError" ? undefined : notice.value = error.message)
       : share(event.title)
     const actions = <>
-      {pin && !unset && <Going pin={pin} act={act} />}
+      {pin && !unset && <Going pin={pin} act={act} isActing={isActing} />}
       {!pin && !result && <button type="button" class="button save-button" aria-pressed={r(() => state.isSessionSaved(event) ? "true" : "false")} onclick={() => saveSession(event, !state.isSessionSaved(event))}>
         <Icon name="star" /> {r(() => state.isSessionSaved(event) ? "Saved" : "Save")}
       </button>}
@@ -998,26 +1120,30 @@ const EventView = ({ id }: { id: string }) => {
       <>
         <Head kind={pin && <>A UNH student{pin.spots !== undefined && <> · <Counted value={pin.spots} one="spot" other="spots" /></>}</>} title={game?.result ? `${game.sport} ${againstOf(game)}`.trim() : event.title} />
         {result && <FinalScore result={result} />}
-        <p class="view-when">{unset ? "Time to pick" : <When {...event} />}</p>
-        <Facts where={whereOf(event)} place={event.place} />
+        <p class="view-when">
+          {unset ? "Time to pick" : <When {...event} />}
+          {!unset && !result && phase.value === "on" && <> · <span class="on">On now</span></>}
+          {!unset && !result && isEnded && " · Ended"}
+        </p>
+        <Facts where={whereOf(event)} place={place} />
         <PartOf event={event} />
         {event.left !== undefined && <p class="view-facts"><SpotsLeft event={event} /></p>}
-        {isAsked && <p class="ask" role="status">{askOf(pin).title}</p>}
+        {pin && <Asked pin={pin} />}
         {visit
           ? <VisitActions visit={visit} what={event.title} remind={<RemindVisit visit={visit} />}>{actions}</VisitActions>
           : <div class="view-actions">{actions}</div>}
         {pin?.description && <p class="view-body">{pin.description}</p>}
         {pin && unset && <Times pin={pin} act={act} />}
         <div class="lines">
-          {event.place && <LinkLine to={{ kind: "place", name: event.place }}>{event.place}</LinkLine>}
+          {place && <LinkLine to={{ kind: "place", name: place }}>{place}</LinkLine>}
           {visit && <LinkLine to={parkingFor(visit)}>Parking</LinkLine>}
           {!unset && !result && <CalendarLine path={calendarPath("event", id)} subscribe={series && calendarPath("series", series)} />}
           {!pin && <LinkLine href={event.url}>{calendarOf(event)?.name ?? "Source"}{event.checked && <> · checked <Day of={event.checked} month="short" day="numeric" /></>}</LinkLine>}
         </div>
-        {pin && <p class="view-foot muted"><Moderate pin={pin} act={act} onEdit={() => state.go({ kind: "edit", id })} onGone={() => told(undefined)} onReported={hidden => notice.value = hidden ? "Reported, and hidden." : "Reported."} /></p>}
+        {pin && <p class="view-foot muted"><Moderate pin={pin} act={act} onEdit={() => state.go({ kind: "edit", id })} onGone={() => { went.value = "You deleted it."; told(undefined); void state.refreshPins() }} onReported={hidden => notice.value = hidden ? "Reported, and hidden." : "Reported."} /></p>}
       </>
     )
-  })
+  }
 }
 
 /** An event of yours to edit, in the new event's form, as the Worker last told this device of it, else as it tells it now */
@@ -1026,15 +1152,16 @@ const EditEventView = ({ id }: { id: string }) => {
   const problem = r<string>()
   if (!found.peek())
     social.pin(id).then(pin => found.value = pin ?? null, (error: Error) => problem.value = error.message)
-  return r(() => {
+  return () => {
     const pin = found.value
     return (
       pin === undefined ? <p class="muted">{problem.value ?? "Loading the event…"}</p> :
+      pin === null      ? <Missing what="This event is gone." why="It may have ended, or been taken down." /> :
       // The form follows the clock on its own, as the new event's does, never remade by it
-      pin?.yours        ? untrack(() => <NewEventView pin={pin} />) :
+      pin.yours         ? untrack(() => <NewEventView pin={pin} />) :
                           <Missing what="Not your event." why="Only its host can edit it." />
     )
-  })
+  }
 }
 
 /** The kinds of page that read the courses as they open, so those load as the page does */
@@ -1049,7 +1176,7 @@ export const PageView = ({ page }: { page: Page }) => {
   notice.value = undefined
   return (
     <section class={page.kind === "program" ? "view program-view" : "view"}>
-      {page.kind === "section" ? withCourses(courses => {
+      {page.kind === "section" ? withCourses(`CRN ${page.crn}`, courses => {
           // A section of a term still to come, once those load
           const isLater = !courses.terms.some(term => term.code === page.term) && state.laterTerms.peek().some(term => term.code === page.term)
           if (isLater)
@@ -1060,12 +1187,12 @@ export const PageView = ({ page }: { page: Page }) => {
             isLater && !state.later.value ? <p class="muted">Loading the term…</p> :
             <Missing what={`CRN ${page.crn}`} />
         }) :
-        page.kind === "person" ? withCourses(courses => {
+        page.kind === "person" ? withCourses("Instructor", courses => {
           const person = courses.people.find(person => person.id === page.id)
           return person ? <PersonView courses={courses} person={person} /> : <Missing what="That instructor" />
         }) :
         page.kind === "room"       ? <RoomView where={page.where} /> :
-        page.kind === "course"     ? withCourses(courses => <CourseView courses={courses} code={page.code} />) :
+        page.kind === "course"     ? withCourses(page.code, courses => <CourseView courses={courses} code={page.code} />) :
         page.kind === "place"      ? <PlaceView name={page.name} /> :
         page.kind === "parking"    ? <ParkingView page={page} /> :
         page.kind === "area"       ? <AreaPageView page={page} /> :
@@ -1087,7 +1214,7 @@ export const PageView = ({ page }: { page: Page }) => {
         page.kind === "classes"    ? <ClassesView /> :
         page.kind === "phones"     ? <PhonesView /> :
                                      <EventView id={page.id} />}
-      {r(() => notice.value && <p class="notice" role="status">{notice.value}</p>)}
+      {() => notice.value && <p class="notice" role="status">{notice.value}</p>}
     </section>
   )
 }

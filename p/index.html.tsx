@@ -1,7 +1,8 @@
 /** @jsxImportSource bruh/server */
 
-// A pin's page, at /p/<id>, which the Worker serves with the pin's title and a line about it in place of these
-// (worker/social.mts), for link previews, and the app fills in from the pin itself (src/social/pin.tsx). It's built
+// A pin's page, at /p/<id>, which the Worker serves with the pin's title and a line about it in place of these, and a
+// summary of it as its one heading in place of the shell (worker/preview.mts), for link previews, and the app fills in
+// from the pin itself (src/social/pin.tsx). It's built
 // as a static page, so the service worker keeps one copy for every pin, and it opens with no account and no install
 
 import { MetaDocument } from "bruh/server"
@@ -44,7 +45,7 @@ export default () =>
       </head>
       <body>
         <main class="page pin" id="app">
-          <p class="muted">Loading the pin…</p>
+          <section class="shell"><p class="muted">Loading the pin…</p></section>
         </main>
       </body>
     </html>

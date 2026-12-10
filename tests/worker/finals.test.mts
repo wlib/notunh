@@ -67,7 +67,7 @@ const worker = () => {
   return { request, device }
 }
 
-test("finals are stored only with the build's token, and told by term only to a verified device, privately", async () => {
+test("[G-57] finals are stored only with the build's token, and told by term only to a verified device, privately", async () => {
   const { request, device } = worker()
   expect((await request(`/api/models/${FINALS}`, { body: { expect: null, state: finals } })).status).toBe(401)
   expect((await request(`/api/models/${FINALS}`, { body: { expect: null, state: finals }, bearer: TOKEN })).status).toBe(204)

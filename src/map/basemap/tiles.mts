@@ -88,16 +88,33 @@ export const sourcesOf = (url: string, version: string | undefined) => {
   ]
 }
 
+// How long a source but the last has to start answering a tile before the next is asked, as one of ours that stalls
+// would otherwise leave the map blank until maplibre gives up on it
+const SOURCE_TIMEOUT_MS = 5_000
+
 /**
  * Loads a tile for maplibre from the first of its sources that has it, honoring maplibre's abort, and an empty one
- * where no source does
+ * where no source does. A source that fails to answer, or doesn't start to within SOURCE_TIMEOUT_MS, is passed over
+ * for the next, as an error is, but for the last, whose failure is the load's
  */
 export const tileLoader = (version: string | undefined, load = fetch) =>
   async ({ url }: { url: string }, { signal }: AbortController) => {
-    for (const source of sourcesOf(url, version)) {
-      const response = await load(source, { signal })
-      if (response.ok)
-        return { data: await response.arrayBuffer() }
+    const sources = sourcesOf(url, version)
+    for (const [i, source] of sources.entries()) {
+      const isLast = i === sources.length - 1
+      const late = new AbortController()
+      const timer = isLast ? undefined : setTimeout(() => late.abort(new DOMException("The tile didn't come", "TimeoutError")), SOURCE_TIMEOUT_MS)
+      try {
+        const response = await load(source, { signal: isLast ? signal : AbortSignal.any([signal, late.signal]) })
+        clearTimeout(timer)
+        if (response.ok)
+          return { data: await response.arrayBuffer() }
+      }
+      catch (error) {
+        clearTimeout(timer)
+        if (isLast || signal.aborted)
+          throw error
+      }
     }
     return { data: new ArrayBuffer(0) }
   }

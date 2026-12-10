@@ -11,6 +11,7 @@ import type { GazetteerPlace } from "../places/gazetteer.mts"
 import type { Place } from "../places/search.mts"
 import { distance } from "../geo/projection.mts"
 import { CAMPUS } from "../places/durham.mts"
+import { ALIASES } from "./aliases.mts"
 import { type Day, Day as DaySchema, addDays, dayStart, localDay } from "../shared/time.mts"
 import { usable } from "../shared/json.mts"
 
@@ -184,11 +185,30 @@ export const daysFrom = <E extends Event>(events: readonly E[], now: number, fir
 export const upcoming = <E extends Event>(events: readonly E[], now: number, days: number): DayList<E>[] =>
   daysFrom(events, now, addDays(localDay(now), 1), days).filter(({ events }) => events.length > 0)
 
-/** The gazetteer place a name means: of those by the name, the nearest the middle of campus, as search picks */
-export const gazetteerPlaceOf = (gazetteer: readonly GazetteerPlace[], name: string | undefined) =>
-  name === undefined ? undefined : gazetteer
-    .filter(place => place.name === name)
-    .sort((a, b) => distance({ lon: a.at[0], lat: a.at[1] }, CAMPUS) - distance({ lon: b.at[0], lat: b.at[1] }, CAMPUS))[0]
+/**
+ * The gazetteer place a name means, as a link typed or shared has it: of those by the name, else by it in another
+ * case, else by the name it's another for (ALIASES, "MUB"), the nearest the middle of campus, as search picks
+ */
+export const gazetteerPlaceOf = (gazetteer: readonly GazetteerPlace[], name: string | undefined) => {
+  if (name === undefined)
+    return undefined
+  const lower = name.toLowerCase()
+  const aliased = Object.entries(ALIASES).find(([alias]) => alias.toLowerCase() === lower)?.[1]
+  const matches: ((place: GazetteerPlace) => boolean)[] = [
+    place => place.name === name,
+    place => place.name.toLowerCase() === lower,
+    place => place.name === aliased
+  ]
+  return matches.map(matching => gazetteer.filter(matching)).find(found => found.length > 0)
+    ?.sort((a, b) => distance({ lon: a.at[0], lat: a.at[1] }, CAMPUS) - distance({ lon: b.at[0], lat: b.at[1] }, CAMPUS))[0]
+}
+
+/**
+ * Whether a name is a whole campus's, as an event placed "at UNH" is, which says nothing of where on it, whatever else
+ * goes by the name: no point to mark, walk to, or plan a way to, as an event with its place to be decided
+ */
+export const isCampusWide = (gazetteer: readonly GazetteerPlace[], name: string | undefined) =>
+  name !== undefined && gazetteer.some(place => place.kind === "university" && place.name.toLowerCase() === name.toLowerCase())
 
 /** That place as a point by name, as the map marks it */
 export const placeOf = (gazetteer: readonly GazetteerPlace[], name: string | undefined): Place | undefined => {
@@ -200,9 +220,29 @@ export const placeOf = (gazetteer: readonly GazetteerPlace[], name: string | und
 export const placeNames = (gazetteer: readonly GazetteerPlace[]) =>
   [...new Set(gazetteer.map(place => place.name))].sort((a, b) => a.localeCompare(b, "en"))
 
-/** Where an event is, its place and where in it, the place said once where the where already names it */
-export const whereOf = ({ place, where }: Pick<Event, "place" | "where">) =>
-  (place && !where.startsWith(place) ? [place, where].filter(Boolean).join(" · ") : where || place) || "Place to be decided"
+/**
+ * Where an event is, its place and where in it, the place said once where the where already names it: whole, "Paul
+ * College 215", or by its first word and a room, as the registrar writes a class's, "Kingsbury N343", said with the
+ * place's whole name, "Kingsbury Hall N343"
+ */
+export const whereOf = ({ place, where }: Pick<Event, "place" | "where">) => {
+  const room = place && where.match(/^(\S+)\s+(.*\d.*)$/)
+  return (
+    !place || where.startsWith(place)       ? where :
+    room && place.split(" ")[0] === room[1] ? `${place} ${room[2]}` :
+                                              [place, where].filter(Boolean).join(" · ")
+  ) || "Place to be decided"
+}
+
+/**
+ * A pin's id as the device that made it made it, which no official event's is, as each of theirs names its calendar,
+ * "25live:…" (scripts/map/events.mts)
+ */
+export const PIN_ID = /^[\w-]{16,64}$/
+
+/** Whether an id could be a pin's, which the Worker is asked for, as no list need have it */
+export const isPinId = (id: string) =>
+  PIN_ID.test(id)
 
 /** A pin's page */
 export const pinPath = (id: string) =>

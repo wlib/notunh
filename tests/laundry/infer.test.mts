@@ -128,3 +128,21 @@ test("which of a stacked pair a machine is comes from the vendor's type name, an
   expect(normalize("r", upstream("Single Dryer")).stack).toBeUndefined()
   expect(snapshot("163302").every(m => m.stack === undefined)).toBe(true)
 })
+
+test("[LAUN-06] a running machine whose reported end has passed isn't said to be running till this very minute, however lately it reported", () =>
+  fc.assert(fc.property(fc.integer({ min: 0, max: 20 * 60 }), fc.integer({ min: 1, max: QUIET_RUNNING - 1 }), fc.constantFrom("washer" as const, "dryer" as const), (remaining, since, kind) => {
+    // Past the end the controller gave, and still inside the 25 minutes its report counts as fresh
+    fc.pre(since > remaining * 1000)
+    const m: Machine = { id: "m", room: "r", number: "1", kind, model: "SWNNY2SP115TW01", status: "running", raw: "IN_USE", at: NOW - since, remaining }
+    const { state, readyAt } = assess(m, NOW)
+    expect(state === "running" && readyAt === NOW).toBe(false)
+  }))
+)
+
+test("a running machine short of its reported end counts down to that end, as the controller said it", () =>
+  fc.assert(fc.property(fc.integer({ min: 1, max: 7200 }), fc.integer({ min: 0, max: QUIET_RUNNING - 1 }), (remaining, since) => {
+    fc.pre(since < remaining * 1000)
+    const m: Machine = { id: "m", room: "r", number: "1", kind: "washer", model: "SWNNY2SP115TW01", status: "running", raw: "IN_USE", at: NOW - since, remaining }
+    expect(assess(m, NOW)).toEqual({ state: "running", basis: "reported", readyAt: NOW - since + remaining * 1000 })
+  }))
+)

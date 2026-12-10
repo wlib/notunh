@@ -20,11 +20,16 @@ const endsSentence = (text: string, i: number) =>
   /\s/.test(text[i + 1] ?? " ") &&
   /(\p{L}{3}|[)\]])$/u.test(text.slice(0, i))
 
-// "Contains 2% or less of Salt", "Contains one or more of the following oils - Canola", or "Seasoning: Salt"
-const LABEL = /^(contains?\b.*?\bof\b(?: the following(?: \p{L}+)?)?)\s*[:-]?\s*(.*)$|^([^:]*):\s*(.*)$/iu
+// "Contains 2% or less of Salt", "Contains one or more of the following oils - Canola", "May contain peanuts", or
+// "Seasoning: Salt"
+const LABEL = /^(contains?\b.*?\bof\b(?: the following(?: \p{L}+)?)?|may contain\b)\s*[:-]?\s*(.*)$|^([^:]*):\s*(.*)$/iu
+
+/** Whether a label lists what a food may contain, rather than what it's made of */
+export const isMayContain = (name: string) =>
+  /^may contain$/i.test(name)
 
 /**
- * Lists with an item like "Contains 2% or less of: Salt, Yeast" become that label,
+ * Lists with an item like "Contains 2% or less of: Salt, Yeast" or "May contain peanuts" become that label,
  * made of the rest of the list
  */
 const groupLabels = (items: Ingredient[]): Ingredient[] => {
@@ -89,6 +94,12 @@ export const parseIngredients = (text: string): Ingredient[] => {
 
   return list(false)
 }
+
+/** Every name a "may contain" label lists, anywhere in the tree */
+export const mayContainIn = (ingredients: Ingredient[]): Set<string> =>
+  new Set(ingredients.flatMap(ingredient =>
+    isMayContain(nameOf(ingredient)) ? flattenIngredients(partsOf(ingredient)) : [...mayContainIn(partsOf(ingredient))]
+  ))
 
 /** Every name in the tree, depth first, as they're written */
 export const flattenIngredients = (ingredients: Ingredient[]): string[] =>

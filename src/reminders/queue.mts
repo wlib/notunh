@@ -36,11 +36,23 @@ export const targetsOf = (visits: readonly Visit[], offset: number, locate: Loca
   return { targets, complete: ahead.length <= size }
 }
 
-/** A reminder moved on to a target not planned yet, to be set with the Worker under its id, and the queue after it */
-const movedTo = (kept: Kept, [target, ...next]: Target[], complete: boolean, now: number): Kept => {
+/**
+ * A reminder moved on to a target not planned yet, to be set with the Worker under its id, and the queue after it.
+ * Every watch of the visit left was due by the time it got there, and the next's is due no sooner than it leaves, so
+ * a push of a watch due by the earlier of those is of the one left
+ */
+const movedTo = (kept: Kept, [target, ...next]: Target[], complete: boolean): Kept => {
   const queue = kept.queue!
-  return { ...unplanned(kept.id, kept.from, target, queue.travel, kept.headsUp), queue: { ...queue, next, complete, since: now } }
+  const moved = unplanned(kept.id, kept.from, target, queue.travel, kept.headsUp)
+  return { ...moved, queue: { ...queue, next, complete, since: Math.min(kept.end, moved.start - 1) } }
 }
+
+/**
+ * Whether a push is of a visit a class reminder has gone on from: its watch was due by the queue's `since`. One made
+ * before the Worker named its watch goes by when it was made, which is the lead or more before
+ */
+export const isGoneBy = ({ queue }: Pick<Kept, "queue">, wake: Wake) =>
+  queue !== undefined && (wake.for ?? wake.at) <= queue.since
 
 /** Whether a reminder is done with the visit it's for: told of it, or past it */
 const isDone = (kept: Kept, now: number) =>
@@ -48,15 +60,15 @@ const isDone = (kept: Kept, now: number) =>
 
 /**
  * A class reminder as of epoch seconds `now`, moved on from the visit it's for to the next still to come, once a push
- * of it came (`wake`) or it's done with; else as it was. A push from before the current visit was moved on to is of
- * one gone before, so going on is idempotent, and a queue drained stays on its last
+ * of it came (`wake`) or it's done with; else as it was. A push of a watch on a visit gone before, however late it
+ * comes, moves nothing, so going on is idempotent, and a queue drained stays on its last
  */
 export const movedOn = (kept: Kept, now: number, wake?: Wake): Kept => {
   const queue = kept.queue
-  if (!queue || (wake ? wake.at <= queue.since : !isDone(kept, now)))
+  if (!queue || (wake ? isGoneBy(kept, wake) : !isDone(kept, now)))
     return kept
   const next = queue.next.filter(({ visit }) => thereBy(visit) > now * 1000)
-  return next.length ? movedTo(kept, next, queue.complete, now) : kept
+  return next.length ? movedTo(kept, next, queue.complete) : kept
 }
 
 /**
@@ -76,7 +88,7 @@ export const toppedUp = (kept: Kept, visits: readonly Visit[], locate: Locate, n
   const [first, ...next] = ahead
   return isCurrent(first)
     ? { ...kept, queue: { ...kept.queue, next, complete } }
-    : movedTo(kept, ahead, complete, now)
+    : movedTo(kept, ahead, complete)
 }
 
 /** A class reminder's queue to begin with, after the visit it's set for, from its section's visits as of epoch seconds `now` */

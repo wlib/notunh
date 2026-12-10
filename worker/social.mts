@@ -10,7 +10,7 @@
 import { type SQL, and, eq, gt, inArray, isNotNull, isNull, lt, notInArray, or, sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/d1"
 import * as v from "valibot"
-import { type Pin, type Time, LINGER, LONG, MAX_SPOTS, MAX_TIMES, PINS_AHEAD, SHORT, isOn, pinPath } from "../src/social/event.mts"
+import { type Pin, type Time, LINGER, LONG, MAX_SPOTS, MAX_TIMES, PINS_AHEAD, PIN_ID, SHORT, isOn, pinPath } from "../src/social/event.mts"
 import { isSameTime, isUnset, sortedTimes, spanOf, timesToEdit } from "../src/social/marks.mts"
 import { askOf } from "../src/social/ask.mts"
 import { LINK_TTL, codeOf, parseCode } from "../src/social/link.mts"
@@ -24,7 +24,7 @@ import { Subscription, push } from "./push.mts"
 import { vapidOf } from "./reminders.mts"
 import { codes, devices, emails, going, links, marks, pins, reports, state } from "./schema.mts"
 import { type Credential, bearerFrom, credentialFrom } from "./session.mts"
-import { type Entries, type Key, FEED, SentEntries, absorbedByVersion } from "../src/shared/sync.mts"
+import { type Entries, type Entry, type Key, FEED, SentEntries, absorbedByVersion, joinedByVersion } from "../src/shared/sync.mts"
 import { type Format, readKept } from "../src/shared/format.mts"
 
 /** The device asking, and the person it belongs to */
@@ -57,7 +57,6 @@ export const REFUSALS = {
   "Full":                                                              409,
   "The time's set":                                                    409,
   "No such time":                                                      400,
-  "More are going than that":                                          409,
   "No such code, or it's expired":                                     404,
   "That code expired; show a new one":                                 404,
   "That's this device's own code; approve it on your other device":    409,
@@ -72,7 +71,15 @@ export const REFUSALS = {
   "This link was sent from another device; send a code from this one": 403
 } as const
 
-export type Refusal = { refused: keyof typeof REFUSALS }
+/** Edited to fewer spots than are going, saying how many are */
+type Fewer = `${number} are going; spots can't be fewer`
+const FEWER = /^\d+ are going; spots can't be fewer$/
+
+export type Refusal = { refused: keyof typeof REFUSALS | Fewer }
+
+/** The status the routes of before answered a refusal's words with, if they're a refusal's (legacy.mts) */
+export const statusOfRefusal = (words: string) =>
+  Object.hasOwn(REFUSALS, words) ? REFUSALS[words as keyof typeof REFUSALS] : FEWER.test(words) ? 409 : undefined
 
 /** A wrong guess at a code, with how many more the best of the asker's codes for that address still takes */
 export type Wrong = { refused: "Not the code", left: number }
@@ -86,8 +93,17 @@ const hex = (bytes: Uint8Array) =>
 const sha256 = async (text: string) =>
   hex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))))
 
-const ID = v.pipe(v.string(), v.regex(/^[\w-]{16,64}$/))
-const Text = (max: number) => v.pipe(v.string(), v.trim(), v.maxLength(max))
+const ID = v.pipe(v.string(), v.regex(PIN_ID))
+
+/**
+ * The characters that embed, override, or isolate the direction of text, which typed into an event's words would turn
+ * the page's own words after them around wherever they're shown inline
+ */
+const DIRECTION_CONTROLS = /[\u202A-\u202E\u2066-\u2069]/g
+
+/** Text as a person gives it: without direction controls, trimmed, to a length */
+const Text = (max: number) =>
+  v.pipe(v.string(), v.transform(text => text.replace(DIRECTION_CONTROLS, "")), v.trim(), v.maxLength(max))
 const Instant = v.pipe(v.number(), v.integer())
 
 /** A feature's switch: refused with 503 while it's named in SOCIAL_OFF */
@@ -190,19 +206,32 @@ const rowsWhere = (db: Db, where: SQL) =>
     reports: sql<number>`(select count(*) from ${reports} where ${reports.pin} = ${pins.id})`
   }).from(pins).where(where)
 
+/** Whether a pin's row is one to show: not hidden by reports, nor over by LINGER, as the lists and the prune have it */
+const isShown = (found: { row: Row, reports: number } | undefined, now: number): found is { row: Row, reports: number } =>
+  found !== undefined && found.reports < HIDE && found.row.end > now - LINGER
+
+/** What a device has to do with some pins, by pin: whether each is its person's, whether it's going, and what it marked */
+const minesOf = async (db: Db, rows: readonly Row[], who: Who) => {
+  const ids = rows.map(row => row.id)
+  const [goingTo, marked] = ids.length ? await Promise.all([
+    db.select({ pin: going.pin }).from(going).where(and(inArray(going.pin, ids), eq(going.device, who.device))),
+    db.select({ pin: marks.pin, time: marks.time }).from(marks).where(and(inArray(marks.pin, ids), eq(marks.device, who.device)))
+  ]) : [[], []]
+  const isGoing = new Set(goingTo.map(({ pin }) => pin))
+  return new Map(rows.map(row => [row.id, {
+    yours:   row.person === who.person,
+    isGoing: isGoing.has(row.id),
+    marked:  marked.filter(({ pin }) => pin === row.id).map(({ time }) => time).sort((a, b) => a - b)
+  }]))
+}
+
 /** A pin as read, with everything a Pin says, or none while there's no such pin to show */
 const readPin = async (db: Db, id: string, who: Who | undefined): Promise<Pin | undefined> => {
   const [found] = await rowsWhere(db, eq(pins.id, id))
-  if (!found || found.reports >= HIDE)
+  if (!isShown(found, Date.now()))
     return
-  const [counts, mine] = await Promise.all([
-    marksOf(db, [found.row]),
-    who && Promise.all([
-      db.select({ pin: going.pin }).from(going).where(and(eq(going.pin, id), eq(going.device, who.device))),
-      db.select({ time: marks.time }).from(marks).where(and(eq(marks.pin, id), eq(marks.device, who.device)))
-    ]).then(([isGoing, own]) => ({ yours: found.row.person === who.person, isGoing: isGoing.length > 0, marked: own.map(({ time }) => time).sort((a, b) => a - b) }))
-  ])
-  return pinOf(found.row, counts.get(id)!, found.going, mine)
+  const [counts, mine] = await Promise.all([marksOf(db, [found.row]), who && minesOf(db, [found.row], who)])
+  return pinOf(found.row, counts.get(id)!, found.going, mine?.get(id))
 }
 
 const Candidate = v.pipe(v.object({ start: Instant, end: Instant }), v.check(time => time.end > time.start, "A time ends after it starts"))
@@ -217,7 +246,10 @@ const NewPin = v.object({
   description: Text(LONG),
   place:       v.pipe(Text(SHORT), v.minLength(1)),
   where:       Text(SHORT),
-  times:       v.pipe(v.array(Candidate), v.minLength(1, "A time"), v.maxLength(MAX_TIMES, `At most ${MAX_TIMES} times`)),
+  times:       v.pipe(
+    v.array(Candidate), v.minLength(1, "A time"), v.maxLength(MAX_TIMES, `At most ${MAX_TIMES} times`),
+    v.check(times => times.every((time, i) => times.findIndex(other => isSameTime(time, other)) === i), "Each time once")
+  ),
   spots:       v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(MAX_SPOTS))),
   visibility:  v.picklist(["link", "public"])
 })
@@ -250,8 +282,9 @@ const makePin = async (made: v.InferInput<typeof NewPin>): Promise<Pin | Refusal
   if (refusal)
     return refusal
   const [{ n }] = await db.select({ n: sql<number>`count(*)` }).from(pins).where(and(eq(pins.person, who.person), gt(pins.created, now - DAY)))
+  // Refused, not too much at once (429), which a page takes for a failure to try again soon
   if (n >= MAX_PINS_A_DAY)
-    throw refused(`At most ${MAX_PINS_A_DAY} events a day`, 429)
+    throw refused(`At most ${MAX_PINS_A_DAY} events a day`, 403)
   await db.insert(pins).values({
     ...pin,
     ...spanOf(times),
@@ -268,18 +301,28 @@ const makePin = async (made: v.InferInput<typeof NewPin>): Promise<Pin | Refusal
 
 const Days = v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(PINS_AHEAD))
 
-/** The public pins on a Durham day, or on some days from it, soonest first */
+/**
+ * The pins on a Durham day, or on some days from it, soonest first: the public ones, and for a device asking as itself,
+ * its person's and those it's going to, link-only or not, as it has them, so their host and guests find them again.
+ * Asked without making the device one, as a read alone never does
+ */
 const pinsFrom = async (from: string, count = 1): Promise<Pin[]> => {
   const c = call()
   on(c, "pins")
   const day = parsed(Day, from)
   const days = parsed(Days, count)
+  const credential = credentialOf(c)
+  const who = credential && await whoIs(c.env, credential)
   const db = drizzle(c.env.DB)
   const now = Date.now()
-  const found = (await rowsWhere(db, and(eq(pins.visibility, "public"), lt(pins.start, dayStart(day) + days * DAY), gt(pins.end, dayStart(day) - LINGER))!))
+  const listed = who
+    ? or(eq(pins.visibility, "public"), eq(pins.person, who.person), inArray(pins.id, db.select({ pin: going.pin }).from(going).where(eq(going.device, who.device))))!
+    : eq(pins.visibility, "public")
+  const found = (await rowsWhere(db, and(listed, lt(pins.start, dayStart(day) + days * DAY), gt(pins.end, dayStart(day) - LINGER))!))
     .filter(({ reports }) => reports < HIDE)
-  const counts = await marksOf(db, found.map(({ row }) => row))
-  return found.map(({ row, going }) => pinOf(row, counts.get(row.id)!, going)).filter(pin => isOn(pin, day, now, days)).sort((a, b) => a.start - b.start)
+  const rows = found.map(({ row }) => row)
+  const [counts, mine] = await Promise.all([marksOf(db, rows), who && minesOf(db, rows, who)])
+  return found.map(({ row, going }) => pinOf(row, counts.get(row.id)!, going, mine?.get(row.id))).filter(pin => isOn(pin, day, now, days)).sort((a, b) => a.start - b.start)
 }
 
 /** A pin by its id, as the asking device has it, or none while there's no such pin to show */
@@ -316,7 +359,7 @@ const onPin = async (c: Call, id: string, byHost: boolean): Promise<{ row: Row, 
   const who = await asDevice(c)
   const db = drizzle(c.env.DB)
   const [found] = await rowsWhere(db, eq(pins.id, pin))
-  if (!found || found.reports >= HIDE)
+  if (!isShown(found, Date.now()))
     return no("No such event")
   if (byHost && found.row.person !== who.person)
     return no("Not your event")
@@ -449,8 +492,10 @@ const editPin = async (id: string, given: v.InferInput<typeof EditedPin>): Promi
       db.delete(going).where(eq(going.pin, row.id))
     ] : [db.delete(marks).where(and(eq(marks.pin, row.id), fits))]
   ])
-  if (!updated.length)
-    return no("More are going than that")
+  if (!updated.length) {
+    const [{ n }] = await db.select({ n: sql<number>`count(*)` }).from(going).where(eq(going.pin, row.id))
+    return { refused: `${n} are going; spots can't be fewer` }
+  }
   return (await readPin(db, row.id, who))!
 }
 
@@ -491,40 +536,89 @@ const report = async (id: string): Promise<{ hidden: boolean } | Refusal> => {
 
 //#region Linking devices
 
-/** The version a value kept says it is, as versionOf in src/shared/format.mts reads it: a safe whole number above 0 under version, else 0 */
-const versionSql = (value: string) =>
-  `iif(json_type(${value}, '$.version') = 'integer' and json_extract(${value}, '$.version') between 1 and 9007199254740991, json_extract(${value}, '$.version'), 0)`
+/** A row of your things as D1 keeps it: its value and marks as JSON */
+type StateRow = { key: string, value: string, at: number, by: string, wrote: number, items: string | null }
 
-const [WRITTEN, THERE] = [versionSql(`excluded."value"`), versionSql(`state."value"`)]
+/** How many times a write of your things is tried against rows that change as it's made */
+const TRIES = 16
+
+const entriesOf = (rows: StateRow[]): Entries =>
+  Object.fromEntries(rows.map(({ key, value, items, ...stamp }) => [key, { ...stamp, value: JSON.parse(value) as unknown, ...items !== null && { items: JSON.parse(items) as Entry["items"] } }]))
+
+/** An entry as a row's columns: value, stamp, writer, writer's own stamp, and marks */
+const columnsOf = ({ value, at, by, wrote, items }: Entry) =>
+  ({ value: JSON.stringify(value), at, by, wrote: wrote ?? at, items: items ? JSON.stringify(items) : null })
+
+/** Whether the row of a person's key in `table` (as the statement names it) is the one given, column by column */
+const isRow = (table: string, row: Omit<StateRow, "key">) => {
+  const column = (name: string) => sql.raw(`${table}."${name}"`)
+  return sql`${column("value")} = ${row.value} and ${column("at")} = ${row.at} and ${column("by")} = ${row.by} and ${column("wrote")} = ${row.wrote} and ${column("items")} is ${row.items}`
+}
+
+/** A person's things as rows, as kept, of the person `whose` names */
+const thingsWhere = (db: Db, whose: SQL) =>
+  db.select({ key: state.key, value: sql<string>`"state"."value"`, at: state.at, by: state.by, wrote: state.wrote, items: sql<string | null>`"state"."items"` }).from(state).where(whose)
 
 /**
- * Whether a row written to state is newer than the one there, as absorbedByVersion in src/shared/sync.mts decides: of a
- * newer version, else of the same and, as bruh/merge decides, a device's own rewrite by its own stamp of it
- * (`wrote`), anything else by the stamp. So two requests of one device at once, as from two tabs, keep its later
- * write whichever lands first
+ * A key of a person's written as an entry, where the row there is still the one read (`was`), or there's still none
+ * where none was read: what's written is worked out from what was read (src/shared/sync.mts), so it's never written
+ * over a row that's changed since, which is read and worked out again instead. Answers the key where it's written
  */
-const IS_NEWER = `${WRITTEN} > ${THERE} or (${WRITTEN} = ${THERE} and case when excluded."by" = state."by" then excluded."wrote" > state."wrote" else excluded."at" > state."at" or (excluded."at" = state."at" and excluded."by" > state."by") end)`
-/**
- * The stamp of a row written over the one there: a newer version's as it came, and of the same version, a device's
- * rewrite still stamped later than what it replaces
- */
-const NEWER_AT = `case when ${WRITTEN} > ${THERE} then excluded."at" else max(excluded."at", state."at" + (excluded."by" = state."by")) end`
+const writtenOver = (db: Db, person: SQL, key: string, entry: Entry, was: StateRow | undefined) => {
+  const { value, at, by, wrote, items } = columnsOf(entry)
+  return db.insert(state).values({ person, key, value: sql`${value}`, at, by, wrote, items: sql`${items}` })
+    .onConflictDoUpdate({
+      target:   [state.person, state.key],
+      set:      { value: sql`excluded."value"`, at, by, wrote, items: sql`excluded."items"` },
+      setWhere: was ? isRow(`"state"`, was) : sql`false`
+    })
+    .returning({ key: state.key })
+}
+
+/** A person's things as rows, by key */
+const rowsOf = async (db: Db, person: string) =>
+  new Map((await thingsWhere(db, eq(state.person, person))).map(row => [row.key, row]))
 
 /**
- * Everything of one person moved to another, as linking a device, or recovering one by its UNH address, does, in
- * the caller's one batch: its devices, pins and addresses, and each of its things, where it's newer than the
- * other's (bruh/merge's `merged`, as one statement). A write by one of its devices meanwhile is made as whoever
- * the device belongs to the moment it's written (syncState), so it lands on one side of the move or the other,
- * never on a person nobody is any more
+ * What moves one person's things to another's, as they're read now, as statements of the caller's one batch: each key
+ * of theirs written as the two join (joinedByVersion in src/shared/sync.mts: the newer by version and then by stamp, and
+ * of a list both have, both), and their row dropped, each only where both rows are still as read. A write by one of
+ * their devices meanwhile is made as whoever the device belongs to the moment it's written (syncState), so it lands on
+ * one side or the other; where it changed a row read here, that key is left to be moved again (`joinedThings`)
+ */
+const thingsMoved = async (db: Db, was: string, into: string) => {
+  const [theirs, ours] = await Promise.all([rowsOf(db, was), rowsOf(db, into)])
+  const kept = entriesOf([...ours.values()])
+  const next = joinedByVersion(kept, entriesOf([...theirs.values()]))
+  return [...theirs].flatMap(([key, row]) => {
+    const now = next[key] === kept[key] ? ours.get(key)! : { key, ...columnsOf(next[key]) }
+    return [
+      ...next[key] === kept[key] ? [] : [writtenOver(db, sql`${into}`, key, next[key], ours.get(key))],
+      db.delete(state).where(and(eq(state.person, was), eq(state.key, key), isRow(`"state"`, row),
+        sql`exists (select 1 from "state" as "into" where "into"."person" = ${into} and "into"."key" = ${key} and ${isRow(`"into"`, now)})`))
+    ]
+  })
+}
+
+/** Moves what's left of one person's things to another's, again for as long as rows change as it's done */
+const joinedThings = async (db: Db, was: string, into: string) => {
+  for (let tries = 0; tries < TRIES; tries++) {
+    const moving = await thingsMoved(db, was, into)
+    if (!moving.length)
+      return
+    await db.batch(moving as [typeof moving[number], ...typeof moving])
+  }
+  console.error("[link] things left to move", was, into)
+}
+
+/**
+ * Everything of one person moved to another, as linking a device does, in the caller's one batch: its devices, pins,
+ * addresses, and things (thingsMoved, read just before; any left once it's done are moved by `joinedThings`)
  */
 const join = (db: Db, was: string, into: string) => [
   db.update(devices).set({ person: into }).where(eq(devices.person, was)),
   db.update(pins).set({ person: into }).where(eq(pins.person, was)),
-  db.update(emails).set({ person: into }).where(eq(emails.person, was)),
-  db.insert(state)
-    .select(db.select({ person: sql<string>`${into}`.as("person"), key: state.key, value: state.value, at: state.at, by: state.by, wrote: state.wrote }).from(state).where(eq(state.person, was)))
-    .onConflictDoUpdate({ target: [state.person, state.key], set: { value: sql`excluded."value"`, at: sql.raw(NEWER_AT), by: sql`excluded."by"`, wrote: sql`excluded."wrote"` }, setWhere: sql.raw(IS_NEWER) }),
-  db.delete(state).where(eq(state.person, was))
+  db.update(emails).set({ person: into }).where(eq(emails.person, was))
 ] as const
 
 /**
@@ -571,12 +665,16 @@ const approve = async (shown: string): Promise<{ linked: true } | Refusal> => {
     return no("That code was already used")
   if (!other || link.expires <= Date.now())
     return no("That code expired; show a new one")
-  await db.batch([...join(db, other.person, who.person), db.update(links).set({ linked: true }).where(eq(links.code, link.code))])
+  await db.batch([...join(db, other.person, who.person), db.update(links).set({ linked: true }).where(eq(links.code, link.code)), ...await thingsMoved(db, other.person, who.person)])
+  await joinedThings(db, other.person, who.person)
   return { linked: true }
 }
 
-/** The new device asks whether its code has been approved, or none for a code that isn't its own */
-const linked = async (shown: string): Promise<{ linked: boolean, expires: number } | undefined> => {
+/**
+ * The new device asks whether its code has been approved, and whether it's expired by the Worker's clock, the one a
+ * code's time is kept by, whatever the device's says; or none for a code that isn't its own, or is long gone
+ */
+const linked = async (shown: string): Promise<{ linked: boolean, expires: number, expired: boolean } | undefined> => {
   const c = call()
   on(c, "link")
   const code = parsed(Code, shown)
@@ -584,7 +682,7 @@ const linked = async (shown: string): Promise<{ linked: boolean, expires: number
   if (!who)
     throw refused("Not this device's", 401)
   const [link] = await drizzle(c.env.DB).select({ linked: links.linked, expires: links.expires }).from(links).where(and(eq(links.code, code), eq(links.device, who.device)))
-  return link
+  return link && { ...link, expired: !link.linked && link.expires <= Date.now() }
 }
 
 //#endregion
@@ -609,7 +707,8 @@ const holds = async (db: Db, person: string, address: string, now: number) =>
  * Sends a six-digit code to a UNH address, for a device of the person asking to type back, and a link to it, which
  * verifies only on those devices too. Each send is a code of its own, so one asked for before, arriving late, still
  * works for its own CODE_TTL. A device sends to an address once every RESEND_AFTER, and an address is sent no more
- * than SENDS_AN_HOUR, however many ask, so nobody's inbox is flooded; both are thrown, as too much at once is
+ * than SENDS_AN_HOUR, however many ask, so nobody's inbox is flooded. The first is thrown as too much at once, as it
+ * passes in seconds; the second as refused, which a page shows in its words rather than as a failure to try again soon
  */
 const sendCode = async (given: string) => {
   const c = call()
@@ -631,7 +730,7 @@ const sendCode = async (given: string) => {
     const recent = await db.select({ device: codes.device, sent: codes.sent }).from(codes).where(and(eq(codes.address, address), gt(codes.sent, now - HOUR)))
     if (recent.length < SENDS_AN_HOUR || recent.some(({ device, sent }) => device === who.device && sent > now - RESEND_AFTER))
       throw refused("Just sent; try again in a few seconds", 429)
-    throw refused(`Too many codes sent to that address; try again in ${Math.ceil((Math.min(...recent.map(({ sent }) => sent)) + HOUR - now) / 60_000)} min`, 429)
+    throw refused(`Too many codes sent to that address; try again in ${Math.ceil((Math.min(...recent.map(({ sent }) => sent)) + HOUR - now) / 60_000)} min`, 403)
   }
   try {
     await send(c.env, {
@@ -752,36 +851,39 @@ const verifyLink = async (given: string, link: string): Promise<Verified | Refus
 //#region Your things, kept for you
 
 /**
- * Your things, kept for your person: what this device has written since it last asked, merged into the rows where
- * it's newer, by the Worker's clock (absorbedByVersion in src/shared/sync.mts: never a write of an older version over
- * a newer one's, and then as bruh/merge's `absorbed` takes it, no stamp later than now, a device's stamps taken back
- * by as far as its clock ran ahead when it asked, and a device's own rewrite never lost to its earlier write). Each
+ * Your things, kept for your person: what this device has written since it last asked, taken in by the Worker's clock
+ * (absorbedByVersion in src/shared/sync.mts: never a write of an older version over a newer one's, and then as
+ * bruh/merge's `absorbed` takes it, no stamp later than now, a device's stamps taken back by as far as its clock ran
+ * ahead when it asked, and a device's own rewrite never lost to its earlier write; and of a list, both joined). Each
  * value is kept as its JSON, as a value cleared is null. Answered with all of them as kept, which the device takes in
- * (src/shell/sync.mts). Each row is written as whoever the device belongs to at that moment, and only where it's
- * still newer than the row there, so neither a link nor another device's write at the same time loses anything.
- * Asked again, as when the answer was lost, it changes nothing
+ * (src/shell/sync.mts). Each row is written as whoever the device belongs to at that moment, and only where it's still
+ * the row read, else read and taken in again, so neither a link nor another device's write at the same time loses
+ * anything. Asked again, as when the answer was lost, it changes nothing
  */
 const syncState = async (given: Entries, at?: number): Promise<Entries> => {
   const c = call()
   on(c, "sync")
   await limited(c)
   const sent = parsed(SentEntries, given)
+  const asked = parsed(v.optional(v.pipe(v.number(), v.safeInteger())), at)
   const { device } = await asDevice(c)
-  type Row = { key: string, value: string, at: number, by: string, wrote: number }
-  const things = c.env.DB.prepare(`select state.key, state.value, state.at, state.by, state.wrote from state join devices on devices.person = state.person where devices.id = ?`).bind(device)
-  const entriesOf = (rows: Row[]): Entries =>
-    Object.fromEntries(rows.map(({ key, value, ...stamp }) => [key, { ...stamp, value: JSON.parse(value) as unknown }]))
-  const kept = entriesOf((await things.all<Row>()).results)
-  const next = absorbedByVersion(kept, sent, Date.now(), parsed(v.optional(v.pipe(v.number(), v.safeInteger())), at))
-  const answered = await c.env.DB.batch<Row>([
-    ...Object.entries(next).flatMap(([key, entry]) => entry === kept[key] ? [] : [
-      c.env.DB.prepare(`insert into state (person, key, value, at, by, wrote) select person, ?, ?, ?, ?, ? from devices where id = ?
-        on conflict (person, key) do update set value = excluded.value, at = ${NEWER_AT}, by = excluded.by, wrote = excluded.wrote where ${IS_NEWER}`)
-        .bind(key, JSON.stringify(entry.value), entry.at, entry.by, entry.wrote, device)
-    ]),
-    things
-  ])
-  return entriesOf(answered.at(-1)!.results)
+  const db = drizzle(c.env.DB)
+  const things = () =>
+    thingsWhere(db, inArray(state.person, db.select({ person: devices.person }).from(devices).where(eq(devices.id, device))))
+  const person = sql`(select "person" from "devices" where "id" = ${device})`
+  for (let tries = 0; tries < TRIES; tries++) {
+    const rows = await things()
+    const kept = entriesOf(rows)
+    const next = absorbedByVersion(kept, sent, Date.now(), asked)
+    const writes = Object.keys(next).filter(key => next[key] !== kept[key]).map(key => writtenOver(db, person, key, next[key], rows.find(row => row.key === key)))
+    if (!writes.length)
+      return kept
+    const batch = [...writes, things()]
+    const answered: unknown[][] = await db.batch(batch as [typeof batch[number], ...typeof batch])
+    if (answered.slice(0, -1).every(written => written.length > 0))
+      return entriesOf(answered.at(-1) as StateRow[])
+  }
+  throw refused("Too much at once; try again", 503)
 }
 
 /**

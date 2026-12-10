@@ -115,26 +115,68 @@ setInterval(revalidate, REVALIDATE_MS)
 // A first visit's page was served before the worker controlled it, so revalidate once the worker takes over and the
 // page has its data. The worker then finds each file in the HTTP cache, where alongside the page it downloaded it again
 navigator.serviceWorker?.addEventListener("controllerchange", () => void Promise.all(firstLoads).then(revalidate))
+// Nor did the worker see anything else the page loaded until then, as the map's tiles, sprite, and fonts, a day's menu,
+// or a term's courses, none of which its head names. So the worker is told each file of the origin the page asked for
+// before, once it's in charge, or once it's loaded where it's still loading then, to keep what it keeps of them
+if (navigator.serviceWorker && !navigator.serviceWorker.controller) {
+  let controlledAt: number | undefined
+  const before: string[] = []
+  const keep = (paths: string[]) => {
+    if (paths.length > 0)
+      navigator.serviceWorker.controller?.postMessage({ keep: paths })
+  }
+  new PerformanceObserver(list => {
+    const paths = list.getEntries()
+      .filter(({ startTime }) => controlledAt === undefined || startTime < controlledAt)
+      .map(({ name }) => new URL(name))
+      .filter(url => url.origin === location.origin)
+      .map(url => url.pathname + url.search)
+    if (controlledAt === undefined)
+      before.push(...paths)
+    else
+      keep(paths)
+  }).observe({ type: "resource", buffered: true })
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    controlledAt ??= performance.now()
+    keep(before.splice(0))
+  })
+}
 document.addEventListener("visibilitychange", revalidate)
+
+/**
+ * How long a page waits for a data file with a fallback before it starts without it, as a file that's late, or never
+ * comes, would hold up all the page could do meanwhile; and for any file before it says it hasn't come
+ */
+export const PATIENCE_MS = 3_000
+
+const missingNow = r<readonly string[]>([])
+/**
+ * The data files a page started without, by name, as they failed or came too late, until each loads, which the page
+ * says while they're tried again. A file of a newer build that fails isn't missing, as the one before it is still there
+ */
+export const missing: Read<readonly string[]> = missingNow
 
 /**
  * A data file the page's head names, loaded by its format, or a schema its JSON must fit as version 0, or by a loader
  * of its own. It's loaded again whenever a newer build names a newer file, and only swapped in once loaded, so what
  * depends on it never waits. Pages await the first load, so they start with their data, however many tries that
- * takes. With a fallback, they start with that if the first try fails, and the file is swapped in once it loads. A
- * newer build announced meanwhile is loaded instead
+ * takes. With a fallback, they start with that if the first try fails or takes longer than PATIENCE_MS, the file
+ * missing meanwhile, and it's swapped in once it loads. A newer build announced meanwhile is loaded instead
  */
 export const latest = async <T,>(name: string, by: By<T> | Loader<T> = response => readJson<T>(response), fallback?: () => T): Promise<Read<T>> => {
   const url = announced.data[name]
   if (url === undefined)
     throw new Error(`The page names no data ${name}`)
   const wanted = r(url)
-  /** The fallback, once the first load has failed */
+  /** The fallback, once the first load has failed or is late */
   const fallen = r<{ value: T }>()
-  const load = loadFile(typeof by === "function" ? by : jsonOf(by), error => {
-    console.error(error)
+  const fallBack = () => {
     if (fallback && !file.last.peek() && !fallen.peek())
       fallen.value = { value: fallback() }
+  }
+  const load = loadFile(typeof by === "function" ? by : jsonOf(by), error => {
+    console.error(error)
+    fallBack()
   })
   /** Each file to try once that's been tried, and why it failed, which it fails with again without being asked for */
   const tried = new Map<string, unknown>()
@@ -156,9 +198,16 @@ export const latest = async <T,>(name: string, by: By<T> | Loader<T> = response 
   }, LOADING)
   const value = r(() => file.last.value ? file.last.value.value.value as T : fallen.value?.value)
   slots.set(name, { wanted, file, value })
+  const patience = setTimeout(fallBack, PATIENCE_MS)
+  const isMissing = r(() => !file.last.value && fallen.value !== undefined)
+  watch([isMissing], () => {
+    const others = missingNow.peek().filter(other => other !== name)
+    missingNow.value = isMissing.value ? [...others, name] : others
+  }, { skipFirst: true })
   const loaded = new Promise<void>(resolve => {
-    const stop = watch([value], () => {
+    const stop = watch([file.last, fallen], () => {
       if (file.last.peek() || fallen.peek()) {
+        clearTimeout(patience)
         resolve()
         stop()
       }

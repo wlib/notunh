@@ -16,7 +16,8 @@ import type { Courses } from "../../courses/browser/terms.mts"
 import { type Person, nextTeaching } from "../../courses/people.mts"
 import { type Found, byCourse, crnsIn, hasCrns } from "../../courses/search.mts"
 import { spaceFor } from "../../courses/spaces.mts"
-import { isSaved, weekOf } from "../../courses/saved.mts"
+import { isSaved, patternsOf, weekOf } from "../../courses/saved.mts"
+import { whereAfter } from "../../courses/rooms.mts"
 import { visitOf } from "../../shared/visit.mts"
 import { addDays, localDay, weekday } from "../../shared/time.mts"
 import { ClockTime, Count, Counted, Day } from "../../shell/intl.tsx"
@@ -25,7 +26,7 @@ import { today as currentDay } from "../../shell/lifecycle.mts"
 import { state } from "../state/map.mts"
 import { Feed } from "./Calendars.tsx"
 import { nowMs } from "./common.tsx"
-import { DayName, FinalRow, Row, SectionRow, directions, roomOf, sectionPage } from "./Pages.tsx"
+import { CoursesLoading, DayName, FinalRow, Row, SectionRow, directions, roomOf, sectionPage } from "./Pages.tsx"
 
 /** Done with search once a result's tapped: the field let go of, which puts the rest of the panel back */
 const blur = () =>
@@ -37,7 +38,7 @@ const blur = () =>
  */
 export const Group = ({ label, children }: { label: string, children?: BruhChild }) =>
   <section class="found" aria-label={label} onmousedown={(event: MouseEvent) => event.preventDefault()} onclick={blur}>
-    <h3 class="eyebrow">{label}</h3>
+    <h2 class="eyebrow">{label}</h2>
     <ul class="rows">{children}</ul>
   </section>
 
@@ -86,7 +87,7 @@ const RoomRow = ({ courses, where }: { courses: Courses, where: string }) => {
 
 /** Search's answers from the courses for what's typed: instructors, sections and rooms, each a labelled group */
 export const CourseResults = ({ query }: { query: Read<string> }) =>
-  r(() => {
+  () => {
     const text = query.value.trim()
     const courses = state.courses.value
     if (!text || !courses)
@@ -101,14 +102,14 @@ export const CourseResults = ({ query }: { query: Read<string> }) =>
         {classrooms.length > 0 && <Group label="Rooms">{classrooms.map(({ where }) => <RoomRow courses={courses} where={where} />)}</Group>}
       </>
     )
-  })
+  }
 
 /**
  * Your week, Monday first, the coming week's from the weekend: the saved sections' classes and finals and what's in
  * the calendars imported here, an imported class that's saved too told once, a day with nothing kept only on weekdays
  */
 const Week = ({ courses }: { courses: Courses }) =>
-  r(() => {
+  () => {
     // By the day alone, as a week of every calendar imported is read to show it
     const now = currentDay.value
     const from = weekday(now) >= 5 ? addDays(now, 7 - weekday(now)) : now
@@ -128,11 +129,11 @@ const Week = ({ courses }: { courses: Courses }) =>
           <div class={{ "week-day": true, today: day === now }}>
             <span class="week-name"><Day of={day} weekday="short" /></span>
             {[
-              ...classes.map(({ event, term, section }) => ({ start: event.start, what: courseOf(section), where: roomOf(event.where), to: sectionPage(term, section) as Page | undefined })),
+              ...classes.map(({ event, term, section }) => ({ start: event.start, what: courseOf(section), where: whereAfter(event.where, patternsOf(section)[0]?.where ?? event.where), to: sectionPage(term, section) as Page | undefined })),
               ...finals.map(({ event, term, section, final }) => ({ start: event.start, what: `${courseOf(section)} final`, where: final.rooms.length > 1 ? "Common" : roomOf(event.where), to: sectionPage(term, section), isFinal: true })),
-              ...imports.map(({ event, start, match: { found, place } }) => ({
+              ...imports.map(({ event, start, match: { found, meeting, place } }) => ({
                 start,
-                what:  found ? courseOf(found.section) : event.title,
+                what:  found && meeting ? courseOf(found.section) : event.title,
                 where: event.where ? roomOf(event.where) : place ?? "",
                 to:    found ? sectionPage(found.term, found.section) : place ? { kind: "place" as const, name: place } : undefined
               }))
@@ -150,7 +151,7 @@ const Week = ({ courses }: { courses: Courses }) =>
         )}
       </div>
     )
-  })
+  }
 
 /** How many courses adding lists before offering the rest */
 const SHOWN = 5
@@ -210,7 +211,7 @@ const Add = ({ courses }: { courses: Courses }) => {
     if (found.length)
       query.value = text.value = ""
   }
-  const results = r(() => {
+  const results = () => {
     const found = byCourse(courses.search(query.value, Infinity).sections)
     if (!found.length)
       return query.value.trim() && !isPasted.value && <p class="muted">No courses match that.</p>
@@ -220,21 +221,21 @@ const Add = ({ courses }: { courses: Courses }) => {
       {(isAll.value ? found : found.slice(0, SHOWN)).map(({ term, code, sections }) =>
         <Group label={courses.terms.length > 1 ? `${code} · ${term.name}` : code}>
           {sections.map(found =>
-            <SectionRow {...found} class={r(() => isSaved(state.savedKeys.value, found) ? "yours" : undefined)} aside={<SaveSection found={found} />} />
+            <SectionRow {...found} class={r(() => isSaved(state.savedKeys.value, found) ? "yours" : undefined)} aside={<SaveSection found={found} />} isTermSaid={courses.terms.length > 1} />
           )}
         </Group>
       )}
       {!isAll.value && found.length > SHOWN &&
         <button type="button" class="go" onclick={() => isAll.value = true}><Counted value={found.length - SHOWN} one="more course" other="more courses" /></button>}
     </>
-  })
+  }
   const wrapper =
     <div class="add-courses">
       <div class="field-row">
         {text}
-        {r(() => isPasted.value && <button type="button" class="button" onclick={add}>Save</button>)}
+        {() => isPasted.value && <button type="button" class="button" onclick={add}>Save</button>}
       </div>
-      {r(() => standing.value !== undefined && <p class="muted" role="status">{standing.value ? <>Saved <Counted value={standing.value} one="section" other="sections" />.</> : "No CRNs notunh knows in that."}</p>)}
+      {() => standing.value !== undefined && <p class="muted" role="status">{standing.value ? <>Saved <Counted value={standing.value} one="section" other="sections" />.</> : "No CRNs notunh knows in that."}</p>}
       {results}
     </div> as HTMLElement
   return wrapper
@@ -242,13 +243,13 @@ const Add = ({ courses }: { courses: Courses }) => {
 
 /** Your saved sections' finals, soonest first, where this device is told them, till the last is over */
 const Finals = () =>
-  r(() => {
+  () => {
     const finals = state.yourFinals.value.filter(({ event }) => event.end > nowMs())
     return finals.length > 0 && <>
-      <h4 class="eyebrow">Finals</h4>
+      <h3 class="eyebrow">Finals</h3>
       <ul class="rows" aria-label="Your finals">{finals.map(yours => <FinalRow yours={yours} />)}</ul>
     </>
-  })
+  }
 
 /**
  * My courses, a section of You: the week, the sections saved, their finals, your feed of them, and adding more
@@ -257,14 +258,14 @@ export const MyCourses = () => {
   state.wantCourses()
   return (
     <section class="you-section">
-      <h3 class="eyebrow">{r(() => state.saved.value.length ? <>My courses · <Count value={state.saved.value.length} /></> : "My courses")}</h3>
-      {r(() => {
+      <h2 class="eyebrow">{() => state.saved.value.length ? <>My courses · <Count value={state.saved.value.length} /></> : "My courses"}</h2>
+      {() => {
         const courses = state.courses.value
         if (!courses)
-          return <p class="muted">{state.coursesFailed.value ? "The courses couldn't load." : "Loading courses…"}</p>
+          return <CoursesLoading />
         // Adding is made once for the courses, apart from what's saved, so a save keeps what's typed and found
         return <>
-          {r(() => <>
+          {() => <>
             {(state.saved.value.length > 0 || state.calendars.value.length > 0) && <Week courses={courses} />}
             {state.saved.value.length > 0
               ? <>
@@ -281,10 +282,10 @@ export const MyCourses = () => {
                   <Feed />
                 </>
               : <p class="muted">Find your sections by course or CRN, or paste your schedule.</p>}
-          </>)}
+          </>}
           <Add courses={courses} />
         </>
-      })}
+      }}
     </section>
   )
 }

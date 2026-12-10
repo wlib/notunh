@@ -28,10 +28,20 @@
 // lists, and is scrolled there as it grows, unless it's touched first
 
 import { r, watch } from "bruh/reactive"
-import { type Detent, type Owner, canSwipeBack, landing, owner, placed, releaseVelocity, swipesBack, travelOf } from "../detents.mts"
+import { carried } from "../../shell/lifecycle.mts"
+import { DETENTS, type Detent, type Owner, canSwipeBack, landing, owner, placed, releaseVelocity, swipesBack, travelOf } from "../detents.mts"
+import type { Rect } from "../render/camera.mts"
 
-// The sheet's alone: everything else asks for what it wants of it below
-const detent = r<Detent>("half")
+// The sheet's alone: everything else asks for what it wants of it below. A reload for newer code leaves it as it was
+const before = carried("detent", () => detent.peek())
+const detent = r<Detent>(DETENTS.find(detent => detent === before) ?? "half")
+
+/**
+ * Where on screen the sheet covers once at rest at the detent it's at or headed for, from as soon as it's headed
+ * there, so the camera frames what a page shows in the map it'll leave in sight, moving with the sheet rather than
+ * after it; none while the panel is no sheet
+ */
+export const covering = r<Rect>()
 
 /** Brings a lowered sheet back up, for something new in it to show */
 export const raise = () => {
@@ -115,17 +125,38 @@ export const makeSheet = (panel: HTMLElement, grabber: HTMLElement, header: HTML
     reveal = undefined
   }
 
+  /** px of the screen the sheet shows at rest at a detent */
+  const extentAt = (to: Detent, { half, tall } = caps()) =>
+    to === "lowered" ? loweredExtent() : to === "tall" ? tall : half
+
+  /** Says where the sheet covers at rest, showing so much, when that's somewhere new */
+  const cover = (extent: number) => {
+    const { left, right, width } = panel.getBoundingClientRect()
+    const bottom = floor()
+    const top = bottom - extent
+    const was = covering.peek()
+    if (!was || was.top !== top || was.bottom !== bottom || was.left !== left || was.right !== right)
+      covering.value = { top, bottom, left, right, width, height: extent }
+  }
+
   /** Lays the sheet out at rest for its detent: a box of that height, which only lowered keeps a translate on */
   const rest = () => {
-    if (!isSheet())
+    if (!isSheet()) {
+      if (covering.peek())
+        covering.value = undefined
       return
+    }
     const { half, tall } = caps()
+    cover(extentAt(detent.peek(), { half, tall }))
     const lowered = detent.peek() === "lowered"
     const scroll = lowered ? 0 : body.scrollTop - shift
     panel.classList.remove("moving")
     set("--sheet-max", detent.peek() === "tall" ? tall : half)
     shiftTo(0)
-    body.scrollTop = scroll
+    // Only where the shift's folded in, or lowered's top differs: any write, the same value's too, ends a scroll in
+    // flight, a smooth one or one the content's growth would carry on, and the sheet rests as its content grows
+    if (Math.abs(body.scrollTop - scroll) >= 1)
+      body.scrollTop = scroll
     set("--sheet-drop", lowered ? Math.max(0, box() - loweredExtent()) : 0)
     revealField()
   }
@@ -138,7 +169,8 @@ export const makeSheet = (panel: HTMLElement, grabber: HTMLElement, header: HTML
     const to = detent.peek()
     const length = body.scrollHeight
     const from = extentNow()
-    const cap = to === "lowered" ? loweredExtent() : to === "tall" ? tall : half
+    const cap = extentAt(to, { half, tall })
+    cover(cap)
     // Where the content is on screen, as the scroll position that would put it there
     const scrolled = body.scrollTop - translated(content)
     panel.classList.remove("moving")
@@ -165,8 +197,12 @@ export const makeSheet = (panel: HTMLElement, grabber: HTMLElement, header: HTML
   /** px the content is scrolled down, mid-slide too */
   const scrolled = () => body.scrollTop - shift
 
-  /** A scroll position asked for, until the content's scrolled there or it's given up on */
-  let wanted: { top: number, until: number } | undefined
+  /**
+   * A scroll position asked for, until the content's scrolled there or it's given up on; one held stays asked for as
+   * what's above it loads and grows, which would otherwise carry what's shown away, until it's given up on or something
+   * else moves the content
+   */
+  let wanted: { top: number, until: number, isHeld: boolean } | undefined
   const reach = () => {
     if (wanted && performance.now() > wanted.until)
       wanted = undefined
@@ -174,14 +210,20 @@ export const makeSheet = (panel: HTMLElement, grabber: HTMLElement, header: HTML
       return
     body.scrollTop = wanted.top + shift
     // A fraction of a px short is there
-    if (scrolled() > wanted.top - 1)
+    if (!wanted.isHeld && scrolled() > wanted.top - 1)
       wanted = undefined
   }
-  /** Scrolls the content to a position, now if it's long enough, else as it grows */
-  const scrollTo = (top: number) => {
-    wanted = { top, until: performance.now() + REACH_MS }
+  /** Scrolls the content to a position, now if it's long enough, else as it grows, and held there if asked */
+  const scrollTo = (top: number, { isHeld = false } = {}) => {
+    wanted = { top, until: performance.now() + REACH_MS, isHeld }
     reach()
   }
+  /**
+   * px the content is scrolled down, or is to be while a position asked for is still to be reached, so a page left
+   * before it's long enough to be where it was is kept as there, not as wherever it had got to
+   */
+  const scrolledOrAsked = () =>
+    wanted && performance.now() <= wanted.until ? wanted.top : scrolled()
 
   /** A scroll flung by a drag the sheet owned, carrying on by itself as a phone's own lists do, slowing until it stops */
   let flinging = 0
@@ -341,10 +383,11 @@ export const makeSheet = (panel: HTMLElement, grabber: HTMLElement, header: HTML
       return
     const target = event.target as Element
     touched = undefined
-    // Fields keep the pointer, and a question asked does; so do buttons in the header, which is otherwise a handle
+    // Fields keep the pointer, and a question asked does; so do links and buttons in the header, which is otherwise a
+    // handle
     if (!isSheet() || target.closest("input, textarea, select, dialog"))
       return
-    const isHandle = target.closest(".grabber, .panel-header") !== null && !target.closest("button:not(.grabber)")
+    const isHandle = target.closest(".grabber, .panel-header") !== null && !target.closest("a, button:not(.grabber)")
     const canGoBack = !isHandle && !swipe && canSwipeBack({ hasPage: pages.hasPage(), x: event.clientX, inScroller: inScroller(target) })
     touched = { x: event.clientX, y: event.clientY, at: event.timeStamp, isHandle, canGoBack, owner: isHandle ? "sheet" : undefined }
     // A handle holds the pointer from the start, so a drag up off the sheet still moves it; anything else only once
@@ -479,5 +522,5 @@ export const makeSheet = (panel: HTMLElement, grabber: HTMLElement, header: HTML
     viewport.addEventListener("scroll", liftLater)
   }
 
-  return { scrolled, scrollTo }
+  return { scrolled: scrolledOrAsked, scrollTo }
 }

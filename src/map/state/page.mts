@@ -12,9 +12,11 @@ export type Focus = { place: Place, label: string, view: string }
 
 /**
  * What a page's entry in the history keeps: how many pages deep this visit has gone, so Back only goes back through
- * its own, what Back returns to, by name, and the search it was opened from, to return to with what was typed
+ * its own, what Back returns to, by name, the search it was opened from, to return to with what was typed, what's
+ * typed in the page's own field, as the list of programs' search, to find as it was left, and how far down it was as
+ * another opened over it, which a reload between doesn't lose
  */
-type Entry = { depth: number, back: string, search?: string }
+type Entry = { depth: number, back: string, search?: string, typed?: string, scrolled?: number }
 
 const entry = (): Partial<Entry> =>
   Object(history.state)
@@ -43,14 +45,18 @@ export const createPage = ({ isLeftOver = false } = {}) => {
   /** Where the sheet scrolls the page just shown to: the top of one opened, or where one returned to was left */
   const scrollTo = r({ top: 0 })
 
+  /** How many pages deep the history is at the page shown, the map's home 0 */
   const depth = () => entry().depth ?? 0
   /**
-   * How far down each page in the history was as it was last left, by depth. Back and Forward only reach a page that's
-   * been left since it opened, so one opened over another's place in the history never reads what that one left
+   * How far down each page in the history was as it was last left this load, by depth, else as its entry kept it when
+   * another opened over it. Back and Forward only reach a page that's been left since it opened, so one opened over
+   * another's place in the history never reads what that one left
    */
   const scrolls: number[] = []
   /** The depth of the page shown, as history.state has already moved on by the time Back or Forward says so */
   let shownDepth = depth()
+  /** The search the page shown was opened from, to return to however Back is taken: the sheet's, the browser's, or a swipe */
+  let shownSearch = entry().search
 
   /**
    * Marks where a page is, or that it's nowhere, only while that page is the one shown. A view taken off the sheet
@@ -72,23 +78,39 @@ export const createPage = ({ isLeftOver = false } = {}) => {
     if (top !== undefined) {
       scrolls[shownDepth] = scrolled.peek()
       shownDepth = depth()
+      shownSearch = entry().search
       scrollTo.value = { top }
     }
     page.value = next
   }
 
-  /** Shows a page, or the map for none, as a new entry in the history, opened from the page shown, or the search open */
+  /**
+   * Shows a page, or the map for none, as a new entry in the history, opened from the page shown, or the home's search
+   * open, which a page opened over stays typed in beneath it
+   */
   const go = (next?: Page) => {
-    const search = next && searching.peek()
+    const search = next && !page.peek() && searching.peek()
     const back = search ? "Search" : page.peek() ? name.peek() ?? "Back" : "Map"
+    history.replaceState({ ...entry(), scrolled: scrolled.peek() }, "")
     history.pushState({ depth: depth() + 1, back, ...search && { search } } satisfies Entry, "", urlOf(next))
     show(next, 0)
   }
 
-  /** Changes the page shown in place, its link with it, as parking's fields do, without an entry in the history */
+  /**
+   * Changes the page shown in place, its link with it, without an entry in the history: as parking's fields do, which
+   * keeps where it's scrolled, or with another page, as the event a form posted, which starts at its top. Another page
+   * in place of one this visit opened at, as a form opened at its own link, has the map put beneath it, so Back stays
+   * in the map
+   */
   const amend = (next?: Page) => {
-    history.replaceState(history.state, "", urlOf(next))
-    show(next)
+    const isAnother = !isSameView(next, page.peek())
+    if (isAnother && next && page.peek() && depth() === 0) {
+      history.replaceState(null, "", urlOf())
+      history.pushState({ depth: 1, back: "Map" } satisfies Entry, "", urlOf(next))
+    }
+    else
+      history.replaceState(history.state, "", urlOf(next))
+    show(next, isAnother ? 0 : undefined)
   }
 
   /**
@@ -100,20 +122,30 @@ export const createPage = ({ isLeftOver = false } = {}) => {
 
   /** Back to what was shown before, the search it was opened from with what was typed, or to the map from a page this visit opened at */
   const back = () => {
-    const { search } = entry()
     if (depth() > 0)
       history.back()
     else {
       history.replaceState(null, "", urlOf())
       show(undefined, 0)
     }
-    if (search !== undefined)
-      resumed.value = search
   }
 
   const following = new AbortController()
-  addEventListener("popstate", () => show(pageOf(globalThis.location.pathname, globalThis.location.search), scrolls[depth()] ?? 0), { signal: following.signal })
+  addEventListener("popstate", () => {
+    const left = { depth: shownDepth, search: shownSearch }
+    show(pageOf(globalThis.location.pathname, globalThis.location.search), scrolls[depth()] ?? entry().scrolled ?? 0)
+    // Back from a page opened from search is back in it, with what was typed
+    if (depth() < left.depth && left.search !== undefined)
+      resumed.value = left.search
+  }, { signal: following.signal })
   own(() => following.abort())
 
-  return { page, name, focus, focusAt, backTo, searching, resumed, scrolled, scrollTo, go, amend, done, back }
+  /** What's typed in the page shown's own field, as its entry keeps it */
+  const typed = () =>
+    entry().typed ?? ""
+  /** Keeps what's typed in the page shown's own field in its entry, so Back to it finds it as it was left */
+  const keepTyped = (text: string) =>
+    history.replaceState({ ...entry(), typed: text }, "")
+
+  return { page, name, focus, focusAt, backTo, searching, resumed, scrolled, scrollTo, depth, go, amend, done, back, typed, keepTyped }
 }

@@ -525,8 +525,8 @@ const keysOf = (saved: Saved) =>
 
 const visitOp = fc.record({
   device: fc.nat(2),
-  /** What it saves, if anything, before or after it asks, if it asks */
-  writes: fc.option(fc.array(fc.constantFrom("a", "b", "c", "d"), { maxLength: 3 }), { nil: undefined }),
+  /** What it saves, if anything, before or after it asks, if it asks: sections, each once, as a list holds them */
+  writes: fc.option(fc.uniqueArray(fc.constantFrom("a", "b", "c", "d"), { maxLength: 3 }), { nil: undefined }),
   asks:   fc.constantFrom("no", "after", "before"),
   tick:   fc.integer({ min: 1, max: 5 })
 })
@@ -639,5 +639,52 @@ test("a tab on older code neither reads nor writes over what a tab on newer code
   expect(latest.unsent()).toEqual([KEY])
   vi.unstubAllGlobals()
 })
+
+//#endregion
+
+//#region Known bugs
+
+/**
+ * A browser's storage that may lose your things without a word, as a throwaway WebKit store does between loads, and
+ * real Safari's automation store: once `lose` is called, what was put is gone, a put still resolves, and nothing
+ * read is ever there. Only your things are lost (/prefs.json), so the device they're sent as is as it was
+ */
+const lossyStorage = () => {
+  const inner = browserStorage()
+  let isLosing = false
+  const caches = {
+    ...inner.caches,
+    open: async (name: string) => {
+      const cache = await inner.caches.open(name)
+      return {
+        match: async (key: string) => isLosing && key === PREFS ? undefined : cache.match(key),
+        put:   async (key: string, response: Response) => isLosing && key === PREFS ? void await response.text() : cache.put(key, response)
+      }
+    }
+  }
+  return { ...inner, caches, lose: () => void (isLosing = true) }
+}
+
+test("[BRUH-01] with storage that loses what's put without a word, every write still shows for as long as the page lasts, none undoing another, and all reach the Worker", () => fc.assert(fc.asyncProperty(fc.array(fc.record({ key, value: fc.integer() }), { minLength: 2, maxLength: 8 }), fc.nat(7), async (writes, lostAfter) => {
+  const worker = openWorker()
+  const storage = lossyStorage()
+  const browser = await openBrowser(worker, { isKnown: true, browser: storage })
+  const expected: Partial<Record<Key, unknown>> = {}
+  for (const [i, { key, value }] of writes.entries()) {
+    const isLost = i >= lostAfter % writes.length
+    if (isLost)
+      storage.lose()
+    await browser.write(key, expected[key] = value)
+    // What already holds: until storage loses anything, a write shows at once and is stored
+    if (!isLost)
+      expect([browser.values[key].peek(), browser.stored(key)]).toEqual([value, value])
+  }
+  for (const [name, written] of Object.entries(expected))
+    expect(browser.values[name as Key].peek(), `${name} after every write`).toBe(written)
+  await browser.sync()
+  for (const [name, written] of Object.entries(expected))
+    expect(worker.kept[name]?.value, `${name} as the Worker keeps it`).toBe(written)
+  vi.unstubAllGlobals()
+}), { numRuns: 30 }))
 
 //#endregion

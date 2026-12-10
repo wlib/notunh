@@ -1,6 +1,6 @@
 // The page's policy for what it observes over time (src/shell/observed.mts), as bruh/time runs it: a live source
-// polled while the page is in view, one request at a time, given up on after 15 s; and an immutable file, loaded
-// however many tries it takes
+// polled while the page is in view, one request at a time, given up on after 15 s, and asked less often while it
+// fails; and an immutable file, loaded however many tries it takes
 
 import { test, expect, vi, afterEach } from "vitest"
 import fc from "fast-check"
@@ -18,11 +18,12 @@ const load = async () => {
   vi.spyOn(console, "error").mockImplementation(() => {})
   const { r } = await import("bruh/reactive")
   const { poll: observe } = await import("bruh/time")
-  const { LIVE, reported } = await import("../../src/shell/observed.mts")
+  const { LIVE, backingOff, reported } = await import("../../src/shell/observed.mts")
   const { isVisible } = await import("../../src/shell/lifecycle.mts")
-  /** A live source polled as the page's are, started at once */
-  const poll = <T,>(f: (signal: AbortSignal) => Promise<T>, every: number) => {
-    const observed = observe(r(), reported<unknown, T>((_, signal) => f(signal)), { active: isVisible, every, ...LIVE })
+  /** A live source polled as the page's are, started at once, and backing off as it fails where it's to */
+  const poll = <T,>(f: (signal: AbortSignal) => Promise<T>, every: number, { backs = false } = {}) => {
+    const ask = reported<unknown, T>((_, signal) => f(signal))
+    const observed = observe(r(), backs ? backingOff(ask) : ask, { active: isVisible, every, ...LIVE })
     observed.last.peek()
     return observed
   }
@@ -181,6 +182,86 @@ test("a request taking 15 s is given up on and reported as failing, and the next
   expect(live.error.peek()).toEqual(expect.objectContaining({ name: "TimeoutError" }))
   expect(live.last.peek()).toBeUndefined()
   expect(console.error).toHaveBeenCalledWith(expect.objectContaining({ name: "TimeoutError" }))
+  expect(made).toHaveLength(2)
+  live.stop()
+})
+
+/** A refusal as a fetch of JSON fails with one (src/shared/json.mts), with its headers */
+const refusal = (headers: Record<string, string> = {}) =>
+  new Error("429 from Umo", { cause: new Response("", { status: 429, headers }) })
+
+test("a live source refusing for ten minutes is asked 5, 15, then 60 s apart, at most 20 times, and once it answers, every 5 s again", async () => {
+  const { poll } = await load()
+  const asks: number[] = []
+  let answers = false
+  const live = poll(async () => {
+    asks.push(Date.now())
+    if (!answers)
+      throw refusal()
+    return []
+  }, INTERVAL, { backs: true })
+  for (let step = 0; step < 120; step++)
+    await vi.advanceTimersByTimeAsync(INTERVAL)
+  expect(asks.length).toBeLessThanOrEqual(20)
+  const gaps = asks.slice(1).map((at, i) => at - asks[i])
+  expect(gaps.slice(0, 3)).toEqual([5_000, 15_000, 60_000])
+  expect(new Set(gaps.slice(2))).toEqual(new Set([60_000]))
+  // Answering again, it's asked as soon as its wait is up, and every 5 s from then
+  answers = true
+  const before = asks.length
+  for (let step = 0; step < 12; step++)
+    await vi.advanceTimersByTimeAsync(INTERVAL)
+  const since = asks.slice(before)
+  expect(since[0] - asks[before - 1]).toBeLessThanOrEqual(60_000)
+  expect(since.slice(1).map((at, i) => at - since[i])).toEqual(since.slice(1).map(() => INTERVAL))
+  expect(live.error.peek()).toBeUndefined()
+  live.stop()
+})
+
+test("a live source that says when to ask again isn't asked before then, by Retry-After in seconds or as a date, or by x-ratelimit-reset", async () => {
+  for (const [headers, wait] of [
+    [{ "retry-after": "60" }, 60_000],
+    [{ "retry-after": new Date(Date.UTC(2026, 9, 7, 16, 2)).toUTCString() }, 120_000],
+    [{ "x-ratelimit-reset": String(Date.UTC(2026, 9, 7, 16, 0, 30) / 1000) }, 30_000],
+    [{ "retry-after": "86400" }, 5 * 60_000]
+  ] as const) {
+    const { poll } = await load()
+    const asks: number[] = []
+    const live = poll(async () => {
+      asks.push(Date.now())
+      throw refusal(headers)
+    }, INTERVAL, { backs: true })
+    await vi.advanceTimersByTimeAsync(wait - INTERVAL)
+    expect(asks).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(INTERVAL)
+    expect(asks).toHaveLength(2)
+    expect(live.error.peek()).toEqual(refusal(headers))
+    live.stop()
+    leavePage()
+  }
+})
+
+test("a live source that can't be reached is asked every 5 s still, as it never heard the asks, so it's found back soonest", async () => {
+  const { poll } = await load()
+  const asks: number[] = []
+  const live = poll(async () => {
+    asks.push(Date.now())
+    throw new TypeError("Load failed")
+  }, INTERVAL, { backs: true })
+  await vi.advanceTimersByTimeAsync(10 * INTERVAL)
+  expect(asks).toHaveLength(11)
+  live.stop()
+})
+
+test("a live source abandoned mid-ask, as the page goes out of view, is asked at once on coming back", async () => {
+  const { poll, setVisibility } = await load()
+  const { made, f } = requests([undefined])
+  const live = poll(f, INTERVAL, { backs: true })
+  await vi.advanceTimersByTimeAsync(1_000)
+  setVisibility("hidden")
+  await vi.advanceTimersByTimeAsync(1_000)
+  setVisibility("visible")
+  await vi.advanceTimersByTimeAsync(0)
   expect(made).toHaveLength(2)
   live.stop()
 })

@@ -4,10 +4,11 @@
 // left out, as neither is somewhere to be at a time. It's personal: kept on the device alone
 // (src/map/state/calendars.mts), never sent to the Worker, synced or logged
 //
-// An imported event is matched, each time it's shown, to what the app knows: the section it's a meeting of, by the
-// course code in its title ("CS 518", "[CS518.01-FA26]" as Canvas writes it), its section number where it gives
-// one, else whichever section of the course meets when it does; with no code, the section meeting in the room it
-// names at that time; and the place its where names, else its section's. Pure
+// An imported event is matched, each time it's shown, to what the app knows: the section it's of, by the course code
+// in its title ("CS 518", "[CS518.01-FA26]" as Canvas writes it), its section number where it gives one, else
+// whichever section of the course meets when it does; with no code, the section meeting in the room it names at that
+// time; the section's meeting it is, where it's at one's time, so it's that class; and the place its where names,
+// else its section's. Pure
 
 import * as v from "valibot"
 import type { Calendar } from "./calendar.mts"
@@ -82,8 +83,11 @@ export const importedOn = (events: readonly Imported[], from: Day, days: number)
 
 //#region Matching
 
-/** What an imported event is of, where the app knows: the section it's a meeting of, and the place it's at */
-export type Match = { found?: Found, place?: string }
+/**
+ * What an imported event is of, where the app knows: the section it's of, the section's meeting it is where it's at
+ * one's time (office hours named for a course, at another, are of the section but no class), and the place it's at
+ */
+export type Match = { found?: Found, meeting?: Meeting, place?: string }
 
 /** How near a class's start an event's must be to be that class, in minutes */
 const NEAR = 15
@@ -98,8 +102,11 @@ export const isClassAt = ({ start, match }: DatedImport & { match: Match }, sect
 /** How many days from the day asked an event's occurrences are compared with the classes meeting then */
 const SAMPLED_DAYS = 28
 
-/** A course code in a title, and a section after it where there's one: "CS 518", "CS518.01", "CHEM 403-L02" */
-const CODE = /\b([A-Z]{2,5})[\s-]?(\d{3}[A-Z]{0,2})(?:[.\-\s(]+([A-Z]{0,2}\d{1,2})\b)?/g
+/**
+ * A course code in a title, and a section after it where there's one: "CS 518", "CS518.01", "CHEM 403-L02", and a
+ * section of letters alone as Canvas writes it after a point, "CHEM547.NL"
+ */
+const CODE = /\b([A-Z]{2,5})[\s-]?(\d{3}[A-Z]{0,2})(?:[.\-\s(]+([A-Z]{0,2}\d{1,2})\b|\.([A-Z]{1,3})\b)?/g
 
 /** A room's number as a where names it: "N343", "210", "G10" */
 const ROOM = /\b([A-Za-z]{0,2}\d{2,4}[A-Za-z]?)\b/g
@@ -137,16 +144,22 @@ export const createMatcher = (terms: readonly Term[], calendar: Calendar, match:
     const spans = importedOn([event], from, SAMPLED_DAYS).map(({ start }) => ({ day: dayAt(start, TIME_ZONE), minutes: localMinutes(start) }))
     const meetingOf = ({ section }: Found) => section.meetings.find(meeting => isAt(meeting, spans))
     const place = placeOfWhere.get(roomKey(event.where)) ?? match(event.where)
-    const coded = [...event.title.toUpperCase().matchAll(CODE)].flatMap(([, subject, number, section]) => {
+    const coded = [...event.title.toUpperCase().matchAll(CODE)].flatMap(([, subject, number, numbered, lettered]) => {
+      const section = numbered ?? lettered
       const sections = byCourse.get(`${subject} ${number}`) ?? []
       const named = section === undefined ? [] : sections.filter(found => found.section.section === (/^\d+$/.test(section) ? section.padStart(2, "0") : section))
-      return named.length ? named.find(meetingOf) ?? named[0] : sections.find(meetingOf) ?? (sections.length === 1 ? sections : [])
+      // Else the course's one section in a term the event falls in, as a class moved for a day is, or its one section
+      // where the event isn't in the weeks looked at
+      const isDuring = ({ term }: Found) => !spans.length || spans.some(({ day }) => term.from <= day.toString() && day.toString() <= term.to)
+      const during = sections.filter(isDuring)
+      return named.length ? named.find(meetingOf) ?? named.find(isDuring) ?? named[0] : sections.find(meetingOf) ?? (during.length === 1 ? during : [])
     })
     const roomed = place === undefined ? [] : [...event.where.matchAll(ROOM)].flatMap(([, room]) =>
       (byRoom.get(roomIn(place, room)) ?? []).flatMap(({ found, meeting }) => isAt(meeting, spans) ? [found] : []))
     const [found] = [...coded, ...roomed]
-    const at = place ?? (found && (meetingOf(found) ?? found.section.meetings.find(meeting => meeting.place))?.place)
-    return { ...found && { found }, ...at !== undefined && { place: at } }
+    const meeting = found && meetingOf(found)
+    const at = place ?? (found && (meeting ?? found.section.meetings.find(meeting => meeting.place))?.place)
+    return { ...found && { found }, ...meeting && { meeting }, ...at !== undefined && { place: at } }
   }
 }
 

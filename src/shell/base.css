@@ -12,6 +12,7 @@
   --positive:       oklch(52% 0.14 152);
   /* What won't work as it should, like a reminder that won't arrive */
   --warn:           oklch(55% 0.15 55);
+  --danger:         oklch(52% 0.19 27);
   --highlight:      oklch(90% 0.14 95 / 0.6);
   --star:           oklch(68% 0.16 75);
   /* The poster's two inks, the same in either theme as print is: UNH's blue, and sky, a tint of it, beside it. Only
@@ -31,11 +32,22 @@
 
   color-scheme: light dark;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  font-size: 15px;
+  /* 15px at a browser's usual 16px, and larger or smaller as the person sets it */
+  font-size: 93.75%;
   line-height: 1.45;
   color: var(--text);
-  -webkit-text-size-adjust: none;
-  text-size-adjust: none;
+  /* Kept as set when an iPhone turns sideways, and never against the person's zoom */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+/* On an iPhone or iPad, the size Text Size sets, which a browser's default size there doesn't follow: subheadline's,
+   15px at the usual Large, in the system's own font. Only there, as a Mac's Safari draws the system's styles small */
+@supports (-webkit-touch-callout: none) {
+  :root {
+    font: -apple-system-subheadline;
+    line-height: 1.45;
+  }
 }
 
 @media (prefers-color-scheme: dark) {
@@ -49,6 +61,7 @@
     --on-accent:      oklch(18.5% 0.01 265);
     --positive:       oklch(78% 0.15 152);
     --warn:           oklch(80% 0.13 70);
+    --danger:         oklch(72% 0.17 25);
     --highlight:      oklch(75% 0.14 90 / 0.4);
     --star:           oklch(80% 0.15 80);
     --shadow: 0 10px 30px oklch(0% 0 0 / 0.45), 0 1px 3px oklch(0% 0 0 / 0.35);
@@ -132,6 +145,13 @@ select {
   color: var(--on-accent);
 }
 
+/* An action that can't be undone, like deleting an event */
+.button.danger {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: var(--on-accent);
+}
+
 /* A button that's a state as well, like Save, pressed: outlined in the accent, not filled, so it never reads as the action */
 .button[aria-pressed="true"] {
   border-color: var(--accent);
@@ -173,13 +193,19 @@ select {
 .chip::after,
 .close::after,
 .also-time::after,
-.status-button::after {
+.status-button::after,
+.link::after,
+.go::after,
+.segmented button::after,
+.room-meta a::after,
+.hall-hours a::after {
   content: "";
   position: absolute;
   inset: min(0px, (100% - var(--tap)) / 2);
 }
 
-.chip[aria-pressed="true"] {
+.chip[aria-pressed="true"],
+.chip.pressed {
   border-color: var(--accent);
   background: var(--accent);
   color: var(--on-accent);
@@ -349,6 +375,7 @@ a {
   display: inline-flex;
   align-items: center;
   gap: 0.3em;
+  min-inline-size: var(--tap);
   min-block-size: var(--tap);
   padding: 0;
   font-weight: 600;
@@ -506,7 +533,9 @@ a {
   font-weight: 600;
 }
 
+/* With --tap around it */
 .link {
+  position: relative;
   padding: 0;
   border: none;
   background: none;
@@ -592,16 +621,20 @@ a {
   background: var(--border);
 }
 
-.remind-sheet h2 {
+/* Its heading, with Cancel or Close beside it rather than in it, so the heading is named Remind me alone */
+.remind-head {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
+}
+
+.remind-head h2 {
   margin: 0;
   font-size: 1.1rem;
   font-weight: 700;
 }
 
-.remind-sheet h2 .link {
+.remind-head .link {
   min-block-size: var(--tap);
   font-weight: 500;
   text-decoration: none;
@@ -680,6 +713,11 @@ a {
   font-weight: 600;
 }
 
+.confirm p.muted {
+  margin-block-start: -0.5rem;
+  font-weight: normal;
+}
+
 .confirm-actions {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -725,4 +763,39 @@ a {
 .summary-facts {
   font-size: 0.875rem;
   color: var(--muted);
+}
+
+/* Forced colors draw every background as the page's own and every border alike, so what only those said is said in the
+   system's colors instead: a choice pressed, or the one current, as a selection is, all of it in the selection's text
+   color; a dot lit for what's so right now in the text's; and an icon, which is a background drawn through a mask, in
+   the text's too. A pressed choice's colors are important, as each page's sheet draws its own pressed choices by more
+   particular selectors, whose colors would otherwise show through */
+@media (forced-colors: active) {
+  .icon {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+
+  .dot {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+
+  [aria-pressed="true"],
+  .chip:is(.pressed, [aria-current]) {
+    forced-color-adjust: none;
+    border-color: Highlight !important;
+    background: Highlight !important;
+    color: HighlightText !important;
+  }
+
+  :is([aria-pressed="true"], .chip.pressed, .chip[aria-current]) :not(.icon) {
+    border-color: currentColor !important;
+    background-color: transparent !important;
+    color: inherit !important;
+  }
+
+  :is([aria-pressed="true"], .chip.pressed, .chip[aria-current]) .icon {
+    background: HighlightText !important;
+  }
 }

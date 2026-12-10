@@ -8,8 +8,13 @@ const EMAIL_BACKWARD = "ppa.hnuton@leinad"
 // The map is the app, so this device's way in once it has had it open, by the trip the map keeps for the day whether or
 // not one's planned (src/map/state/trip.mts): reached from anywhere but another of the site's pages, as typed, from the
 // home screen or from a search, this page goes on to it before it's drawn. In place of itself, so Back from the map
-// passes it by, and only from here, so a first visit, a crawler and a link from the site always see this page
-const RETURNING = `try { if (localStorage.getItem("map-trip") !== null && !document.referrer.startsWith(location.origin + "/")) location.replace("/map/") } catch {}`
+// passes it by, and only from here, so a first visit, a crawler and a link from the site always see this page. Back to
+// it is from the site too, though a page come back to keeps the referrer it was first opened with
+const RETURNING = `try { if (location.pathname === "/" && localStorage.getItem("map-trip") !== null && !document.referrer.startsWith(location.origin + "/") && performance.getEntriesByType("navigation")[0]?.type !== "back_forward") location.replace("/map/") } catch {}`
+
+// Offline, the service worker answers a page it hasn't kept with this one (src/sw/worker.mts), at that page's address,
+// so here it says the page asked for can't open yet, and opens it once the device is back online
+const ELSEWHERE = `if (location.pathname !== "/") { document.currentScript.previousElementSibling.hidden = false; addEventListener("online", () => location.reload()) }`
 
 export default () =>
   new MetaDocument(
@@ -22,6 +27,11 @@ export default () =>
             <h1 class="wordmark"><span>not</span>unh</h1>
             <p>An unofficial guide to UNH, on one map.</p>
           </header>
+
+          <p class="elsewhere" role="status" hidden>
+            That page isn't kept on this device yet, so it can't open with no signal. It will once you're back online.
+          </p>
+          <script>{ELSEWHERE}</script>
 
           {/* The one way in: the map itself over a poster that says so. The picture is a capture of the map on a
               weekday afternoon, pinned, and the same in either theme, as the map itself is; at 1000 px wide for the

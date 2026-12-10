@@ -212,7 +212,7 @@ const gazetteer = v.parse(Gazetteer, await readJson(inRepo("src/map/gazetteer.js
 const match = placeMatcher(gazetteer.places.map(place => place.name))
 const index = v.parse(CoursesIndex, await readJson(inRepo(COURSES)))
 const sections: Section[] = []
-for (const term of activeTerms(index.terms, Date.now(), TERM_DAYS))
+for (const term of activeTerms(index.terms, Date.now(), index.calendar))
   sections.push(...v.parse(TermFile, await readJson(inRepo(`public${term.file}`))).sections)
 const events = [
   ...v.parse(EventsData, await readJson(inRepo(EVENTS))).events,

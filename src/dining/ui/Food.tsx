@@ -6,9 +6,10 @@ import type { BruhChild } from "bruh/browser"
 import { r } from "bruh/reactive"
 import uFuzzy from "@leeoniya/ufuzzy"
 import { NUTRIENTS, type Food, type FoodSummary } from "../menus.mts"
-import { nameOf, partsOf, type Ingredient } from "../ingredients.mts"
+import { isMayContain, mayContainIn, nameOf, partsOf, type Ingredient } from "../ingredients.mts"
 import type { Match } from "../search.mts"
 import { focusedFood, foodOf } from "../state.mts"
+import { notLoaded } from "../../shell/observed.mts"
 import { Count, List, Quantity } from "../../shell/intl.tsx"
 
 /** Text with uFuzzy's matched ranges marked */
@@ -29,8 +30,8 @@ const DIET_BADGES: Record<string, string> = { Vegan: "VG", Vegetarian: "V", Hala
 const shownDiets = (food: FoodSummary) =>
   food.diets.filter(diet => diet !== "Vegetarian" || !food.diets.includes("Vegan"))
 
-// Clauses like "Contains 2% or less of" lead into what follows, rather than being made of it
-const isLeadIn = (name: string) => /^contains?\b|\bof( the following( \p{L}+)?)?$/iu.test(name)
+// Clauses like "Contains 2% or less of" or "May contain" lead into what follows, rather than being made of it
+const isLeadIn = (name: string) => /^contains?\b|\bof( the following( \p{L}+)?)?$/iu.test(name) || isMayContain(name)
 
 /** An ingredient and what it's made of, inline as on a label */
 const IngredientText = ({ ingredient, found }: { ingredient: Ingredient, found: Match["ingredients"] }): BruhChild => {
@@ -84,7 +85,26 @@ const FoodDetails = ({ food, found }: { food: Food, found: Match["ingredients"] 
   )
 }
 
-export const FoodItem = ({ food, match, children }: { food: FoodSummary, match?: Match, children?: BruhChild }) => {
+/**
+ * Why a food matched a search by its ingredients, three at most: what it's made of, then what its label says it may
+ * contain, as that, like "In butter; may contain peanut"
+ */
+const Excerpt = ({ found, ingredients = [] }: { found: Match["ingredients"], ingredients?: Ingredient[] }) => {
+  const maybe = mayContainIn(ingredients)
+  const shown = [...found].slice(0, 3)
+  const [held, mayHold] = [shown.filter(([name]) => !maybe.has(name)), shown.filter(([name]) => maybe.has(name))]
+  const items = (list: typeof shown) =>
+    <List items={list.map(([name, ranges]) => marked(name, ranges))} />
+  return (
+    <span class="food-excerpt muted">
+      {held.length > 0 && <>In {items(held)}</>}
+      {held.length > 0 && mayHold.length > 0 && "; "}
+      {mayHold.length > 0 && <>{held.length > 0 ? "may" : "May"} contain {items(mayHold)}</>}
+    </span>
+  )
+}
+
+export const FoodItem = ({ food, match, children }: { food: FoodSummary & Pick<Food, "ingredients">, match?: Match, children?: BruhChild }) => {
   const found = match?.ingredients ?? new Map()
   // Details are only loaded once opened, since most never are, and kept once they have been
   const full = foodOf(food.file)
@@ -97,7 +117,7 @@ export const FoodItem = ({ food, match, children }: { food: FoodSummary, match?:
         const loaded = full.last.value?.value
         return (
           loaded                          ? <FoodDetails food={loaded} found={found} /> :
-          full.error.value !== undefined ? <p class="muted">Couldn't load this food's details yet. Trying again…</p> :
+          full.error.value !== undefined ? <p class="muted">{notLoaded(["this food's details"])}</p> :
                                            <p class="muted">Loading…</p>
         )
       }}
@@ -117,11 +137,7 @@ export const FoodItem = ({ food, match, children }: { food: FoodSummary, match?:
           {/* Zero is what placeholders like "Salad Bar" list, not a measurement */}
           {food.calories ? <span class="muted"><Count value={food.calories} /> cal</span> : undefined}
         </span>
-        {!match?.name && found.size > 0 &&
-          <span class="food-excerpt muted">
-            In <List items={[...found].slice(0, 3).map(([name, ranges]) => marked(name, ranges))} />
-          </span>
-        }
+        {!match?.name && found.size > 0 && <Excerpt found={found} ingredients={food.ingredients} />}
         {children}
       </summary>
       {body}

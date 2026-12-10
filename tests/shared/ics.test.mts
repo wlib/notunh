@@ -82,6 +82,23 @@ test("text is escaped as written and reads back as itself, whatever it holds", (
     expect(event).toMatchObject({ title, where: place, day: at.toString() })
   })))
 
+/** What a file's lines may be named, as this writer names them */
+const WRITTEN = ["BEGIN", "END", "VERSION", "PRODID", "CALSCALE", "X-WR-CALNAME", "REFRESH-INTERVAL", "X-PUBLISHED-TTL", "TZID", "TZOFFSETFROM", "TZOFFSETTO", "TZNAME", "DTSTART", "DTEND", "DTSTAMP", "RRULE", "EXDATE", "UID", "SUMMARY", "DESCRIPTION", "LOCATION", "URL"]
+
+/** Text as someone may type or paste it into an event: words, what iCalendar escapes, and line ends of every kind, a carriage return alone among them */
+const pasted = fc.array(fc.constantFrom("\r", "\n", "\r\n", "a", "b c", ",", ";", "\\", ":", "é", "ATTENDEE:x"), { minLength: 1, maxLength: 20 }).map(parts => parts.join(""))
+
+test("[CAL-03] no text, whatever line ends it holds, a carriage return alone among them, breaks a line of the file or starts one of its own", () =>
+  fc.assert(fc.property(pasted, pasted, pasted, pasted, day, (title, where, description, name, at) => {
+    const ics = writeCalendar(name, [{ uid: "one@notunh.app", title, where, description, session: { rule: on(at.toString()), start: "09:00", end: "10:00" } }], 0)
+    // As a strict reader splits it, at CRLF alone, no line holds half a line end
+    for (const line of ics.split("\r\n"))
+      expect(line).not.toMatch(/[\r\n]/)
+    // And as a lenient one does, at any line end, every line is one this writer names
+    for (const line of ics.replace(/\r\n /g, "").split(/\r\n|\r|\n/).filter(Boolean))
+      expect(WRITTEN).toContain(line.match(/^([A-Z-]+)[;:]/)?.[1])
+  })))
+
 //#endregion
 
 //#region RRULEs read

@@ -1,0 +1,1742 @@
+{
+  "A11Y-01": {
+    "title": "The app ignores the iPhone's Text Size setting (and a desktop browser's default font size)",
+    "severity": "wrong",
+    "group": "A11Y",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "A11Y-02": {
+    "title": "At 200 % text (195 px wide), the sheet's header and several rows are cut off or scroll sideways",
+    "severity": "wrong",
+    "group": "A11Y",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "A11Y-03": {
+    "title": "In forced colors, pressed and current states disappear",
+    "severity": "wrong",
+    "group": "A11Y",
+    "layer": "browser-unit",
+    "engines": "chromium",
+    "fixed": "B"
+  },
+  "A11Y-04": {
+    "title": "Dish, station, and machine names without spaces run off the screen",
+    "severity": "ugly",
+    "group": "A11Y",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "A11Y-05": {
+    "title": "Several texts and icons fall below WCAG contrast",
+    "severity": "minor",
+    "group": "A11Y",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "A11Y-06": {
+    "title": "Controls whose accessible names don't say which one they are, or say nothing",
+    "severity": "minor",
+    "group": "A11Y",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "A11Y-07": {
+    "title": "Heading levels skip h2 on several pages, `/p/` puts the event under a site h1, and map pages have no `main`",
+    "severity": "minor",
+    "group": "A11Y",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "A11Y-08": {
+    "title": "Many targets are under 44×44 (some under 24)",
+    "severity": "minor",
+    "group": "A11Y",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "BRUH-01": {
+    "title": "When Cache Storage loses a write without throwing, the synced document is rebuilt empty: a tap shows, then undoes itself and another setting, and is never sent",
+    "severity": "wrong",
+    "group": "BRUH",
+    "layer": "property",
+    "engines": "webkit",
+    "fixed": "B"
+  },
+  "BUS-01": {
+    "title": "Stop rows label a bus finishing its loop with another trip's headsign",
+    "severity": "wrong",
+    "group": "BUS",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "BUS-02": {
+    "title": "A bus's page shows another bus's stops when Umo tags two buses with one trip",
+    "severity": "wrong",
+    "group": "BUS",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "BUS-03": {
+    "title": "A loop bus's page lists stops it has just passed, first, as minutes away",
+    "severity": "wrong",
+    "group": "BUS",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "BUS-04": {
+    "title": "The last bus of the night is shown as \"Every 8 min\"",
+    "severity": "wrong",
+    "group": "BUS",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "BUS-05": {
+    "title": "When live data drops, stop pages and Directions switch to the timetable without saying so",
+    "severity": "wrong",
+    "group": "BUS",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "BUS-06": {
+    "title": "`/map/buses` says \"None out now\" on every running route while Umo can't be reached",
+    "severity": "wrong",
+    "group": "BUS",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "BUS-07": {
+    "title": "A stop's rows don't open the bus or route; buses can't be reached except by tapping moving symbols",
+    "severity": "wrong",
+    "group": "BUS",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "BUS-08": {
+    "title": "Once the GTFS feed has ended, stops and Directions say \"No buses in the next few hours\" and nothing says the timetable ran out",
+    "severity": "wrong",
+    "group": "BUS",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "BUS-09": {
+    "title": "The timetable runs buses on Christmas and MLK Day, and none on Dec 23 or Sun Jan 24",
+    "severity": "wrong",
+    "group": "BUS",
+    "layer": "property",
+    "engines": "both"
+  },
+  "BUS-10": {
+    "title": "A non-reporting bus page names the vendor and says two things",
+    "severity": "minor",
+    "group": "BUS",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "BUS-11": {
+    "title": "Itineraries say \"Get off at McConnell Hall Arrivals Only\"",
+    "severity": "minor",
+    "group": "BUS",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "BUS-12": {
+    "title": "A stop page centers the stop but doesn't mark which stop it is",
+    "severity": "minor",
+    "group": "BUS",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "BUS-13": {
+    "title": "Umo is asked every 5 seconds however it's answering, with no backoff or `Retry-After`",
+    "severity": "minor",
+    "group": "BUS",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "CAL-01": {
+    "title": "An offline \"New link\" says it failed, then replaces the calendar feed anyway once online",
+    "severity": "wrong",
+    "group": "CAL",
+    "layer": "browser-unit",
+    "engines": "both"
+  },
+  "CAL-02": {
+    "title": "One-day exam rows are named and exported as class meetings in calendar files",
+    "severity": "wrong",
+    "group": "CAL",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "CAL-03": {
+    "title": "A lone carriage return in an event's text goes into its `.ics` unescaped",
+    "severity": "minor",
+    "group": "CAL",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "CAL-04": {
+    "title": "An imported non-class event with a course code is shown in Your week as the class",
+    "severity": "minor",
+    "group": "CAL",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "CAM-01": {
+    "title": "With the sheet tall, an opened place sits in a 60 px band under the credits, and Directions doesn't move the map at all",
+    "severity": "broken",
+    "group": "CAM",
+    "fixed": "A"
+  },
+  "CAM-02": {
+    "title": "Opening anything from a lowered sheet frames it for the lowered sheet, so it lands low and trips run under the sheet",
+    "severity": "wrong",
+    "group": "CAM",
+    "fixed": "A"
+  },
+  "CAM-03": {
+    "title": "Dragging the sheet or rotating after something is framed hides it; nothing re-frames",
+    "severity": "wrong",
+    "group": "CAM",
+    "fixed": "A"
+  },
+  "CAM-04": {
+    "title": "Large places open at zoom 16 on their label point, showing grass",
+    "severity": "wrong",
+    "group": "CAM",
+    "fixed": "A"
+  },
+  "CAM-05": {
+    "title": "A bus page and a route picked on Buses don't move the map",
+    "severity": "wrong",
+    "group": "CAM",
+    "fixed": "A"
+  },
+  "CAM-06": {
+    "title": "The camera doesn't follow the drawn trip when it changes without a new choice",
+    "severity": "wrong",
+    "group": "CAM",
+    "fixed": "A"
+  },
+  "CAM-07": {
+    "title": "The map credits open expanded across the top, covering trip ends, focus labels, and the tall band",
+    "severity": "ugly",
+    "group": "CAM",
+    "fixed": "A"
+  },
+  "CAM-08": {
+    "title": "A mouse click on \"notunh\" in the sheet's header does nothing in WebKit",
+    "severity": "minor",
+    "group": "CAM",
+    "fixed": "A"
+  },
+  "CAM-09": {
+    "title": "Back to the home leaves the camera where the last page put it",
+    "severity": "minor",
+    "group": "CAM",
+    "layer": "browser-unit",
+    "engines": "both"
+  },
+  "CAM-10": {
+    "title": "A page opened while the map's WebGL is lost throws `Cannot read properties of null (reading 'setLayoutProperty')`",
+    "severity": "wrong",
+    "group": "CAM",
+    "fixed": "A"
+  },
+  "CAM-11": {
+    "title": "The ResizeObserver over the panel reports a loop (`ResizeObserver loop completed with undelivered notifications`)",
+    "severity": "minor",
+    "group": "CAM",
+    "layer": "e2e",
+    "engines": "both"
+  },
+  "CAM-12": {
+    "title": "With no WebGL, the map's page throws `GPUInitializationError` as it starts",
+    "severity": "minor",
+    "group": "CAM",
+    "layer": "e2e",
+    "engines": "both"
+  },
+  "CRS-01": {
+    "title": "Spring 2027 can't be found in search, Add courses, or a pasted schedule during registration",
+    "severity": "broken",
+    "group": "CRS",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "CRS-02": {
+    "title": "Saved sections of a term not yet loaded are missing from My courses, which reads empty over break, while the calendar feed includes them",
+    "severity": "wrong",
+    "group": "CRS",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "CRS-03": {
+    "title": "A section of a term not yet begun says \"No more meetings this term.\" until three weeks before its first class",
+    "severity": "wrong",
+    "group": "CRS",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "CRS-04": {
+    "title": "Section rows name the wrong building when a meeting is in another building",
+    "severity": "wrong",
+    "group": "CRS",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "CRS-05": {
+    "title": "\"On-line course\" and free-text locations become one stray word",
+    "severity": "wrong",
+    "group": "CRS",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "CRS-06": {
+    "title": "One-day meetings (exam slots) are shown as weekly patterns and can lead the row",
+    "severity": "wrong",
+    "group": "CRS",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "CRS-07": {
+    "title": "A building's Rooms to book and search say a room is free while 25Live has it booked",
+    "severity": "wrong",
+    "group": "CRS",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "CRS-08": {
+    "title": "A program whose files can't load says \"Loading the program…\" for ever",
+    "severity": "wrong",
+    "group": "CRS",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "CRS-09": {
+    "title": "A room's rows repeat a course code and list two sections in one slot twice",
+    "severity": "ugly",
+    "group": "CRS",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "CRS-10": {
+    "title": "A course page for a course not offered this term has no title",
+    "severity": "minor",
+    "group": "CRS",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "CRS-11": {
+    "title": "A verified device gets no Final line and no explanation when finals aren't published",
+    "severity": "minor",
+    "group": "CRS",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "CRS-12": {
+    "title": "A verified device whose finals can't be fetched loses the Final line altogether",
+    "severity": "minor",
+    "group": "CRS",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "CRS-13": {
+    "title": "Courses that can't load say \"Try again once online\" while online, and a course page with the index failing shows no sections and no word",
+    "severity": "minor",
+    "group": "CRS",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "CRS-14": {
+    "title": "One meeting with no room (or sections missing `meetings`) drops the whole term",
+    "severity": "minor",
+    "group": "CRS",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "CRS-15": {
+    "title": "\"free tomorrow\" and \"empty classroom\" ignore the extra word and say \"Free now\"",
+    "severity": "minor",
+    "group": "CRS",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "CRS-16": {
+    "title": "One Hamel room has two pages, each with half its schedule",
+    "severity": "minor",
+    "group": "CRS",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "CRS-17": {
+    "title": "Back from a program loses the program list's search",
+    "severity": "minor",
+    "group": "CRS",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "CRS-18": {
+    "title": "Spring 2027's finals window reads `[\"2027-05-12\",\"2027-05-12\"]` because the calendar is read only 150 days ahead",
+    "severity": "minor",
+    "group": "CRS",
+    "layer": "property",
+    "engines": "both"
+  },
+  "DINE-01": {
+    "title": "Dining says \"Open\" with a green dot and \"Open until 9:00 PM\" on days with no menu: holidays, finals, break, and every day past the bundle's menus",
+    "severity": "wrong",
+    "group": "DINE",
+    "fixed": "A"
+  },
+  "DINE-02": {
+    "title": "After the halls close for the night, dining leads with tonight's finished dinner instead of tomorrow's breakfast",
+    "severity": "wrong",
+    "group": "DINE",
+    "fixed": "A"
+  },
+  "DINE-03": {
+    "title": "When the preferred meal isn't served, the page shows the first meal, not the nearest",
+    "severity": "wrong",
+    "group": "DINE",
+    "fixed": "A"
+  },
+  "DINE-04": {
+    "title": "Back after opening a dining search result leaves Dining, loses the search, and changes the remembered hall",
+    "severity": "wrong",
+    "group": "DINE",
+    "fixed": "A"
+  },
+  "DINE-05": {
+    "title": "Search chips for next week look the same as this week's",
+    "severity": "wrong",
+    "group": "DINE",
+    "fixed": "A"
+  },
+  "DINE-06": {
+    "title": "Offline, days, dishes, and search that weren't viewed fail with \"Trying again…\", never saying the device is offline",
+    "severity": "wrong",
+    "group": "DINE",
+    "fixed": "A"
+  },
+  "DINE-07": {
+    "title": "The preferred meal is fixed at page load",
+    "severity": "minor",
+    "group": "DINE",
+    "fixed": "A"
+  },
+  "DINE-08": {
+    "title": "Dish snippets say \"In peanut\" where the label says \"may contain\"",
+    "severity": "minor",
+    "group": "DINE",
+    "fixed": "A"
+  },
+  "DINE-09": {
+    "title": "Dining search matches on \"and\", giving \"and and\" snippets",
+    "severity": "minor",
+    "group": "DINE",
+    "fixed": "A"
+  },
+  "DINE-10": {
+    "title": "The map says \"Opens Tue 7:15 AM\" and \"Open till\" where Dining says \"opens tomorrow\" and \"Open until\"",
+    "severity": "minor",
+    "group": "DINE",
+    "fixed": "A"
+  },
+  "DINE-11": {
+    "title": "Menus are a 3:25 AM snapshot; by evening an Allergen Friendly entrée and desserts had changed",
+    "severity": "minor",
+    "group": "DINE",
+    "layer": "e2e",
+    "engines": "both"
+  },
+  "DINE-12": {
+    "title": "Old bundled data shows thin or empty lists as complete, and its age only as a weekday without a date",
+    "severity": "minor",
+    "group": "DINE",
+    "fixed": "A"
+  },
+  "HOME-01": {
+    "title": "The map's home rebuilds its whole agenda every 15 seconds and never frees the old one: 2 GB after an hour open",
+    "severity": "broken",
+    "group": "HOME",
+    "layer": "browser-unit",
+    "engines": "chromium",
+    "fixed": "B"
+  },
+  "HOME-02": {
+    "title": "A saved trip's \"by\" time on the home is shown in the phone's time zone, not Durham's",
+    "severity": "wrong",
+    "group": "HOME",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "HOME-03": {
+    "title": "When UNH's events file can't load, the home and the week read as a quiet week",
+    "severity": "wrong",
+    "group": "HOME",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "HOME-04": {
+    "title": "When `pinsFrom` fails, every public student event vanishes with no word and isn't asked again that day",
+    "severity": "wrong",
+    "group": "HOME",
+    "layer": "e2e",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "HOME-05": {
+    "title": "Clubs & activities' Drop-in is always empty, and Fitness is one February trip, in a term's last weeks",
+    "severity": "wrong",
+    "group": "HOME",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "HOME-06": {
+    "title": "\"Something of yours on this day\" is shown by gold color alone on day tiles and week chips",
+    "severity": "wrong",
+    "group": "HOME",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "HOME-07": {
+    "title": "Saving from the home list drops focus to body as the row is re-rendered",
+    "severity": "wrong",
+    "group": "HOME",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "HOME-08": {
+    "title": "The week opened at `?day=` stops 50 px short, under the day before's heading",
+    "severity": "ugly",
+    "group": "HOME",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "HOME-09": {
+    "title": "With two or more events on now, only the last row says \"On\"",
+    "severity": "minor",
+    "group": "HOME",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "HOME-10": {
+    "title": "The home shows an empty \"Later today\" heading, and calls an event under way \"next\"",
+    "severity": "minor",
+    "group": "HOME",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "HOME-11": {
+    "title": "The home's \"Campus\" link scrolls but leaves focus behind, so Tab walks all of Today",
+    "severity": "minor",
+    "group": "HOME",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "HOME-12": {
+    "title": "Sports shows no next games once its `games` list runs out, while the home and the week still list upcoming games",
+    "severity": "minor",
+    "group": "HOME",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "HOME-13": {
+    "title": "Clubs search says \"No meeting posted\" for a club practicing tonight",
+    "severity": "minor",
+    "group": "HOME",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "HOME-14": {
+    "title": "A club team's away game (\"Game at UMass Amherst\") is kept as an on-campus event",
+    "severity": "minor",
+    "group": "HOME",
+    "layer": "property",
+    "engines": "both"
+  },
+  "HOME-15": {
+    "title": "A Campus Rec activity is named after its first session (\"Lonesome Lake Snowshoe\" holds \"Cross Country Skiing\")",
+    "severity": "minor",
+    "group": "HOME",
+    "layer": "property",
+    "engines": "both"
+  },
+  "HOME-16": {
+    "title": "Plan ahead's Full term has no games, though its row says \"Deadlines, breaks, and games by month\"",
+    "severity": "minor",
+    "group": "HOME",
+    "layer": "browser-unit",
+    "engines": "both"
+  },
+  "HOME-17": {
+    "title": "Plan ahead's Full term starts tomorrow, leaving out a deadline tonight",
+    "severity": "minor",
+    "group": "HOME",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "LAUN-01": {
+    "title": "\"Usually busy now\" can never appear; \"Usually quiet now\" shows on nearly every room at every hour",
+    "severity": "wrong",
+    "group": "LAUN",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "LAUN-02": {
+    "title": "The list never flags old counts, because it checks when the answer was made, not when rooms were seen",
+    "severity": "wrong",
+    "group": "LAUN",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "LAUN-03": {
+    "title": "Laundry counts that fail on the first ask say \"Checking…\" or an untrue footer, and aren't asked again for five minutes",
+    "severity": "wrong",
+    "group": "LAUN",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "LAUN-04": {
+    "title": "Laundry rows in the sheet don't say which number is washers and which is dryers",
+    "severity": "wrong",
+    "group": "LAUN",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "LAUN-05": {
+    "title": "A laundry room answering with no machines shows only its update time",
+    "severity": "ugly",
+    "group": "LAUN",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "LAUN-06": {
+    "title": "A machine past its reported end sticks at \"1 min until <now>\" for up to 25 minutes",
+    "severity": "minor",
+    "group": "LAUN",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "LAUN-07": {
+    "title": "The home's Campus line says \"A washer free in 32 of 32 halls\" but counts rooms",
+    "severity": "minor",
+    "group": "LAUN",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "LAUN-08": {
+    "title": "The laundry star has two names and reads as a statement to screen readers",
+    "severity": "minor",
+    "group": "LAUN",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "LAUN-09": {
+    "title": "A machine tile reads \"1, 9 min, until 9:20 AM\" without saying washer or dryer",
+    "severity": "minor",
+    "group": "LAUN",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "LOAD-01": {
+    "title": "One map data file failing or stalling holds the whole map (or the whole dining page) on the served summary, with no word, for minutes after it recovers",
+    "severity": "broken",
+    "group": "LOAD",
+    "layer": "e2e",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "LOAD-02": {
+    "title": "A captive portal's 200 `text/html` answer counts as success: \"Code sent\" when nothing was sent, Post it stuck disabled, the portal kept as a calendar",
+    "severity": "broken",
+    "group": "LOAD",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "LOAD-03": {
+    "title": "Procedures' failures are shown as raw text such as \"setGoing answered 500: Internal Server Error\"",
+    "severity": "wrong",
+    "group": "LOAD",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "LOAD-04": {
+    "title": "A procedure that never answers leaves \"Sending…\", \"Adding…\", \"Loading the event…\", or a disabled Post it for good",
+    "severity": "wrong",
+    "group": "LOAD",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "LOAD-05": {
+    "title": "Our map tiles stalling leaves the basemap blank for good, with no fall back to OpenFreeMap",
+    "severity": "wrong",
+    "group": "LOAD",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "LOAD-06": {
+    "title": "Back online without a reload, the map stays half drawn: the campus layer and tiles that failed offline never come back",
+    "severity": "wrong",
+    "group": "LOAD",
+    "layer": "e2e",
+    "engines": "webkit"
+  },
+  "LOAD-07": {
+    "title": "A cold map page needs 1.3 MB before it shows anything usable: 6.3 s to the sheet, 7 s to search, 9.6 s to the map on Slow 4G",
+    "severity": "wrong",
+    "group": "LOAD",
+    "layer": "property",
+    "engines": "chromium"
+  },
+  "LOAD-08": {
+    "title": "Every map page runs a 500–550 ms main-thread task at 4× CPU laying out route corridors and building the walking graph",
+    "severity": "wrong",
+    "group": "LOAD",
+    "layer": "property",
+    "engines": "chromium"
+  },
+  "LOAD-09": {
+    "title": "The location dot redraws the map 20 times a second forever",
+    "severity": "wrong",
+    "group": "LOAD",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "LOAD-10": {
+    "title": "Our own data and Worker answers with an item missing a field crash a surface instead of keeping what fits",
+    "severity": "minor",
+    "group": "LOAD",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "MAP-01": {
+    "title": "Tapping a building at the opening zoom (or from a lowered sheet) plans Directions to a nearby POI instead of opening its page",
+    "severity": "wrong",
+    "group": "MAP",
+    "layer": "e2e",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "MAP-02": {
+    "title": "Tapping a parking lot or a café on the map drops a pin named after something else",
+    "severity": "wrong",
+    "group": "MAP",
+    "layer": "e2e",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "MAP-03": {
+    "title": "Opening or leaving a page in the sheet drops focus to `<body>`",
+    "severity": "wrong",
+    "group": "MAP",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "MAP-04": {
+    "title": "The map's nine controls come before the search on every load, with no skip",
+    "severity": "wrong",
+    "group": "MAP",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "MAP-05": {
+    "title": "Each page's sheet scroll is lost on any reload and after a hop to `/dining/` or a laundry room",
+    "severity": "wrong",
+    "group": "MAP",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "MAP-06": {
+    "title": "Typed or shared place links are case- and alias-sensitive (\"Nowhere the map knows\")",
+    "severity": "wrong",
+    "group": "MAP",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "MAP-07": {
+    "title": "The tab title never changes inside the map",
+    "severity": "wrong",
+    "group": "MAP",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "MAP-08": {
+    "title": "Building pages download the viewer's 1280 px photos without the viewer opening",
+    "severity": "wrong",
+    "group": "MAP",
+    "layer": "browser-unit",
+    "engines": "webkit",
+    "fixed": "B"
+  },
+  "MAP-09": {
+    "title": "The photo viewer: Back leaves the building, and no key moves to the next photo",
+    "severity": "wrong",
+    "group": "MAP",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "MAP-10": {
+    "title": "\"Philbrook Dining Hall\" in map search opens an empty OSM point, not the dining page",
+    "severity": "wrong",
+    "group": "MAP",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "MAP-11": {
+    "title": "A posted event opens scrolled to the bottom, hiding title, time, and place",
+    "severity": "ugly",
+    "group": "MAP",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "MAP-12": {
+    "title": "Offices and shops inside a building can't be reached from the map, and the building page doesn't list them",
+    "severity": "minor",
+    "group": "MAP",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "MAP-13": {
+    "title": "Towns have no page or link; a town found by search goes straight to Directions",
+    "severity": "minor",
+    "group": "MAP",
+    "layer": "browser-unit",
+    "engines": "both"
+  },
+  "MAP-14": {
+    "title": "A page opened from a page found by search labels Back \"‹ Search\" but goes to that page",
+    "severity": "minor",
+    "group": "MAP",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "MAP-15": {
+    "title": "Tapping the marker of the stop (or bus) whose page is shown opens the same page again",
+    "severity": "minor",
+    "group": "MAP",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "MAP-16": {
+    "title": "A trailing slash or a capital letter in a map link lands on the home, with the link kept and no word why",
+    "severity": "minor",
+    "group": "MAP",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "MAP-17": {
+    "title": "An event posted from `/map/new` opened cold: Back leaves the app",
+    "severity": "minor",
+    "group": "MAP",
+    "layer": "e2e",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "MAP-18": {
+    "title": "When a photo fails, its strip button has no accessible name",
+    "severity": "minor",
+    "group": "MAP",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "MAP-19": {
+    "title": "MapLibre warns of missing images on every load (\"chevron-\", POI icons)",
+    "severity": "minor",
+    "group": "MAP",
+    "layer": "e2e",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "MAP-20": {
+    "title": "The MUB's heading uses \"Memorial Union Building\"; UNH now names it the New Hampshire Memorial Union",
+    "severity": "minor",
+    "group": "MAP",
+    "layer": "property",
+    "engines": "both"
+  },
+  "MAP-21": {
+    "title": "The map's WebGL given back, or a newer style swapped in whole, its layers' watches throw `Cannot read properties of undefined (reading 'setData')`",
+    "severity": "wrong",
+    "group": "MAP",
+    "layer": "e2e",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PARK-01": {
+    "title": "Directions on a parking area's page opens the map's home with no trip",
+    "severity": "broken",
+    "group": "PARK",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PARK-02": {
+    "title": "Parking ignores most UNH holidays: Nov 25–27, Dec 25, and Dec 28–31",
+    "severity": "wrong",
+    "group": "PARK",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PARK-03": {
+    "title": "A commuter with a permit is shown only paid meters near a destination",
+    "severity": "wrong",
+    "group": "PARK",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PARK-04": {
+    "title": "In Directions' To field, parking rows open the lot's page instead of setting it as the destination",
+    "severity": "wrong",
+    "group": "PARK",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PARK-05": {
+    "title": "`/map/area/b` says \"No parking area by that name\"",
+    "severity": "minor",
+    "group": "PARK",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PARK-06": {
+    "title": "A parking link with leave at or before arrive silently shows a different stay",
+    "severity": "minor",
+    "group": "PARK",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PARK-07": {
+    "title": "A fitting parking stay says what changes hours after it ends",
+    "severity": "minor",
+    "group": "PARK",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PARK-08": {
+    "title": "\"Winter ban may apply\" all December, but UNH starts the ban Jan 1",
+    "severity": "minor",
+    "group": "PARK",
+    "layer": "property",
+    "engines": "both"
+  },
+  "PIN-01": {
+    "title": "Link-only events (the default) can't be found again by their host or by people going",
+    "severity": "broken",
+    "group": "PIN",
+    "layer": "e2e",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PIN-02": {
+    "title": "Tapping \"Where exactly\" while place suggestions are open picks a different place; unknown text is erased silently",
+    "severity": "wrong",
+    "group": "PIN",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PIN-03": {
+    "title": "New event's Where suggestions can't be used by keyboard: no combobox role, arrows do nothing, Escape leaves the list open, and Enter blurs to body",
+    "severity": "wrong",
+    "group": "PIN",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PIN-04": {
+    "title": "The form accepts a start already passed and turns an end before the start into a ~23-hour event",
+    "severity": "wrong",
+    "group": "PIN",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PIN-05": {
+    "title": "\"+ Another time\" rows start from the time the form opened with, so after choosing Tomorrow the added time repeats the first exactly, and it posts",
+    "severity": "wrong",
+    "group": "PIN",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PIN-06": {
+    "title": "New event's date and time chips show no focus ring and take 3–4 Tab stops each",
+    "severity": "wrong",
+    "group": "PIN",
+    "layer": "browser-unit",
+    "engines": "chromium",
+    "fixed": "B"
+  },
+  "PIN-07": {
+    "title": "A shared link to an event no longer listed (or any non-pin id) shows the Worker's raw validation error",
+    "severity": "wrong",
+    "group": "PIN",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PIN-08": {
+    "title": "An event page whose `pin` read fails says so and is never asked again",
+    "severity": "wrong",
+    "group": "PIN",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PIN-09": {
+    "title": "A right-to-left override in someone's event text reverses the app's own words after it and blanks the title",
+    "severity": "wrong",
+    "group": "PIN",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PIN-10": {
+    "title": "Going shows nothing until the server answers, and taps made meanwhile all send the same thing",
+    "severity": "wrong",
+    "group": "PIN",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PIN-11": {
+    "title": "The day's-pins limit and the hourly code limit are sent as 429 and shown raw (\"makePin answered 429: …\", \"sendCode answered 429: …\")",
+    "severity": "wrong",
+    "group": "PIN",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PIN-12": {
+    "title": "Titles over 80 characters are cut silently and the cut title wraps as a two-line Back label",
+    "severity": "ugly",
+    "group": "PIN",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PIN-13": {
+    "title": "The delete dialog doesn't look destructive or say who's going",
+    "severity": "ugly",
+    "group": "PIN",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PIN-14": {
+    "title": "Lowering spots below those going says \"More are going than that\" without the number",
+    "severity": "minor",
+    "group": "PIN",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PIN-15": {
+    "title": "The delete-event dialog has no accessible name",
+    "severity": "minor",
+    "group": "PIN",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PIN-16": {
+    "title": "Time-picking buttons are announced as bare \"Mark\" and \"Set\"",
+    "severity": "minor",
+    "group": "PIN",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PIN-17": {
+    "title": "An event that's over still reads like one to come, with Directions; one under way doesn't say it's on",
+    "severity": "minor",
+    "group": "PIN",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PIN-18": {
+    "title": "An event past its end plus two hours is still served by id and still takes Going",
+    "severity": "minor",
+    "group": "PIN",
+    "layer": "e2e",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PIN-19": {
+    "title": "An open pin page doesn't follow others' marks, a set time, or a title edit until reloaded",
+    "severity": "minor",
+    "group": "PIN",
+    "layer": "e2e",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PIN-20": {
+    "title": "After the host deletes, a guest's Going is refused \"No such event\" but the whole event stays on screen",
+    "severity": "minor",
+    "group": "PIN",
+    "layer": "e2e",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PIN-21": {
+    "title": "After deleting an event, the map keeps its callout, and the message reads oddly for the host",
+    "severity": "minor",
+    "group": "PIN",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PIN-22": {
+    "title": "An edit link for a deleted event says \"Not your event.\"",
+    "severity": "minor",
+    "group": "PIN",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PIN-23": {
+    "title": "The guest who lost the last spot still sees \"Set for … · Going?\" above a disabled Full",
+    "severity": "minor",
+    "group": "PIN",
+    "layer": "e2e",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PIN-24": {
+    "title": "A pin's own page with no pin to show (offline, or the pin gone) is a bare notice with no heading or way to the map",
+    "severity": "minor",
+    "group": "PIN",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PIN-25": {
+    "title": "Report throws a TypeError on both event pages",
+    "severity": "minor",
+    "group": "PIN",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PIN-26": {
+    "title": "An event placed at \"University of New Hampshire\" is treated as a spot at the campus middle",
+    "severity": "minor",
+    "group": "PIN",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "PIN-27": {
+    "title": "Deleting a pin gives back a slot of the day's ten",
+    "severity": "minor",
+    "group": "PIN",
+    "layer": "property",
+    "engines": "both"
+  },
+  "REM-01": {
+    "title": "A class reminder skips a meeting when a push about the meeting it just left arrives after it moved on (or a redelivered push with a skewed clock)",
+    "severity": "wrong",
+    "group": "REM",
+    "layer": "property",
+    "engines": "chromium",
+    "fixed": "B"
+  },
+  "REM-02": {
+    "title": "An event page offers Remind me when it's too soon, and its sheet shows a past ping time with a disabled button and no reason",
+    "severity": "wrong",
+    "group": "REM",
+    "layer": "browser-unit",
+    "engines": "chromium",
+    "fixed": "B"
+  },
+  "REM-03": {
+    "title": "Class reminders say the building twice, and You's row then cuts the room off",
+    "severity": "ugly",
+    "group": "REM",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "REM-04": {
+    "title": "The Remind me sheet's heading includes its Cancel button",
+    "severity": "minor",
+    "group": "REM",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "REM-05": {
+    "title": "The fallback notification has no tag, and its tap opens `/map/?reminder=` with an empty id",
+    "severity": "minor",
+    "group": "REM",
+    "layer": "browser-unit",
+    "engines": "chromium",
+    "fixed": "B"
+  },
+  "REM-06": {
+    "title": "A trip card and its reminder disagree on walk minutes and leave time",
+    "severity": "minor",
+    "group": "REM",
+    "layer": "browser-unit",
+    "engines": "chromium",
+    "fixed": "B"
+  },
+  "SHELL-01": {
+    "title": "Newer code's reload out of view wipes what was being typed and where the sheet was",
+    "severity": "wrong",
+    "group": "SHELL",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "SHELL-02": {
+    "title": "A laundry room's name goes to PostHog in every page view's `title`, after No too",
+    "severity": "wrong",
+    "group": "SHELL",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "SHELL-03": {
+    "title": "After No, every page view still names the place, section, club, or person viewed",
+    "severity": "wrong",
+    "group": "SHELL",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "SHELL-04": {
+    "title": "Itineraries crossing midnight show full dates on both ends",
+    "severity": "ugly",
+    "group": "SHELL",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "SHELL-05": {
+    "title": "In en-GB, single times read \"9:36\" beside ranges that read \"09:40 – 11:00\"",
+    "severity": "ugly",
+    "group": "SHELL",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "SHELL-06": {
+    "title": "The usage-stats prompt covers the switch \"See details\" points to, and list rows",
+    "severity": "ugly",
+    "group": "SHELL",
+    "layer": "e2e",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "SHELL-07": {
+    "title": "A wrong phone clock shifts every departure and \"Leave now\" with nothing to say so",
+    "severity": "minor",
+    "group": "SHELL",
+    "layer": "e2e",
+    "engines": "both"
+  },
+  "SHELL-08": {
+    "title": "A link at a time the clocks skip lands an hour early",
+    "severity": "minor",
+    "group": "SHELL",
+    "layer": "property",
+    "engines": "both"
+  },
+  "SHELL-09": {
+    "title": "The usage prompt is last in Tab order and can't be dismissed with Escape",
+    "severity": "minor",
+    "group": "SHELL",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "SHELL-10": {
+    "title": "PostHog (115 KB) is prefetched on every page for everyone, and on production is imported and initialized whatever the usage answer",
+    "severity": "minor",
+    "group": "SHELL",
+    "layer": "property",
+    "engines": "both"
+  },
+  "SRCH-01": {
+    "title": "Enter in search acts on the first place option, not the first row shown, and can plan trips to other towns",
+    "severity": "wrong",
+    "group": "SRCH",
+    "fixed": "A"
+  },
+  "SRCH-02": {
+    "title": "The app's own groups (Parking, Dining, exact lot names, campus places) rank below fuzzy places and sections",
+    "severity": "wrong",
+    "group": "SRCH",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "SRCH-03": {
+    "title": "Common words, towns, buses, rooms without wings, and \"and\"/\"&\" find nothing useful",
+    "severity": "wrong",
+    "group": "SRCH",
+    "fixed": "A"
+  },
+  "SRCH-04": {
+    "title": "Event, program, and club search miss one typo or a missing apostrophe",
+    "severity": "wrong",
+    "group": "SRCH",
+    "fixed": "A"
+  },
+  "SRCH-05": {
+    "title": "A gazetteer building typed loosely is offered only as a Photon address and opens Directions",
+    "severity": "wrong",
+    "group": "SRCH",
+    "fixed": "A"
+  },
+  "SRCH-06": {
+    "title": "Address search shows an empty list and nothing said when Photon fails or hangs",
+    "severity": "wrong",
+    "group": "SRCH",
+    "fixed": "A"
+  },
+  "SRCH-07": {
+    "title": "Escape in search calls `input.blur()`, throwing focus to body",
+    "severity": "wrong",
+    "group": "SRCH",
+    "fixed": "A"
+  },
+  "SRCH-08": {
+    "title": "A search with no results shows a blank sheet with no message",
+    "severity": "minor",
+    "group": "SRCH",
+    "fixed": "A"
+  },
+  "SRCH-09": {
+    "title": "The same place is listed twice under names differing only by \"&\" and \"and\"",
+    "severity": "minor",
+    "group": "SRCH",
+    "fixed": "A"
+  },
+  "SRCH-10": {
+    "title": "Back from a room or parking area opened from search clears the search",
+    "severity": "minor",
+    "group": "SRCH",
+    "fixed": "A"
+  },
+  "SRCH-11": {
+    "title": "Any typed word starting a sports or phones word shows that page (\"free at 3pm\" shows All scores)",
+    "severity": "minor",
+    "group": "SRCH",
+    "fixed": "A"
+  },
+  "SRCH-12": {
+    "title": "A chapter's exact nickname ranks below fuzzy matches when it has no house",
+    "severity": "minor",
+    "group": "SRCH",
+    "fixed": "A"
+  },
+  "SRCH-13": {
+    "title": "The search fields don't turn off autocorrect, autocapitalize, or spellcheck",
+    "severity": "minor",
+    "group": "SRCH",
+    "fixed": "A"
+  },
+  "SRV-01": {
+    "title": "On production, laundry answers freeze for up to 4 hours in the browser cache",
+    "severity": "broken",
+    "group": "SRV",
+    "layer": "property",
+    "engines": "chromium",
+    "fixed": "B"
+  },
+  "SRV-02": {
+    "title": "A card for a section with many meetings crowds its edges",
+    "severity": "ugly",
+    "group": "SRV",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "SRV-03": {
+    "title": "A pin's served page has no heading or canonical, and a deleted pin's 404 lacks `X-Robots-Tag`",
+    "severity": "minor",
+    "group": "SRV",
+    "layer": "e2e",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "SRV-04": {
+    "title": "A room's page names it differently from its own link preview",
+    "severity": "minor",
+    "group": "SRV",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "SRV-05": {
+    "title": "The sprite costs two redirects on every first visit",
+    "severity": "minor",
+    "group": "SRV",
+    "layer": "e2e",
+    "engines": "both"
+  },
+  "SRV-06": {
+    "title": "Every page's JSON-LD is a list of things, which readers of a block's `@context` can't read",
+    "severity": "minor",
+    "group": "SRV",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "SW-01": {
+    "title": "What a first visit loads isn't kept, so offline after one visit the map is blank (WebKit) and the menu, section, and program just seen are gone",
+    "severity": "broken",
+    "group": "SW",
+    "layer": "e2e",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "SW-02": {
+    "title": "Offline, a page not yet kept opens the front door at that page's address (or the map) with no word why, and the front door's own links loop",
+    "severity": "wrong",
+    "group": "SW",
+    "layer": "e2e",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "SW-03": {
+    "title": "Back from the map to the front door bounces to the map again",
+    "severity": "wrong",
+    "group": "SW",
+    "layer": "e2e",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "SW-04": {
+    "title": "In WebKit, a page under the service worker downloads its unhashed images in full on every launch",
+    "severity": "wrong",
+    "group": "SW",
+    "layer": "e2e",
+    "engines": "webkit",
+    "fixed": "B"
+  },
+  "SW-05": {
+    "title": "The front door's map picture is a broken image offline, even after several visits",
+    "severity": "ugly",
+    "group": "SW",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "SW-06": {
+    "title": "Most ways in show the home's title and text for 60–400 ms before the page asked for",
+    "severity": "ugly",
+    "group": "SW",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "SYNC-01": {
+    "title": "Linked devices lose list items on linking, offline, and whenever one writes from a stale copy",
+    "severity": "broken",
+    "group": "SYNC",
+    "fixed": "A"
+  },
+  "SYNC-02": {
+    "title": "An emailed verify link or a `#link=` code does nothing when opened into a tab already on notunh",
+    "severity": "wrong",
+    "group": "SYNC",
+    "fixed": "A"
+  },
+  "SYNC-03": {
+    "title": "A shown device-link code's expiry is judged by the phone's clock against the Worker's `expires`",
+    "severity": "wrong",
+    "group": "SYNC",
+    "fixed": "A"
+  },
+  "SYNC-04": {
+    "title": "You says \"This device · no account\" to a verified device whenever `me` fails or stalls",
+    "severity": "wrong",
+    "group": "SYNC",
+    "fixed": "A"
+  },
+  "SYNC-05": {
+    "title": "After a reload, Send again is enabled inside the 30 s cooldown and shows a raw 429",
+    "severity": "wrong",
+    "group": "SYNC",
+    "fixed": "A"
+  },
+  "SYNC-06": {
+    "title": "After switching addresses and reloading, the page resumes the address that wasn't shown last",
+    "severity": "minor",
+    "group": "SYNC",
+    "fixed": "A"
+  },
+  "SYNC-07": {
+    "title": "\"You're offline.\" stays after the connection returns",
+    "severity": "minor",
+    "group": "SYNC",
+    "fixed": "A"
+  },
+  "SYNC-08": {
+    "title": "A code with excluded letters is refused as \"A code is eight letters and digits.\"",
+    "severity": "minor",
+    "group": "SYNC",
+    "fixed": "A"
+  },
+  "SYNC-09": {
+    "title": "A reload while showing a link code forgets it, though it's still good on the Worker",
+    "severity": "minor",
+    "group": "SYNC",
+    "fixed": "A"
+  },
+  "SYNC-10": {
+    "title": "Verifying an email on one device isn't heard by a linked device's open page, even on coming back to it",
+    "severity": "minor",
+    "group": "SYNC",
+    "fixed": "A"
+  },
+  "SYNC-11": {
+    "title": "An open page keeps offering a calendar feed address that New link on another device has ended",
+    "severity": "minor",
+    "group": "SYNC",
+    "layer": "e2e",
+    "engines": "both"
+  },
+  "SYNC-12": {
+    "title": "A setting written offline stays on its device once it's back, while the Worker and the linked device keep the later write",
+    "severity": "wrong",
+    "group": "SYNC",
+    "fixed": "A"
+  },
+  "TRIP-01": {
+    "title": "A chosen itinerary is silently swapped for another way, live or as time passes",
+    "severity": "broken",
+    "group": "TRIP",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "TRIP-02": {
+    "title": "When walking leads (or is the only option), it isn't selected or drawn; a slower bus is drawn instead",
+    "severity": "wrong",
+    "group": "TRIP",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "TRIP-03": {
+    "title": "The planner offers transfers that ride away and back, far slower than walking",
+    "severity": "wrong",
+    "group": "TRIP",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "TRIP-04": {
+    "title": "\"Walk\" stays chosen when a new destination is typed, drawing a 10–20 km straight walk no card shows",
+    "severity": "wrong",
+    "group": "TRIP",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "TRIP-05": {
+    "title": "Arrive by lists departures hours early (tonight's or the evening before) as cards and \"Also\" times",
+    "severity": "wrong",
+    "group": "TRIP",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "TRIP-06": {
+    "title": "Directions for an event days away shows trips \"leaving now\" that miss its time, with no notice",
+    "severity": "wrong",
+    "group": "TRIP",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "TRIP-07": {
+    "title": "Arrive by never shows which day it means; an earlier hour silently means tomorrow",
+    "severity": "wrong",
+    "group": "TRIP",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "TRIP-08": {
+    "title": "Directions can't plan another day or a later departure",
+    "severity": "wrong",
+    "group": "TRIP",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "TRIP-09": {
+    "title": "`/map/?to=<place name>` is silently dropped",
+    "severity": "wrong",
+    "group": "TRIP",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "TRIP-10": {
+    "title": "A trip or a dropped pin can't be shared; `/map/directions` carries no trip",
+    "severity": "wrong",
+    "group": "TRIP",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "TRIP-11": {
+    "title": "Directions has no heading at all",
+    "severity": "wrong",
+    "group": "TRIP",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "TRIP-12": {
+    "title": "\"Also\" lists the same departure time twice",
+    "severity": "minor",
+    "group": "TRIP",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "TRIP-13": {
+    "title": "Beyond walking range with no bus, the answer is a 1.5–2.5 hour walk, undrawn, and nothing names the next bus",
+    "severity": "minor",
+    "group": "TRIP",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "TRIP-14": {
+    "title": "Far from Durham, walk times are given in thousands of minutes",
+    "severity": "minor",
+    "group": "TRIP",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "TRIP-15": {
+    "title": "With location denied, Directions opens with From empty and the locate control turns red, with no word why",
+    "severity": "minor",
+    "group": "TRIP",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "TRIP-16": {
+    "title": "\"No bus gets there in the next few hours\" shows under 1–3 minute walks while buses run",
+    "severity": "minor",
+    "group": "TRIP",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "TRIP-17": {
+    "title": "The walk card says \"Or walk\" even when it's listed first",
+    "severity": "minor",
+    "group": "TRIP",
+    "layer": "browser-unit",
+    "engines": "both",
+    "fixed": "B"
+  },
+  "TRIP-18": {
+    "title": "A walk shown as \"10 min\" gets no walking-escort line",
+    "severity": "minor",
+    "group": "TRIP",
+    "layer": "property",
+    "engines": "both",
+    "fixed": "B"
+  }
+}

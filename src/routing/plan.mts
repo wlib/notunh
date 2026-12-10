@@ -16,8 +16,13 @@ const DEPARTURES_WITHIN = 3600       // s, first buses leaving this soon are con
 const STEP = 60                      // s planBy looks on by while there's no bus to catch yet
 const NEARER_STOPS = 8               // first stops nearer than the quickest one's to try as well
 export const WALK_OFFERED = 30 * 60  // s, walking the whole way is offered up to this long however the buses do
+export const WALK_FARTHEST = 3 * 3600 // s, walking the whole way is never offered, nor a walk's time given, past this long
+export const TOO_FAR = 45 * 60       // s, a walk past this long is no way there in itself, so the next bus is named with it
 export const STICKINESS = 300        // s of cost a way has to feel better than one shown already to take its place
 export const LEEWAY = 30             // s within which leaving or arriving counts as no later, give or take, when one way beats another
+const SLOWER = 1.5                   // times as long as walking the whole way, past which a way by bus walking much of it is no help
+const EARLIEST = 2 * 3600            // s before the latest way there by a time, the earliest another may get there and be one for that time
+const LOOKBACK = 12 * 3600           // s before a time to be there by, the earliest a way there for it is looked for from
 
 // How long an itinerary feels, relative to riding
 export const WALK_RELUCTANCE = 2     // walking feels twice as long
@@ -332,6 +337,10 @@ export const walkBy = (walks: Walks, from: Place, to: Place, by: number) => {
   return walkOnly(walks, from, to, by - walkAllowance(meters, via))
 }
 
+/** Whole minutes to walk some meters, at least one, as the page shows a walk's */
+export const walkMinutes = (meters: number) =>
+  Math.max(1, Math.round(walkSeconds(meters) / 60))
+
 /** Whether walking the whole way, taking some seconds, is an offer by its length alone, whatever the buses do */
 export const isWalkOffered = (seconds: number) =>
   seconds <= WALK_OFFERED
@@ -349,19 +358,19 @@ const nearerStops = (walks: Walks, from: Place) =>
  * are looked at, however far ahead. The first bus of each option `shown` last time is planned again as well, so it's
  * weighed whatever the stepping finds, until it can't be caught
  */
-const candidatesOf = (feed: Feed, walks: Walks, runs: Run[], from: Place, to: Place, now: number, by: number | undefined, shown: Itinerary[], next: (after: number, quickest: Itinerary | undefined, scans: number) => number | undefined) => {
-  const connections = buildConnections(runs, now, Math.max(now + HORIZON, by ?? now))
+const candidatesOf = (feed: Feed, walks: Walks, runs: Run[], from: Place, to: Place, now: number, start: number, by: number | undefined, shown: Itinerary[], next: (after: number, quickest: Itinerary | undefined, scans: number) => number | undefined) => {
+  const connections = buildConnections(runs, start, Math.max(start + HORIZON, by ?? start))
   const nearest = nearerStops(walks, from)
   const candidates: Itinerary[] = []
   for (const option of shown) {
     const { run, fromPosition } = option.legs.find(leg => leg.kind === "ride") as RideLeg
-    const again = scan(feed, walks, runs, connections, from, to, now, { now, direct: rides(option) === 1, access: run.trip.stops[fromPosition], only: { trip: run.trip.id, base: run.base }, by })
+    const again = scan(feed, walks, runs, connections, from, to, start, { now, direct: rides(option) === 1, access: run.trip.stops[fromPosition], only: { trip: run.trip.id, base: run.base }, by })
     if (again)
       candidates.push(again)
   }
   for (const direct of [true, false]) {
     const skip = new Map<Run, number>()
-    let after: number | undefined = now
+    let after: number | undefined = start
     for (let scans = 1; after !== undefined; scans++) {
       const quickest = scan(feed, walks, runs, connections, from, to, after, { now, direct, skip, by })
       if (quickest) {
@@ -399,49 +408,73 @@ export const dominates = (a: Itinerary, b: Itinerary, leeway = 0) =>
   (a.start !== b.start || a.end !== b.end || walking(a) < walking(b) || rides(a) < rides(b))
 
 /** The buses an itinerary rides, which is what makes options different to a rider */
-const busesOf = (itinerary: Itinerary) =>
+export const busesOf = (itinerary: Itinerary) =>
   itinerary.legs
     .flatMap(leg => leg.kind === "ride" ? [`${leg.run.trip.id}@${leg.run.base}`] : [])
     .join(" ")
 
 /**
- * The options among some candidates, best by `cost` first, up to ALTERNATIVES: the best way of catching each set of
- * buses, less any that another beats on every count, and any that walks no less than walking the whole way, `meters`,
- * which is no way by bus at all. Walking the whole way is otherwise left to the caller, and never hides a bus. An
- * option `shown` already stays until its bus can't be caught or another beats it clearly: its way ranks STICKINESS
- * better than it feels and isn't cut for the count, so a forecast shifting by seconds doesn't swap options in and out
+ * Whether a way by bus is no help against walking the whole way, `meters`: it walks no less, or takes SLOWER times as
+ * long while walking over half as far, as one riding away and back does
  */
-const options = (candidates: Itinerary[], meters: number, now: number, by: number | undefined, shown: Itinerary[]) => {
+export const isNoHelp = (itinerary: Itinerary, meters: number) =>
+  walking(itinerary) >= meters ||
+  itinerary.end - itinerary.start > SLOWER * walkSeconds(meters) && walking(itinerary) > meters / 2
+
+/**
+ * The options among some candidates, best by `cost` first, up to ALTERNATIVES: the best way of catching each set of
+ * buses, less any that another beats on every count, and any that's no help against walking the whole way, `meters`
+ * (isNoHelp). Walking the whole way is otherwise left to the caller, and never hides a bus. An option `shown` already
+ * stays until its bus can't be caught or another beats it clearly: its way ranks STICKINESS better than it feels and
+ * isn't cut for the count, so a forecast shifting by seconds doesn't swap options in and out. The one `chosen` stays
+ * until its bus can't be caught, whatever beats it
+ */
+const options = (candidates: Itinerary[], meters: number, now: number, by: number | undefined, shown: Itinerary[], chosen?: Itinerary) => {
   const kept = new Set(shown.map(busesOf))
+  const held = chosen && busesOf(chosen)
   const rank = (itinerary: Itinerary) => cost(itinerary, now, by) - (kept.has(busesOf(itinerary)) ? STICKINESS : 0)
   const best = new Map<string, Itinerary>()
-  for (const candidate of candidates.filter(candidate => walking(candidate) < meters).sort((a, b) => rank(a) - rank(b)))
+  for (const candidate of candidates.filter(candidate => busesOf(candidate) === held || !isNoHelp(candidate, meters)).sort((a, b) => rank(a) - rank(b)))
     if (!best.has(busesOf(candidate)))
       best.set(busesOf(candidate), candidate)
   const distinct = [...best.values()]
   // A way beaten only give or take the leeway is beaten by one ranked better, so near-equal ways keep the better ranked
   const isBeaten = (candidate: Itinerary, i: number) =>
+    busesOf(candidate) !== held &&
     distinct.some((other, j) => dominates(other, candidate, kept.has(busesOf(candidate)) ? -LEEWAY : LEEWAY) && (j < i || dominates(other, candidate)))
   return distinct
     .filter((candidate, i) => !isBeaten(candidate, i))
-    .filter((candidate, i) => i < ALTERNATIVES || kept.has(busesOf(candidate)))
+    .filter((candidate, i) => i < ALTERNATIVES || kept.has(busesOf(candidate)) || busesOf(candidate) === held)
 }
 
+/** The options shown last time, and the one chosen, whose first buses are planned again whatever the stepping finds */
+const againOf = (shown: Itinerary[], chosen: Itinerary | undefined) =>
+  chosen ? [...shown, chosen] : shown
+
 /**
- * The bus itineraries that get there by `by`, best first: the ways `plan` would give from `now`, stepped through
- * their first buses until one is due too late, however far ahead `by` is, kept where they arrive by `by` with every
- * boarding's slack and change's spread as `scan` allows them. No bus gets to a stop earlier for a later start, so once
- * nothing is there by `by`, nothing leaving later is either. Empty when nothing makes it, which the caller says so of.
- * The options `shown` last time keep their place while they hold up
+ * The bus itineraries that get there by `by`, best first: the ways `plan` would give, stepped through their first
+ * buses from `now`, or LOOKBACK before `by` where that's later, until one is due too late, kept where they arrive by
+ * `by` with every boarding's slack and change's spread as `scan` allows them, and no more than EARLIEST before it, or
+ * where none is that late, before the latest there, so none is for a part of the day before. No bus gets to a stop
+ * earlier for a later start, so once nothing is there by `by`, nothing leaving later is either. Empty when nothing
+ * makes it, which the caller says so of. The options `shown` last time keep their place while they hold up, and the
+ * one `chosen` while it can be caught, late or early as it's become
  */
-export const planBy = (feed: Feed, walks: Walks, runs: Run[], from: Place, to: Place, by: number, now: number, shown: Itinerary[] = []): Itinerary[] => {
+export const planBy = (feed: Feed, walks: Walks, runs: Run[], from: Place, to: Place, by: number, now: number, shown: Itinerary[] = [], chosen?: Itinerary): Itinerary[] => {
+  const start = Math.max(now, by - LOOKBACK)
+  const isChosen = (candidate: Itinerary) => chosen !== undefined && busesOf(candidate) === busesOf(chosen)
   // On past each first bus found, and with none to catch yet, a minute on, as long as there's time to get there by
   // `by` at all
-  const candidates = candidatesOf(feed, walks, runs, from, to, now, by, shown, (after, quickest) => {
-    const next = quickest ? quickest.start + 1 : now + STEP * (Math.floor((after - now) / STEP) + 1)
+  const candidates = candidatesOf(feed, walks, runs, from, to, now, start, by, againOf(shown, chosen), (after, quickest) => {
+    const next = quickest ? quickest.start + 1 : start + STEP * (Math.floor((after - start) / STEP) + 1)
     return (quickest ? quickest.end <= by : true) && next <= by ? next : undefined
   })
-  return options(candidates.filter(candidate => candidate.end <= by), walks.between(from, to).meters, now, by, shown)
+  const inTime = candidates.filter(candidate => candidate.end <= by)
+  // Within EARLIEST of the time asked, or where none is, as after the last bus, of the latest there of any help. The
+  // one chosen stays whenever it gets there, as a forecast may have made it late
+  const { meters } = walks.between(from, to)
+  const latest = Math.min(by, Math.max(...inTime.filter(candidate => !isNoHelp(candidate, meters)).map(candidate => candidate.end)) + EARLIEST)
+  return options(candidates.filter(candidate => isChosen(candidate) || candidate.end <= by && candidate.end >= latest - EARLIEST), meters, now, by, shown, chosen)
 }
 
 /**
@@ -474,7 +507,17 @@ export const cost = (itinerary: Itinerary, now: number, by = itinerary.end) => {
 /**
  * The bus itineraries leaving at or after `now`, best first: the first buses of the next DEPARTURES_WITHIN, with and
  * without changing, which is every bus a rider would weigh, so a forecast shifting by seconds doesn't change which
- * are weighed, only how they rank. The options `shown` last time keep their place while they hold up
+ * are weighed, only how they rank. The options `shown` last time keep their place while they hold up, and the one
+ * `chosen` while it can be caught
  */
-export const plan = (feed: Feed, walks: Walks, runs: Run[], from: Place, to: Place, now: number, shown: Itinerary[] = []) =>
-  options(candidatesOf(feed, walks, runs, from, to, now, undefined, shown, (_, quickest) => quickest && quickest.start <= now + DEPARTURES_WITHIN ? quickest.start + 1 : undefined), walks.between(from, to).meters, now, undefined, shown)
+export const plan = (feed: Feed, walks: Walks, runs: Run[], from: Place, to: Place, now: number, shown: Itinerary[] = [], chosen?: Itinerary) =>
+  options(candidatesOf(feed, walks, runs, from, to, now, now, undefined, againOf(shown, chosen), (_, quickest) => quickest && quickest.start <= now + DEPARTURES_WITHIN ? quickest.start + 1 : undefined), walks.between(from, to).meters, now, undefined, shown, chosen)
+
+/**
+ * The first bus there from `now` on, however far ahead among the runs, for saying when one goes where none does
+ * soon: the way there earliest, with or without changing, or none while no run left gets there
+ */
+export const firstBus = (feed: Feed, walks: Walks, runs: Run[], from: Place, to: Place, now: number) => {
+  const connections = buildConnections(runs, now, Infinity)
+  return scan(feed, walks, runs, connections, from, to, now, { now })
+}

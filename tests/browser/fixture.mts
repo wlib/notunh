@@ -3,6 +3,8 @@
 // another, to go offline, as a phone with no signal sees it, to answer a path with an error, or to send data files
 // slowly, as a phone on a poor signal gets them. Given a Worker's origin (tests/worker/serve.mts), it hands the API,
 // the pins' pages and the map's to it, as Cloudflare runs the Worker first for those; without one, the API is down.
+// A path can also answer a page of HTML, as a captive portal answers everything with its sign-in page, and the map's
+// page can be published anew, with its events changed under a new name, its code renamed, or another service worker.
 // The releases are made from one build. B renames the dining page's entry chunk and bumps the release, as newer code
 // would. C renames the dining index too and changes a hall's name in it, as newer data would. D is C with a service
 // worker of other bytes, as a release changing the worker itself would be. R is A published again after them all, as
@@ -130,8 +132,22 @@ export const startFixture = async (dist: string, { isUsageOrigin = false, worker
   let dataDelay = 0
   let origin = ""
   const statuses = new Map<string, number>()
+  /** The paths answered with a page of HTML instead of what's there */
+  const portals = new Map<string, string>()
+  /** The paths answered with other JSON than what's there */
+  // With no Worker, the pins are answered as one with none to list answers them: unanswered, every home would say
+  // students' events couldn't load a few seconds in, moving whatever a spec was about to tap or had measured, which
+  // WebKit specs lost taps and scrolls to. A spec of the pins failing says so itself (`setStatus`, or a route)
+  const answers = new Map<string, unknown>(worker ? [] : [["/api/pinsFrom", []]])
+  /** The paths held unanswered, as an upstream that's hung holds them, each with the requests it's holding */
+  const stalls = new Map<string, (() => void)[]>()
+  /** The map's page published over the release's own, and the files only it has */
+  const mapRelease: Release = { pages: new Map(), files: new Map() }
+  let mapReleases = 0
   /** Every path asked for, in order */
   const requests: string[] = []
+  /** Every path handed to the Worker whose request was cancelled, or which the Worker never answered, in order */
+  const cancelled: string[] = []
 
   const server = createServer(async (request, response) => {
     const { pathname } = new URL(request.url!, "http://localhost")
@@ -145,8 +161,12 @@ export const startFixture = async (dist: string, { isUsageOrigin = false, worker
       else if (command === "delay")
         dataDelay = +argument
       else {
+        // A code of 0 takes the path's error back
         const [code, ...path] = argument.split("/").reverse()
-        statuses.set(`/${path.reverse().join("/")}`, +code)
+        if (+code)
+          statuses.set(`/${path.reverse().join("/")}`, +code)
+        else
+          statuses.delete(`/${path.reverse().join("/")}`)
       }
       return response.writeHead(204).end()
     }
@@ -155,19 +175,33 @@ export const startFixture = async (dist: string, { isUsageOrigin = false, worker
       return request.socket.destroy()
     if (statuses.has(pathname))
       return response.writeHead(statuses.get(pathname)!).end()
+    if (stalls.has(pathname))
+      await new Promise<void>(resolve => stalls.get(pathname)!.push(resolve))
+    if (portals.has(pathname))
+      return response.writeHead(200, { "content-type": TYPES[".html"], "cache-control": "no-store" }).end(portals.get(pathname))
+    if (answers.has(pathname))
+      return response.writeHead(200, { "content-type": TYPES[".json"], "cache-control": "no-store" }).end(JSON.stringify(answers.get(pathname)))
     if (isWorkerFirst(pathname, worker !== undefined)) {
       if (!worker)
         return response.writeHead(503).end()
-      const chunks: Buffer[] = []
-      for await (const chunk of request)
-        chunks.push(chunk as Buffer)
-      const answer = await fetch(worker + request.url, {
-        method: request.method,
-        headers: Object.fromEntries(Object.entries(request.headers).filter(([name, value]) => typeof value === "string" && name !== "host") as [string, string][]),
-        body: chunks.length ? Buffer.concat(chunks) : undefined
-      })
-      response.writeHead(answer.status, Object.fromEntries([...answer.headers].filter(([name]) => !["content-encoding", "transfer-encoding", "content-length"].includes(name))))
-      return response.end(Buffer.from(await answer.arrayBuffer()))
+      // A browser that cancels what it was sending, as a reload mid-POST does, ends the reading with an error, and a
+      // Worker that's gone ends the asking with one: either is that request's alone, never the server's
+      try {
+        const chunks: Buffer[] = []
+        for await (const chunk of request)
+          chunks.push(chunk as Buffer)
+        const answer = await fetch(worker + request.url, {
+          method: request.method,
+          headers: Object.fromEntries(Object.entries(request.headers).filter(([name, value]) => typeof value === "string" && name !== "host") as [string, string][]),
+          body: chunks.length ? Buffer.concat(chunks) : undefined
+        })
+        response.writeHead(answer.status, Object.fromEntries([...answer.headers].filter(([name]) => !["content-encoding", "transfer-encoding", "content-length"].includes(name))))
+        return response.end(Buffer.from(await answer.arrayBuffer()))
+      }
+      catch {
+        cancelled.push(pathname)
+        return response.headersSent ? response.destroy() : response.writeHead(502).end()
+      }
     }
 
     const release = releases[published]
@@ -175,7 +209,8 @@ export const startFixture = async (dist: string, { isUsageOrigin = false, worker
     const headers = { "content-type": TYPES[extname(file ?? pathname)] ?? "application/octet-stream", "cache-control": file || pathname === "/sw.js" ? "no-cache" : CACHE_CONTROL, ...file ? {} : headersOf(pathname) }
     // A file's path as it's named on disk, as a URL escapes its spaces, like the style's "Noto Sans Regular" fonts
     const path = join(dist, file ?? decodeURIComponent(pathname))
-    const found = file && release.pages.get(file) || release.files.get(pathname) || (existsSync(path) && path.startsWith(dist) ? readFileSync(path) : undefined)
+    // The map's page published anew, and its files, come before the release's own
+    const found = file && (mapRelease.pages.get(file) ?? release.pages.get(file)) || mapRelease.files.get(pathname) || release.files.get(pathname) || (existsSync(path) && path.startsWith(dist) ? readFileSync(path) : undefined)
     const body = file && found && isUsageOrigin ? found.toString().replace(USAGE_ORIGIN, `$1${origin}"`) : found
     if (body === undefined)
       return response.writeHead(404).end("Not found")
@@ -185,17 +220,72 @@ export const startFixture = async (dist: string, { isUsageOrigin = false, worker
   const { port } = server.address() as AddressInfo
   origin = `http://127.0.0.1:${port}`
   const tell = (path: string) => fetch(origin + path, { method: "POST" }).then(() => {})
+  const mapPage = readFileSync(join(dist, "map/index.html"), "utf8")
   return {
     origin,
     requests,
+    cancelled,
     publish:    (name: ReleaseName) => tell(`/__publish/${name}`),
     setOffline: (offline: boolean) => tell(offline ? "/__offline" : "/__online"),
+    /** Answers a path with an error, until `clearStatus` */
     setStatus:  (path: string, code: number) => tell(`/__status${path}/${code}`),
+    clearStatus: (path: string) => tell(`/__status${path}/0`),
+    /** Answers a path with a page of HTML, as a captive portal answers with its sign-in page, or as it was for none */
+    setPortal:  (path: string, html?: string) => void (html === undefined ? portals.delete(path) : portals.set(path, html)),
+    /** Answers a path with this JSON in place of what's there, as an upstream answering in an odd shape, or as it was for none */
+    setJson:    (path: string, json?: unknown) => void (json === undefined ? answers.delete(path) : answers.set(path, json)),
+    /**
+     * Holds every request for a path unanswered, as an upstream that's hung, until told it's stalled no more, when what
+     * it held is answered as anything else is then
+     */
+    setStall:   (path: string, isStalled = true) => {
+      if (isStalled)
+        return void (stalls.has(path) || stalls.set(path, []))
+      const held = stalls.get(path) ?? []
+      stalls.delete(path)
+      held.forEach(release => release())
+    },
+    /**
+     * Publishes the map's page anew, as a later release than any before it: its events as `events` changes them, under
+     * a new name, as newer data would be; its entry chunk under a new name, as newer code would be; and a service
+     * worker of other bytes. With nothing asked, the map's page is the build's again. Gives the release published
+     */
+    publishMap: ({ events, code = false, worker: isNewWorker = false }: { events?: (data: { fetched: number, events: Record<string, unknown>[] }) => unknown, code?: boolean, worker?: boolean } = {}) => {
+      mapRelease.pages.clear()
+      mapRelease.files.clear()
+      if (!events && !code && !isNewWorker)
+        return undefined
+      const n = ++mapReleases
+      const renamed = (path: string) => path.replace(/-[\w-]+(\.\w+)$/, `-MAPRELEASE${n}$1`)
+      // Later than the build and than the last one published, however soon after
+      const release = new Date(Date.now() + n).toISOString()
+      let page = mapPage.replace(/<meta name="release" content="[^"]*">/, `<meta name="release" content="${release}">`)
+      if (events) {
+        const named = mapPage.match(/href="(\/assets\/events-[\w-]+\.json)"/)![1]
+        page = page.replace(named, renamed(named))
+        mapRelease.files.set(renamed(named), Buffer.from(JSON.stringify(events(JSON.parse(readFileSync(join(dist, named), "utf8"))))))
+      }
+      if (code) {
+        const entry = mapPage.match(/src="(\/assets\/map\/index-[\w-]+\.js)"/)![1]
+        page = page.replace(entry, renamed(entry))
+        mapRelease.files.set(renamed(entry), readFileSync(join(dist, entry)))
+      }
+      if (isNewWorker)
+        mapRelease.files.set("/sw.js", Buffer.concat([Buffer.from(`// Map release ${n}\n`), readFileSync(join(dist, "sw.js"))]))
+      mapRelease.pages.set("/map/index.html", page)
+      return release
+    },
     /** Sends every data file this many milliseconds late */
     setDelay:   (ms: number) => tell(`/__delay/${ms}`),
     /** What a release's dining page names, by its HTML */
     pageOf:     (name: ReleaseName) => releases[name].pages.get("/dining/index.html")!,
-    close:      () => new Promise<void>(resolve => server.close(() => resolve()))
+    close:      () => new Promise<void>(resolve => {
+      // What's held is let go, so no request holds the server open
+      for (const held of stalls.values())
+        held.forEach(release => release())
+      stalls.clear()
+      server.close(() => resolve())
+    })
   }
 }
 
@@ -224,16 +314,25 @@ if (SHOTS)
 export const shoot = (page: Page, name: string) =>
   SHOTS ? page.screenshot({ path: join(SHOTS, `${name}-${test.info().project.name}.png`) }) : Promise.resolve()
 
-export type Worker = { origin: string, process: ChildProcess }
+/** The Worker, and each host it asked for and was refused (tests/worker/guard.mts), in order */
+export type Worker = { origin: string, process: ChildProcess, refused: string[] }
 
-/** The Worker's app served from Node (tests/worker/serve.mts), once it says its port */
+/**
+ * The Worker's app served from Node (tests/worker/serve.mts), once it says its port, behind the guard that refuses
+ * whatever it asks of anywhere but this machine (tests/worker/guard.mts)
+ */
 export const startWorker = (dist: string) =>
   new Promise<Worker>((resolve, reject) => {
-    const child = spawn(process.execPath, [join(import.meta.dirname, "../worker/serve.mts"), dist], { stdio: ["ignore", "pipe", "inherit"] })
+    const child = spawn(process.execPath, ["--import", join(import.meta.dirname, "../worker/guard.mts"), join(import.meta.dirname, "../worker/serve.mts"), dist], { stdio: ["ignore", "pipe", "pipe"] })
+    const refused: string[] = []
+    child.stderr.on("data", (chunk: Buffer) => {
+      refused.push(...[...chunk.toString().matchAll(/^\[guard\] refused (\S+)$/gm)].map(([, host]) => host))
+      process.stderr.write(chunk)
+    })
     child.stdout.on("data", (chunk: Buffer) => {
       const port = chunk.toString().match(/PORT (\d+)/)?.[1]
       if (port)
-        resolve({ origin: `http://127.0.0.1:${port}`, process: child })
+        resolve({ origin: `http://127.0.0.1:${port}`, process: child, refused })
     })
     child.on("exit", code => reject(new Error(`The Worker exited with ${code}`)))
   })
@@ -282,6 +381,8 @@ export const stubReminders = async (context: BrowserContext) => {
   })
   const sent: Commanded[] = []
   await context.route("**/api/pushKey", route => route.fulfill({ json: { key: PUSH_KEY } }))
+  // A cookie that keeps no device, so the phone makes its own, as it never does where the Worker can't say
+  await context.route("**/api/session", route => route.fulfill({ status: 204 }))
   let object: Decided<Watches> = { state: {}, v: Date.now(), proposers: {} }
   await context.route("**/api/reminders", async route => {
     const [proposed, subscription] = route.request().postDataJSON() as [Proposed<Command>, unknown]

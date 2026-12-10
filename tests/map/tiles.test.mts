@@ -1,4 +1,4 @@
-import { test, expect } from "vitest"
+import { test, expect, vi } from "vitest"
 import fc from "fast-check"
 import { type TileSet, PROTOCOL, TILES_FOLDER, TILE_SETS, covers, extentOf, sourcesOf, tileBox, tileLoader, tileTemplate, tilesOf } from "../../src/map/basemap/tiles.mts"
 
@@ -84,7 +84,8 @@ test("the loader takes the first source that answers, passes maplibre's abort al
   const asked: string[] = []
   const controller = new AbortController()
   const loader = (answers: Record<string, number>) => tileLoader(VERSION, async (source, init) => {
-    expect(init?.signal).toBe(controller.signal)
+    // maplibre's own signal, or one that aborts with it, as a source passed over for the next has a deadline of its own
+    expect(init?.signal?.aborted).toBe(false)
     asked.push(`${source}`)
     return new Response(new Uint8Array([answers[`${source}`] ?? 0]), { status: answers[`${source}`] ? 200 : 404 })
   })
@@ -106,3 +107,48 @@ test("the loader takes the first source that answers, passes maplibre's abort al
   controller.abort()
   await expect(load).rejects.toThrow("Aborted")
 })
+
+/** A tile of the base map around Durham that we have, at a zoom the map draws it */
+const ours = fc.constantFrom(...tilesOf(TILE_SETS.openmaptiles).filter((_, i, all) => i % Math.ceil(all.length / 200) === 0))
+
+test("[LOAD-05] a tile of ours that never comes is given up within seconds for the upstream's, with no word from the map", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+  try {
+    await fc.assert(fc.asyncProperty(ours, async ([z, x, y]) => {
+      const url = urlOf(tileTemplate("openmaptiles", UPSTREAM), z, x, y)
+      const [local, upstream] = sourcesOf(url, VERSION)
+      // What already holds: the tile is ours first, then the upstream's, and ours answering with an error falls back
+      expect([local.startsWith(TILES_FOLDER), upstream.startsWith("https://")]).toEqual([true, true])
+      const failing = tileLoader(VERSION, async source => new Response(new Uint8Array([2]), { status: `${source}` === local ? 500 : 200 }))
+      expect([...new Uint8Array((await failing({ url }, new AbortController())).data)]).toEqual([2])
+
+      const stalled = tileLoader(VERSION, (source, init) => `${source}` === local
+        ? new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError"))))
+        : Promise.resolve(new Response(new Uint8Array([2]))))
+      const loaded = stalled({ url }, new AbortController()).then(({ data }) => [...new Uint8Array(data)], () => "rejected")
+      // Ten seconds is longer than anyone looks at a blank map; the map itself never aborts a tile it still wants
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(await Promise.race([loaded, Promise.resolve("still waiting")])).toEqual([2])
+    }), { numRuns: 20 })
+  }
+  finally {
+    vi.useRealTimers()
+  }
+})
+
+test("[LOAD-05] a tile of ours whose fetch fails, as offline for our origin alone, is asked of the upstream", () =>
+  fc.assert(fc.asyncProperty(ours, async ([z, x, y]) => {
+    const url = urlOf(tileTemplate("openmaptiles", UPSTREAM), z, x, y)
+    const [local] = sourcesOf(url, VERSION)
+    const asked: string[] = []
+    const rejecting = tileLoader(VERSION, async source => {
+      asked.push(`${source}`)
+      if (`${source}` === local)
+        throw new TypeError("Load failed")
+      return new Response(new Uint8Array([2]))
+    })
+    const loaded = await rejecting({ url }, new AbortController()).then(({ data }) => [...new Uint8Array(data)], () => "rejected")
+    expect(asked[0]).toBe(local)
+    expect(loaded).toEqual([2])
+  }), { numRuns: 20 })
+)

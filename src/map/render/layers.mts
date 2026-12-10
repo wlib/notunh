@@ -379,22 +379,31 @@ export const drawLayers = (
     shownRoutes:      Read<ReadonlySet<string>>,
     highlightedRoute: Read<string | undefined>,
     itinerary:        Read<Itinerary | undefined>
-  }
+  },
+  styled: Read<boolean>
 ) => {
-  watch(() => {
+  // Each source set as the data has it while the map has its style, and again once a style it loads afresh is in, as
+  // after its WebGL is given back or a newer build's style that can't be diffed, which have none of these until then
+  const whileStyled = (draw: () => void) =>
+    watch(() => {
+      if (styled.value)
+        draw()
+    })
+  whileStyled(() => {
     map.getSource<GeoJSONSource>("buildings")!.setData(collection(buildingFeatures(state.buildings.value)))
   })
-  watch(() => {
+  whileStyled(() => {
     map.getSource<GeoJSONSource>("chapters")!.setData(collection(chapterFeatures(state.gazetteer.value)))
   })
   // Again each minute, as what's on at a place changes
   const minute = r(() => Math.floor(state.now.value / 60))
-  watch([state.todayPlaced, minute, state.saves], () => {
-    map.getSource<GeoJSONSource>("events")!.setData(collection(eventFeatures(state.todayPlaced.value, minute.value * 60_000, state.saves.value)))
+  watch([styled, state.todayPlaced, minute, state.saves], () => {
+    if (styled.value)
+      map.getSource<GeoJSONSource>("events")!.setData(collection(eventFeatures(state.todayPlaced.value, minute.value * 60_000, state.saves.value)))
   })
 
   // Each route's bus and chevrons in its color, and the stops, as the timetable has them
-  watch(() => {
+  whileStyled(() => {
     for (const route of state.feed.value.routes)
       for (const [image, draw] of [[`bus-${route.id}`, busIcon], [`chevron-${route.id}`, chevronIcon]] as const)
         if (map.hasImage(image))
@@ -407,7 +416,7 @@ export const drawLayers = (
   // Only the routes shown share lanes, so they're laid out again when that changes
   const corridors = r(() => corridorsOf(state.feed.value))
   const lanes = r(() => laneSlots(corridors.value, state.shownRoutes.value, state.feed.value.routes.map(route => route.id)))
-  watch(() => {
+  whileStyled(() => {
     const colors = new Map(state.feed.value.routes.map(route => [route.id, route.color]))
     map.getSource<GeoJSONSource>("routes")!.setData(collection(
       lanePieces(lanes.value).map(({ route, slot, isSliding, coordinates }) => {
@@ -416,12 +425,12 @@ export const drawLayers = (
       })
     ))
   })
-  watch(() => {
+  whileStyled(() => {
     map.setFilter("vehicles", ["in", ["get", "route"], ["literal", [...state.shownRoutes.value]]])
   })
 
   // Routes fade behind an itinerary, and a highlighted one stands out: on top, wider, the rest faded
-  watch(() => {
+  whileStyled(() => {
     const highlighted = state.highlightedRoute.value
     const isHighlighted = ["==", ["get", "route"], highlighted ?? ""] as any
     const dim = (bright: any, dimmed: any) =>

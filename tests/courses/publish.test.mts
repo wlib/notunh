@@ -18,7 +18,7 @@ test("the terms fetched are those the calendar has running or starting within mo
     const now = atClock(addDays(fall.from, offset), "12:00")
     const { index } = await publish(imported, calendar, now)
     // Every term live today is published, as is the next to start, and nothing published is over or months off
-    for (const term of activeTerms([fall, jterm, spring], now))
+    for (const term of activeTerms([fall, jterm, spring], now, calendar))
       expect(index.terms.map(({ code }) => code)).toContain(term.code)
     const next = [fall, jterm, spring].filter(term => term.from > localDay(now) && term.from <= addDays(localDay(now), 150))[0]
     if (next)

@@ -5,8 +5,9 @@
 // section's final and its room, and You lists your saved sections' finals. Screenshots go to NOTUNH_SHOTS when it's
 // set, from WebKit, light and dark
 
-import { test as base, expect, devices, type Page } from "@playwright/test"
-import { type Fixture, type Worker, SHOTS, open, shoot, startFixture, startWorker } from "./fixture.mts"
+import { expect, devices, type Page } from "@playwright/test"
+import { SHOTS, open, shoot } from "./fixture.mts"
+import { test as harness } from "./support/contexts.mts"
 import { type CoursesIndex, type Section, type TermFile } from "../../src/courses/course.mts"
 import { emptyCalendar } from "../../src/courses/calendar.mts"
 import type { Finals } from "../../src/courses/finals.mts"
@@ -16,24 +17,12 @@ import { fall, fallFinals } from "../courses/fixtures.mts"
 /** What the Worker served for the tests takes as its build token (tests/worker/serve.mts) */
 const BUILD_TOKEN = "build-token-for-browser-tests"
 
-let worker: Worker | undefined
-
-const test = base.extend<{ fixture: Fixture }>({
-  fixture: async ({}, use) => {
-    worker ??= await startWorker(process.env.NOTUNH_DIST!)
-    const fixture = await startFixture(process.env.NOTUNH_DIST!, { worker: worker!.origin })
-    await use(fixture)
-    await fixture.close()
-  }
-})
-
-test.afterAll(() => {
-  worker?.process.kill()
-  worker = undefined
-})
+// A phone whose storage is kept across loads, as a throwaway WebKit context's isn't, since a page here writes your
+// things as it loads and the next reads them
+const test = harness.extend({ context: async ({ persistentContext }, use) => use(persistentContext) })
 
 const { defaultBrowserType, ...phone } = devices["iPhone 13"]
-test.use({ ...phone, proxy: { server: "http://127.0.0.1:9", bypass: "127.0.0.1" }, timezoneId: "America/New_York", serviceWorkers: "block" })
+test.use({ ...phone, proxy: { server: "http://127.0.0.1:9", bypass: "127.0.0.1" }, timezoneId: "America/New_York", serviceWorkers: "block", hasWorker: true })
 
 /** This week's Monday, which the fall fixture's eighth week is moved to, so the term is under way whenever this runs */
 const monday = addDays(localDay(Date.now()), -weekday(localDay(Date.now())))
@@ -84,7 +73,7 @@ const shootBoth = async (page: Page, name: string) => {
   await page.emulateMedia({ colorScheme: null })
 }
 
-test("a section's final is shown only once this device's UNH email is verified, and then your finals are in You", async ({ page, fixture }) => {
+test("[G-57] a section's final is shown only once this device's UNH email is verified, and then your finals are in You", async ({ page, fixture, worker }) => {
   test.slow()
   const stored = await fetch(`${worker!.origin}/api/models/finals`, { method: "POST", headers: { authorization: `Bearer ${BUILD_TOKEN}`, "content-type": "application/json" }, body: JSON.stringify({ expect: null, state: finals }) })
   expect(stored.status).toBe(204)

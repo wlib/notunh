@@ -68,8 +68,8 @@ test("what a page names for search engines and previews isn't code the service w
 
 test("each page's structured data parses, with what Google reads: the site's names and logo on the home page, and the trail to each other", () => {
   for (const path of PATHS) {
-    const json = headOf(rendered[path]).match(/<script type="application\/ld\+json">([^<]*)<\/script>/)![1]
-    const things = JSON.parse(json)
+    // One block a thing (SRV-06)
+    const things = [...headOf(rendered[path]).matchAll(/<script type="application\/ld\+json">([^<]*)<\/script>/g)].map(([, json]) => JSON.parse(json))
     expect(things.every((thing: Record<string, unknown>) => thing["@context"] === "https://schema.org"), path).toBe(true)
     if (path === "/") {
       expect(things.map((thing: { "@type": string }) => thing["@type"])).toEqual(["WebSite", "Organization"])

@@ -199,6 +199,54 @@ test("icons and the manifest are fresh when online, and the copy we have when no
   }
 })
 
+test("[SW-05] the front door's picture is answered by the worker and kept, so it shows offline after a visit", async () => {
+  let isOffline = false
+  const sw = worker(async path => isOffline ? offline() : file(path))
+  // What already holds: an icon beside it is answered, and is the copy we have offline
+  const icon = sw.request("/icon.svg")
+  await icon.response
+  await icon.done
+  for (const path of ["/home/map-1000.webp", "/home/map-600.webp"]) {
+    const online = sw.request(path)
+    expect(online.response, `${path} is answered`).toBeDefined()
+    await online.response
+    await online.done
+    isOffline = true
+    expect(await textOf(sw.request("/icon.svg").response)).toBe("/icon.svg")
+    expect(await textOf(sw.request(path).response)).toBe(path)
+    isOffline = false
+  }
+})
+
+test("[SW-01] what a first visit loaded before the worker was in charge is kept once the page says so, as the worker would have kept it, and nothing else", async () => {
+  await fc.assert(fc.asyncProperty(fc.uniqueArray(hashed, { maxLength: 6 }), fc.uniqueArray(hashed, { minLength: 1, maxLength: 8 }), async (cached, loaded) => {
+    const sw = worker(async path => file(path, `new ${path}`))
+    for (const path of cached)
+      sw.entries.set(path, new Response(`old ${path}`))
+    const elsewhere = ["/api/laundry/rooms", "/robots.txt", "/map/anything.json?x=1", "https://tiles.openfreemap.org/planet/1/0/0.pbf"]
+    await sw.message({ keep: [...loaded, "/home/map-1000.webp", ...elsewhere, 7] }).done
+    expect(sw.paths()).toEqual([...new Set([...cached, ...loaded, "/home/map-1000.webp"])].sort())
+    // What was kept already is as it was, and nothing else was asked for
+    for (const path of cached)
+      expect(await textOf(Promise.resolve(sw.entries.get(path)!))).toBe(`old ${path}`)
+    expect(sw.fetched.sort()).toEqual([...loaded.filter(path => !cached.includes(path)), "/home/map-1000.webp"].sort())
+  }))
+})
+
+test("[SW-04] an image of ours that isn't kept, like a building's photo, is fetched by the worker, through the browser's cache, and isn't kept", async () => {
+  const inits: (RequestInit | undefined)[] = []
+  const sw = worker(async (path, init) => (inits.push(init), file(path)))
+  const photo = "/api/photo?src=https%3A%2F%2Fexample.com%2Fa.jpg&w=640"
+  const { response, done } = sw.request(photo, "no-cors", "default", undefined, "image")
+  expect(await textOf(response)).toBe(photo)
+  await done
+  expect(inits).toEqual([{ cache: "default" }])
+  expect(sw.entries.size).toBe(0)
+  // Live data and another origin's images are left alone still
+  expect(sw.request("/api/laundry/rooms").response).toBeUndefined()
+  expect(sw.request("https://example.com/a.jpg", "no-cors", "default", undefined, "image").response).toBeUndefined()
+})
+
 //#endregion
 
 //#region Quota

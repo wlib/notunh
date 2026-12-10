@@ -59,7 +59,7 @@ test("a building found by its nickname shows its category, when it was built, it
   await expect(facts.first()).toContainText("Named for Benjamin Thompson")
   await expect(facts.first().getByRole("link", { name: "UNH Library Archives" })).toHaveAttribute("href", "https://library.unh.edu/find/archives/buildings/administrative-and-campus-life")
   await expect(facts.first().getByRole("link", { name: "Wikipedia" })).toHaveAttribute("target", "_blank")
-  await expect(view.getByRole("link", { name: /Wikipedia: Thompson Hall/ })).toHaveAttribute("href", "https://en.wikipedia.org/wiki/Thompson_Hall_(University_of_New_Hampshire)")
+  await expect(view.getByRole("link", { name: /Wikipedia: Thompson Hall/ }).and(view.locator(".link-line"))).toHaveAttribute("href", "https://en.wikipedia.org/wiki/Thompson_Hall_(University_of_New_Hampshire)")
   await shoot(page, "profile")
 
   await tiles.nth(2).tap()

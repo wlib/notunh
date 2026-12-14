@@ -250,6 +250,16 @@ test("the shared name search finds a title by its words with one letter of one m
   }), { numRuns: 60 })
 )
 
+test("a name holding all that's typed comes before one a letter off it, as \"lot a\" finds Lot A's sections before Lot S", () =>
+  fc.assert(fc.property(fc.stringMatching(/^[a-z]{3,6}$/), fc.constantFrom(..."abcdefghijklmnopqrstuvwxyz"), fc.stringMatching(/^[A-Z][a-z]{2,8}$/), (word, letter, rest) => {
+    const other = letter === "z" ? "y" : "z"
+    const holding = `${word} ${letter}: ${rest}`
+    const off = `${word} ${other}`
+    const search = createNameSearch([[off], [holding]])
+    expect(search(`${word} ${letter}`).map(({ index }) => index)).toEqual([1, 0])
+  }), { numRuns: 60 })
+)
+
 /** What's typed and the title it should find, from the ledger */
 const LOOSE: [typed: string, title: string][] = [
   ["cyclng",              "Cycling"],

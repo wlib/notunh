@@ -95,11 +95,30 @@ export const parseIngredients = (text: string): Ingredient[] => {
   return list(false)
 }
 
-/** Every name a "may contain" label lists, anywhere in the tree */
-export const mayContainIn = (ingredients: Ingredient[]): Set<string> =>
-  new Set(ingredients.flatMap(ingredient =>
-    isMayContain(nameOf(ingredient)) ? flattenIngredients(partsOf(ingredient)) : [...mayContainIn(partsOf(ingredient))]
-  ))
+/**
+ * Every name a "may contain" label lists, anywhere in the tree, but those the tree also lists outright, which the
+ * food has for certain, whatever a warning beside them says
+ */
+export const mayContainIn = (ingredients: Ingredient[]): Set<string> => {
+  const confirmed = new Set<string>()
+  const possible = new Set<string>()
+  const collect = (list: Ingredient[]) => {
+    for (const ingredient of list) {
+      const name = nameOf(ingredient)
+      const parts = partsOf(ingredient)
+      if (isMayContain(name)) {
+        for (const part of flattenIngredients(parts))
+          possible.add(part)
+      }
+      else {
+        confirmed.add(name)
+        collect(parts)
+      }
+    }
+  }
+  collect(ingredients)
+  return new Set([...possible].filter(name => !confirmed.has(name)))
+}
 
 /** Every name in the tree, depth first, as they're written */
 export const flattenIngredients = (ingredients: Ingredient[]): string[] =>

@@ -80,10 +80,13 @@ const termAt = (at: number) => {
   return term && section && { term, section }
 }
 
-/** Whether an instant of a December night, or a stay of two hours from it, is under the winter ban, as UNH starts it on 1 January */
-const isBanned = (at: number, isDecember = false) =>
-  Array.from({ length: 8 }, (_, i) => at + i * 15 * 60_000).some(t =>
-    (isDecember ? /^\d{4}-12-/ : /^\d{4}-(01-|02-|03-|04-01)/).test(localDay(t)) && localMinutes(t) < 7 * 60)
+/** A stay of two hours from an instant, as the page plans one, every quarter of an hour of it */
+const stayFrom = (at: number) =>
+  Array.from({ length: 8 }, (_, i) => at + i * 15 * 60_000)
+
+/** Whether an instant, or a stay of two hours from it, is under the winter ban, which UNH starts on 1 January */
+const isBanned = (at: number) =>
+  stayFrom(at).some(t => /^\d{4}-(01-|02-|03-|04-01)/.test(localDay(t)) && localMinutes(t) < 7 * 60)
 
 /** The day dining should show at an instant: that of the first hall's meal now or next, and its word, where it has a menu */
 const menuDay = (at: number) => {
@@ -142,16 +145,15 @@ const TELLERS: Teller[] = [
     check: async (page, at) => {
       const { heading, headline, facts } = parking(page)
       await expect(heading).toHaveText(weekdayMeters!.name)
-      const minute = localMinutes(at)
-      const isPaid = weekdayMeters!.zone!.paid.some(({ days, hours }) => days.includes(weekday(localDay(at))) && hours[0] <= minute && minute < hours[1])
+      // Paid where any of the stay is, as one from 6 runs on into the hours that charge from 7
+      const isPaid = stayFrom(at).some(t => weekdayMeters!.zone!.paid.some(({ days, hours }) => days.includes(weekday(localDay(t))) && hours[0] <= localMinutes(t) && localMinutes(t) < hours[1]))
       if (isBanned(at))
         await expect(headline).toHaveText("Winter ban may apply")
       else {
         await expect(headline).toHaveText(/^(Fits|Doesn't fit)$/)
         await expect(facts(/^(Pay|Free)/).first()).toContainText(localDay(at) === HOLIDAY || localDay(at) in USNH_HOLIDAYS.days ? "Free: UNH holiday" : isPaid ? "Pay" : "Free outside paid hours")
       }
-    },
-    known: at => isBanned(at, true) ? "PARK-08" : undefined
+    }
   },
   {
     name:  "the course's page of the term in session or next",

@@ -54,6 +54,13 @@ body {
   isolation: isolate;
 }
 
+.map-unavailable {
+  margin: max(1rem, env(safe-area-inset-top)) auto 0;
+  max-inline-size: 28rem;
+  padding-inline: 1rem;
+  text-align: center;
+}
+
 .map .maplibregl-ctrl-top-left,
 .map .maplibregl-ctrl-top-right {
   margin-block-start: env(safe-area-inset-top);

@@ -24,12 +24,7 @@ import { type Also, DayName, Row } from "./Pages.tsx"
 
 /** Brings a reminder's trip back, as a notification's tap does: from where you are if it was, by its time, its way chosen */
 export const open = async (reminder: Kept) => {
-  if (reminder.from.isYou)
-    state.fromYou()
-  else
-    state.from.value = reminder.from
-  state.arriveBy(reminder.by)
-  await state.directTo(reminder.to)
+  await state.directTo(reminder.to, reminder, reminder.from)
   state.choose(reminder.way)
 }
 

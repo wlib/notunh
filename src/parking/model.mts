@@ -7,9 +7,10 @@
 // money (payment), and whether the rules can be known at all (confidence).
 //
 // Winter is the one that can't be. UNH's winter parking ban closes most lots from midnight to 6, daytime rules
-// resuming at 7, on nights from 1 January to 1 April, which can change by announcement; one paragraph of the visitor
-// page says from 1 December; which lots stay open differs between the winter page and its own grid of lots, and
-// again on a declared snow emergency, declared by phone each night. So from 1 December to 1 April, midnight to 7,
+// resuming at 7, on nights from 1 January to 1 April, which can change by announcement, as its winter page and its
+// policies say; one paragraph of the visitor page says from 1 December, which isn't gone by (PARK-08); which lots
+// stay open differs between the winter page and its own grid of lots, and again on a declared snow emergency,
+// declared by phone each night. So from 1 January to 1 April, midnight to 7,
 // nothing here claims an area is open: it says the ban may apply, and the page links to UNH's. Only what's certain
 // either way is said: a lot closed then by its ordinary rules is closed, and a resident lot both lists keep open to
 // its permit holders all night is theirs
@@ -116,9 +117,9 @@ const samePermit = (a: Permit, b: Permit) =>
 export const holds = (area: Area, permit: Permit | undefined) =>
   permit !== undefined && area.permits.some(each => samePermit(each, permit))
 
-/** Whether a Durham day's early hours may be under the winter parking ban: 1 December to 1 April, both included */
+/** Whether a Durham day's early hours may be under the winter parking ban: 1 January to 1 April, both included */
 export const inWinterSeason = (day: Day) =>
-  /^\d{4}-(12-|01-|02-|03-|04-01)/.test(day)
+  /^\d{4}-(01-|02-|03-|04-01)/.test(day)
 
 /** Until when on a winter morning the ban may apply: 7, when UNH's daytime rules resume */
 const WINTER_UNTIL = 7 * 60

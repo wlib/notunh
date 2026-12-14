@@ -150,8 +150,8 @@ test("Astra's reproductions, answered for the whole stay, and on a winter night 
   // An evening before midnight, and a morning from 7, are ordinary
   expect(fits(byId("B"), {}, stay(january(), "19:00", 4), NONE).fits).toBe("yes")
   expect(fits(byId("A"), { permit: "commuter" }, stay(night, "07:00", 2), NONE).fits).toBe("yes")
-  // The season counted is the widest any of UNH's pages gives, 1 December to 1 April
-  expect(inWinterSeason(`${+january().slice(0, 4) - 1}-12-01`)).toBe(true)
+  // UNH's winter parking page starts the season in January
+  expect(inWinterSeason(`${+january().slice(0, 4) - 1}-12-01`)).toBe(false)
   expect(inWinterSeason(`${+january().slice(0, 4) - 1}-11-30`)).toBe(false)
   expect(inWinterSeason(`${january().slice(0, 4)}-04-01`)).toBe(true)
   expect(inWinterSeason(`${january().slice(0, 4)}-04-02`)).toBe(false)
@@ -274,7 +274,7 @@ test("the ban's season runs through 1 April and no later, every year", () =>
   }))
 )
 
-test.fails("[PARK-08] the ban starts on 1 January, as UNH's winter page and its policies say: no December night is under it", () =>
+test("[PARK-08] the ban starts on 1 January, as UNH's winter page and its policies say: no December night is under it", () =>
   fc.assert(fc.property(fc.integer({ min: 2024, max: 2040 }), fc.integer({ min: 1, max: 31 }), fc.constantFrom(...areas.filter(area => !area.always && area.permits.length)), fc.integer({ min: 0, max: 7 * 60 - 1 }), (year, date, area, minute) => {
     const day: Day = `${year}-12-${String(date).padStart(2, "0")}`
     expect(inWinterSeason(`${year + 1}-01-01`)).toBe(true)

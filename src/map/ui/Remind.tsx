@@ -48,7 +48,7 @@ export const RemindTrip = ({ itinerary }: { itinerary: Itinerary }) =>
       const visiting = [...kept.value.values()].find(reminder => reminder.visit && reminder.way === way)
       return targetOf(visiting ?? { way })
     }}
-    plan={headsUp => r(() => reminderOf(state.feed.value, itinerary, "", state.now.peek(), { headsUp: headsUp.value, by: state.by.value }))}
+    plan={headsUp => r(() => reminderOf(state.feed.value, itinerary, "", state.now.peek(), { headsUp: headsUp.value, by: state.by.value, at: state.at.value }))}
   />
 
 /** ms ahead a place's time to be there by starts: the next whole hour at least half an hour on */

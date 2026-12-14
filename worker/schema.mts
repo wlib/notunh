@@ -202,6 +202,20 @@ export const pins = sqliteTable("pins", {
 }, table => [index("pins_end").on(table.end), index("pins_person").on(table.person)])
 
 /**
+ * A pin dropped within a day of being made, deleted or pruned, as who made it and when: counted with their pins made
+ * in the last day, so deleting one gives no slot of the day's limit back (worker/social.mts), and dropped itself once
+ * a day old
+ */
+export const deletedPinCreations = sqliteTable("deleted_pin_creations", {
+  id:      integer().primaryKey(),
+  person:  text().notNull(),
+  created: integer().notNull()
+}, table => [
+  index("deleted_pin_creations_person").on(table.person, table.created),
+  index("deleted_pin_creations_created").on(table.created)
+])
+
+/**
  * Your things kept for you as a person, beside each device's copy (src/shared/sync.mts): one row a key, its value as
  * JSON, when and by which device it was last written, and of a list, each item's mark. A write is kept only where it's
  * newer than the row, and a list's joined with it (worker/social.mts), so the rows are every device's writes merged, in

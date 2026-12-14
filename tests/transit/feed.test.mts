@@ -66,8 +66,8 @@ test("a stop's departures are every bus someone can board there in the span, on 
       // Its own trip leaves this stop then, from a position someone can get on at, on a service day that runs it
       expect(trip.stops.some((s, position) =>
         s === stop && canBoard(trip, position) &&
-        [-1, 0].some(back => {
-          const day = addDays(localDay(at), back)
+        [-1, 0, 1].some(offset => {
+          const day = addDays(localDay(at), offset)
           return isServiceActive(feed.services[trip.service], day) && serviceDayStart(day) + trip.times[position] * 1000 === at
         })
       )).toBe(true)
@@ -86,6 +86,14 @@ test("a stop's departures are every bus someone can board there in the span, on 
   }))
 )
 
+test("a spring-forward Sunday departure can leave before civil midnight on Saturday", () => {
+  const trip: Trip = { id: "T0", route: "R0", service: "sunday", headsign: "Toward 0", shape: "", timepoints: [], stops: [0, 1], times: [0, 600] }
+  const feed = { services: { sunday: { ...DAILY, days: 1 << 6 } }, trips: [trip] }
+  const at = Date.parse("2026-03-08T04:00:00Z")
+  expect(scheduledFrom(feed, 0, at - HOUR, at + 1)).toEqual([{ trip, at }])
+  expect(tripBase(feed, trip, at / 1000)).toBe(at / 1000)
+})
+
 test("nobody boards at a trip's last stop or gets off at its first, nor where the timetable says not, and everywhere else they may", () =>
   fc.assert(fc.property(timetable, ({ trips }) => {
     for (const trip of trips) {
@@ -100,12 +108,15 @@ test("nobody boards at a trip's last stop or gets off at its first, nor where th
   }))
 )
 
-test("a trip's times count from the service day running it nearest an instant, today's or yesterday's, and from none where neither runs it", () =>
+test("a trip uses its nearest eligible service day, including overnight service", () =>
   fc.assert(fc.property(timetable, fc.integer({ min: Date.UTC(2026, 0, 1) / 1000, max: Date.UTC(2027, 0, 1) / 1000 }), (feed, at) => {
     const today = localDay(at * 1000)
     for (const trip of feed.trips) {
-      const bases = [addDays(today, -1), today].filter(day => isServiceActive(feed.services[trip.service], day)).map(day => serviceDayStart(day) / 1000)
-      const base = tripBase({ ...feed, version: "", start: "", end: "", routes: [], stops: [], shapes: {} }, trip, at)
+      const bases = [addDays(today, -1), today, addDays(today, 1)]
+        .filter(day => day <= today || serviceDayStart(day) <= at * 1000)
+        .filter(day => isServiceActive(feed.services[trip.service], day))
+        .map(day => serviceDayStart(day) / 1000)
+      const base = tripBase(feed, trip, at)
       if (!bases.length)
         expect(base).toBeUndefined()
       else {

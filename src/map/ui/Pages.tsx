@@ -28,6 +28,7 @@ import { coursesOf, roomParts, whereAfter } from "../../courses/rooms.mts"
 import { type Room, eventOfFinal } from "../../courses/finals.mts"
 import type { YourFinal } from "../state/finals.mts"
 import { reqsOf } from "../../programs/prereqs.mts"
+import { townOf } from "../../places/durham.mts"
 import { type Event, type Pin, LINGER, WEEK, calendarOf, eventById, gazetteerPlaceOf, isCampusWide, isPinId, placeOf, upcoming, whereOf } from "../../social/event.mts"
 import { placesIn } from "../../places/gazetteer.mts"
 import { calendarPath } from "../../social/calendar.mts"
@@ -203,19 +204,15 @@ export const Span = ({ start, end }: Pick<Occurrence, "start" | "end">) =>
 export const placeNamed = (name: string | undefined) =>
   placeOf(state.gazetteer.peek(), name) ?? state.buildings.peek().find(building => building.name === name)
 
+/** What a place's page may be of, by its name: a place of the map's, else a town the buses go to (MAP-13) */
+export const placeOrTown = (name: string | undefined) =>
+  placeNamed(name) ?? townOf(name)
+
 /** Where a page is, marked on the map while it's shown: a place, by name, and when, as an occurrence there begins */
 export const focusOn = (page: Page, name: string | undefined, at?: number) => {
-  const place = placeNamed(name)
+  const place = placeOrTown(name)
   // A map label is text the map draws, not elements, so its time is formatted here
   state.focusAt(page, place && { place, label: at === undefined ? place.name : `${place.name} · ${clockOf(at)}` })
-}
-
-/** Directions to a place from where you are, leaving now, in place of any trip planned */
-const directNow = (place: Place) => {
-  state.fromYou()
-  state.leaveNow()
-  void state.directTo(place)
-  return true
 }
 
 /**
@@ -223,12 +220,12 @@ const directNow = (place: Place) => {
  * their page shown, from which Back returns to the page
  */
 export const directions = (to: Visit | Place | undefined, what: string) => {
-  if (to && ("destination" in to ? state.planVisit(to) : directNow(to))) {
-    capture("visit_planned")
-    state.go({ kind: "directions" })
-  }
-  else
+  if (!to || !state.planTo(to)) {
     notice.value = `${what} is nowhere the map knows.`
+    return
+  }
+  capture("visit_planned")
+  state.go({ kind: "directions" })
 }
 
 /** The system's share sheet with a page's link, the page shown's unless another's given, or the link copied where there's none */
@@ -940,7 +937,7 @@ const ChapterFacts = ({ chapter }: { chapter: Chapter }) =>
  * took the photos. Remind me, beside Directions, asks in its sheet when to be there by
  */
 const PlaceView = ({ name }: { name: string }) => {
-  const place = placeNamed(name)
+  const place = placeOrTown(name)
   if (!place)
     return <Missing what={name} why="Nowhere the map knows." />
   // A link typed in another case or by another name ("/map/place/MUB") is the place's own, once this view is done
@@ -949,6 +946,16 @@ const PlaceView = ({ name }: { name: string }) => {
     return null
   }
   focusOn({ kind: "place", name }, name)
+  // A town is somewhere to go and nothing more: no events, classes, or parking of UNH's are there to say
+  const isTown = !placeNamed(name)
+  const actions =
+    <div class="view-actions">
+      <button type="button" class="button primary" onclick={() => directions(place, name)}>Directions</button>
+      {!isTown && <RemindPlace name={name} />}
+      <button type="button" class="button" onclick={() => share(name)}>Share</button>
+    </div>
+  if (isTown)
+    return <><Head title={name} />{actions}<NearestStop place={place} /></>
   const chapter = chapterNamed(name)
   const profile = profileNamed(state.profiles.peek(), name)
   const standing = profile && statusText(profile)
@@ -969,11 +976,7 @@ const PlaceView = ({ name }: { name: string }) => {
         return items.length > 0 && <p class="view-facts">{items.flatMap((item, i) => i ? [" · ", item] : [item])}</p>
       }}
       {standing && <p class="view-facts">{standing}</p>}
-      <div class="view-actions">
-        <button type="button" class="button primary" onclick={() => directions(place, name)}>Directions</button>
-        <RemindPlace name={name} />
-        <button type="button" class="button" onclick={() => share(name)}>Share</button>
-      </div>
+      {actions}
       <PlaceGlance name={name} />
       {profile && profile.photos.length > 0 && <Photos name={name} photos={profile.photos} />}
       {profile && <Rating profile={profile} ranked={state.profiles.peek().ranked} />}

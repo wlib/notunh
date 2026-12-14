@@ -81,10 +81,12 @@ export const createCourseSearch = (terms: readonly Term[], people: readonly Pers
     const code = parseCode(needle)
     if (code) {
       const sections = found.filter(({ section }) => section.subject === code.subject && section.number.startsWith(code.number) && (!code.section || section.section.toUpperCase() === code.section))
-      // Each term's share of the few shown, in the terms' order, so a big course's fall doesn't hide its spring
-      const byTerm = [...groupBy(sections, ({ term }) => term.code).values()]
+      // Each term's share of the few shown, in the terms' order, so a big course's fall doesn't hide its spring: a
+      // section of each in turn, so a term with fewer than its share leaves the room to the others
+      const turns = [...groupBy(sections, ({ term }) => term.code).values()].flatMap(found => found.map((section, turn) => ({ section, turn })))
+      const shown = new Set(turns.toSorted((a, b) => a.turn - b.turn).slice(0, limit))
       if (sections.length)
-        return { ...none, sections: byTerm.flatMap(found => found.slice(0, Math.ceil(limit / byTerm.length))).slice(0, limit) }
+        return { ...none, sections: turns.filter(taken => shown.has(taken)).map(({ section }) => section) }
     }
     const room = parseRoom(needle)
     if (room) {

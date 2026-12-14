@@ -20,6 +20,9 @@ import { segmentOf } from "../shared/slug.mts"
 import * as v from "valibot"
 import { Day, atClock, hhmm, localDay } from "../shared/time.mts"
 
+/** When a trip is for, in epoch seconds: a time to be there `by`, else one to leave `at`, no sooner, else now */
+export type TripTime = { by?: number, at?: number }
+
 export type Page =
   | { kind: "section", term: string, crn: string }
   | { kind: "person", id: string }
@@ -34,7 +37,7 @@ export type Page =
   | { kind: "bus", id: string }
   | { kind: "new", place?: string }
   | { kind: "edit", id: string }
-  | { kind: "directions", to?: string, by?: number }
+  | { kind: "directions", to?: string } & TripTime
   | { kind: "you" }
   | { kind: "buses" }
   | { kind: "explore" }
@@ -68,6 +71,15 @@ export const fieldOf = (ms: number) =>
 /** An instant from a link or a datetime-local field, or none for anything else */
 export const fromField = (field: string | null) =>
   field && /^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(field) ? atClock(field.slice(0, 10), field.slice(11)) : undefined
+
+/** When a link's trip is for, as its query says: `by` before `at`, each a time field's, as /map/?to= and Directions' own both carry */
+export const tripTimeOf = (query: URLSearchParams): TripTime => {
+  const by = fromField(query.get("by"))
+  if (by !== undefined)
+    return { by: by / 1000 }
+  const at = fromField(query.get("at"))
+  return at === undefined ? {} : { at: at / 1000 }
+}
 
 export { segmentOf }
 
@@ -123,10 +135,9 @@ export const pageOf = (pathname: string, search = ""): Page | undefined => {
     const day = query.get("day")
     return segments.length ? undefined : { kind, ...v.is(Day, day) && { day } }
   }
-  // Directions, with a trip to plan: where to, and epoch seconds to be there by
   if (kind === "directions") {
-    const [to, by] = [query.get("to")?.trim(), fromField(query.get("by"))]
-    return segments.length ? undefined : { kind, ...to && { to }, ...by !== undefined && { by: by / 1000 } }
+    const to = query.get("to")?.trim()
+    return segments.length ? undefined : { kind, ...to && { to }, ...tripTimeOf(query) }
   }
   if (kind === "you" || kind === "buses" || kind === "explore" || kind === "ahead" || kind === "dining" || kind === "laundry" || kind === "classes" || kind === "sports" || kind === "phones")
     return segments.length ? undefined : { kind }
@@ -168,6 +179,8 @@ export const urlOf = (page?: Page) => {
     query.set("to", page.to)
   if (page.kind === "directions" && page.by !== undefined)
     query.set("by", fieldOf(page.by * 1000))
+  else if (page.kind === "directions" && page.at !== undefined)
+    query.set("at", fieldOf(page.at * 1000))
   const search = query.toString().replaceAll("%3A", ":")
   return `/map/${page.kind}${value ? `/${value}` : ""}${search ? `?${search}` : ""}`
 }

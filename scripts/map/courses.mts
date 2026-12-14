@@ -44,9 +44,16 @@ const PAGE = 100
 const WINDOW = 30
 const CAP = 200
 
-/** How far back and ahead the calendar is read: any term's dates that's published are within */
+/** How far back the calendar is read, and how far ahead a term may start: any term's dates that's published are within */
 const BACK = 140
 const AHEAD = 150
+
+/**
+ * How far ahead the calendar is read, a month past the terms' AHEAD, as a term to start soon ends its finals well
+ * after: enough in December to read the last day of spring's. A term whose finals end further off has none till
+ * they're read (CRS-18)
+ */
+const CALENDAR_AHEAD = 180
 
 /** How many times a term is read at most, where its sections change as it's read, as they do while students register */
 const READS = 3
@@ -89,7 +96,7 @@ const calendarOf = async (today: Day, cache?: string) => {
   }
   const fetched = Date.now()
   const entries: unknown[] = []
-  for (let from = addDays(today, -BACK); from < addDays(today, AHEAD); from = addDays(from, WINDOW))
+  for (let from = addDays(today, -BACK); from < addDays(today, CALENDAR_AHEAD); from = addDays(from, WINDOW))
     for await (const window of live25Window(from, WINDOW)) {
       entries.push(...window)
       if (cache)

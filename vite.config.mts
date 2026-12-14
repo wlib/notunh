@@ -80,7 +80,9 @@ export default defineConfig({
     {
       // A page names everything the service worker keeps for it in its head (src/shell/manifest.mts), but Vite's head
       // names only the code a page starts with. Code it imports later, like PostHog's, and a web worker's script, which
-      // only the code starting it names, would never be kept, so each page's head names them too, as prefetches
+      // only the code starting it names, would never be kept, so each page's head names them too, as prefetches. But
+      // PostHog's own chunks are named by a rel no browser acts on, so the service worker keeps them for offline and
+      // no page downloads them ahead of needing them
       name: "name-later-code",
       transformIndexHtml: {
         order: "post",
@@ -107,9 +109,13 @@ export default defineConfig({
           const stems = chunks.flatMap(({ modules }) => Object.keys(modules).flatMap(id => id.match(/\/([^/?]+)\.[cm]?[jt]s\?(?:shared)?worker/)?.[1] ?? []))
           const workers = Object.values(bundle).filter(output => output.type === "asset" && stems.some(stem => output.fileName.match(`/${stem}-[\\w-]+\\.js$`)))
           return [...chunks.filter(later => !initial.has(later)), ...workers]
-            .map(({ fileName }) => {
+            .map(later => {
+              const { fileName } = later
               const polyfills = Object.entries(POLYFILLS).find(([name]) => fileName.includes(`/${name}-`))?.[1]
-              return { tag: "link", attrs: polyfills ? { rel: "polyfill", href: `/${fileName}`, "data-for": polyfills } : { rel: "prefetch", href: `/${fileName}` }, injectTo: "head" as const }
+              // A chunk that's only PostHog's, or only stands for one of its files, as each one imported by name does
+              const ids = "modules" in later ? [...Object.keys(later.modules), ...later.facadeModuleId ? [later.facadeModuleId] : []] : []
+              const rel = ids.length && ids.every(id => id.includes("/node_modules/posthog-js/")) ? "kept" : "prefetch"
+              return { tag: "link", attrs: polyfills ? { rel: "polyfill", href: `/${fileName}`, "data-for": polyfills } : { rel, href: `/${fileName}` }, injectTo: "head" as const }
             })
         }
       }

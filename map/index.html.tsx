@@ -48,6 +48,7 @@ export default () =>
       <Head
         path="/map/"
         script="/src/map/index.tsx"
+        later={["walk", "model"]}
         data={{
           gtfs:      "/src/map/gtfs.json",
           model:     "/src/map/model.json",

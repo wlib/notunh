@@ -173,20 +173,35 @@ export const focusedFood = r<string>()
  * Shows a meal's menu with a food on it opened, from a search's result, as a step of its own, so Back comes back to
  * the results with what was typed. Following a result isn't choosing a hall, so the one remembered stays
  */
-export const goToFood = (file: string, { hall: servedAt, day: servedOn, meal }: Serving) => {
-  history.replaceState({ ...history.state, query: query.peek() }, "")
-  history.pushState({ ...history.state, query: "" }, "")
-  wantedHall.value = servedAt
-  chooseDay(servedOn)
+/** A meal's menu shown with a food on it opened, whichever hall serves it, the search put away */
+const showFood = (file: string, { hall, day, meal }: Pick<Serving, "hall" | "day" | "meal">) => {
+  wantedHall.value = hall
+  chooseDay(day)
   chooseMeal(meal)
   focusedFood.value = file
   query.value = ""
 }
 
-// Back or Forward to a step of this page's brings back what was typed in it
+/**
+ * Shows a meal's menu with a food on it opened, from a search's result, as a step of its own, so Back comes back to
+ * the results with what was typed, and Forward to the food again. Following a result isn't choosing a hall, so the
+ * one remembered stays
+ */
+export const goToFood = (file: string, { hall, day, meal }: Serving) => {
+  history.replaceState({ ...history.state, query: query.peek(), food: undefined }, "")
+  history.pushState({ ...history.state, query: "", food: { file, hall, day, meal } }, "")
+  showFood(file, { hall, day, meal })
+}
+
+// Back or Forward to a step of this page's brings back what was typed in it, or the food it showed
 addEventListener("popstate", ({ state }) => {
-  const typed = Object(state).query
-  query.value = typeof typed === "string" ? typed : ""
+  const { query: typed, food } = Object(state)
+  if (food)
+    showFood(food.file, food)
+  else {
+    focusedFood.value = undefined
+    query.value = typeof typed === "string" ? typed : ""
+  }
 })
 
 export const hallName = (id: string) =>

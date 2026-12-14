@@ -26,14 +26,15 @@ const RINK = /^rec:rink-\d+$/
 const CLUB = /\/club\/(\d+)\//
 
 /** The series an event is a session of, or none for a one-off, a sport club's game among them */
-export const seriesOf = (event: Pick<Event, "id" | "source" | "url" | "title">): SeriesOf | undefined => {
+export const seriesOf = (event: Pick<Event, "id" | "source" | "url" | "title" | "programName">): SeriesOf | undefined => {
   const club = event.id.match(MEETING)?.[1]
   if (club)
     return { key: `presence:${club}`, kind: "club", name: event.title.replace(/ meeting$/, "") }
-  // A Campus Rec program by its page on Fusion, its skating by its name
+  // A Campus Rec program by its page on Fusion, named as the program is, as its sessions may each have a title of
+  // their own (HOME-15), its skating by its name
   const program = event.source !== "rec" ? undefined : RINK.test(event.id) ? slugOf(event.title) : event.url.match(PROGRAM)?.[1]
   if (program)
-    return { key: `rec:${program}`, kind: "rec", name: event.title }
+    return { key: `rec:${program}`, kind: "rec", name: event.programName ?? event.title }
   const team = event.source === "dserec" && isPractice(event) ? event.url.match(CLUB)?.[1] : undefined
   if (team)
     return { key: `dserec:${team}`, kind: "practice", name: event.title.split(":")[0] }

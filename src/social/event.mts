@@ -81,6 +81,8 @@ export const Event = v.object({
   /** For one to sign up for, as Campus Rec's programs are: how many spots are left, and when signing up closes */
   left:    v.optional(v.number()),
   closes:  v.optional(v.number()),
+  /** For a Campus Rec session: its program's name, which its activity is named by, as sessions of one may each have a title (HOME-15) */
+  programName: v.optional(Text(SHORT)),
   /** The ids other calendars tell the same thing by, where they do (src/social/sport.mts) */
   also:    v.optional(v.array(v.string())),
   /** For one only a page says, as curated.mts keeps them: the day someone last read the page saying so */

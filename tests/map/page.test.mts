@@ -38,7 +38,8 @@ const aPage: fc.Arbitrary<Page> = fc.oneof(
   fc.record({ kind: fc.constantFrom("stop" as const, "bus" as const, "edit" as const), id: aText }),
   fc.record({ kind: fc.constant("new" as const), place: fc.option(aText, { nil: undefined }) }).map(withoutNone),
   fc.record({ kind: fc.constant("program" as const), slug: fc.option(aText, { nil: undefined }), course: fc.option(aText, { nil: undefined }) }).map(withoutNone),
-  fc.record({ kind: fc.constantFrom("directions" as const, "you" as const, "buses" as const, "phones" as const) })
+  fc.constant({ kind: "directions" } as const),
+  fc.record({ kind: fc.constantFrom("you" as const, "buses" as const, "phones" as const) })
 )
 
 /** The page a link opens, as a browser reads it */
@@ -321,3 +322,25 @@ test("[MAP-14] Back from a page opened from a page that search found says that p
 )
 
 //#endregion
+
+test("Directions' own link is read back as Directions, and anything under it is no page", () => {
+  expect(opened(urlOf({ kind: "directions" }))).toEqual({ kind: "directions" })
+  expect(urlOf({ kind: "directions" })).toBe("/map/directions")
+  expect(pageOf("/map/directions/somewhere")).toBeUndefined()
+})
+
+/** Where a trip goes: a place by its name, or a dropped pin by where it is, to five places as a link would carry it */
+const destination = fc.oneof(
+  fc.constantFrom("Kingsbury Hall", "Holloway Commons", "Paul College", "AGR ( Alpha Gamma Rho)", "Main Street @ Thompson Hall"),
+  fc.tuple(fc.integer({ min: -7_100_000, max: -7_080_000 }), fc.integer({ min: 4_310_000, max: 4_320_000 })).map(([lon, lat]) => `${lat / 1e5},${lon / 1e5}`)
+)
+
+test("[TRIP-10] a shared trip preserves the destination and its departure or arrival constraint", () =>
+  fc.assert(fc.property(destination, aMinute, (to, ms) => {
+    const time = ms / 1000
+    for (const timing of [{}, { by: time }, { at: time }]) {
+      const page = { kind: "directions", to, ...timing } as const
+      expect(opened(urlOf(page))).toEqual(page)
+    }
+  }))
+)

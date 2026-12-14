@@ -55,11 +55,14 @@ const station = (page: Page) =>
   dining(page).main.getByRole("heading", { level: 2 }).first()
 
 test.describe("a day without a menu", () => {
-  test("[DINE-01] the dining page says no menu is posted and doesn't call a hall open on its usual hours", async ({ page, fixture }) => {
+  test.beforeEach(async ({ page }) => {
     const now = tuesday("12:00")
     await page.clock.setFixedTime(now)
     // The menus end two days before today, however many days the build's have
     await routeMenus(page, beforeMenus(now))
+  })
+
+  test("[DINE-01] the dining page says no menu is posted and doesn't call a hall open on its usual hours", async ({ page, fixture }) => {
     await open(page, fixture.origin, "/dining/")
     const { main, open: lit } = dining(page)
     await expect(main).toContainText(/no menu|hasn't posted a menu/i)
@@ -68,9 +71,6 @@ test.describe("a day without a menu", () => {
   })
 
   test("[DINE-01] the map's Dining page doesn't call a hall open on its usual hours", async ({ page, fixture }) => {
-    const now = tuesday("12:00")
-    await page.clock.setFixedTime(now)
-    await routeMenus(page, beforeMenus(now))
     await open(page, fixture.origin, urlOf({ kind: "dining" }))
     await expect(sheet(page).heading).toHaveText("Dining")
     await expect(hallRow(page, home.name)).toBeVisible()
@@ -92,6 +92,18 @@ test("[DINE-02] after the halls have closed for the night, dining opens on tomor
   await expect(chosen("Meal")).toHaveText("Breakfast")
 })
 
+const expectRememberedHall = async (page: Page, origin: string) => {
+  const { chosen, filters, main } = dining(page)
+  await expect(chosen("Dining hall")).toContainText(other.name)
+  // A choice made after it, so whatever showing the other hall kept is kept by the time this is
+  await filters.click()
+  await main.getByRole("button", { name: menus!.diets[0], exact: true }).click()
+  await expect.poll(async () => Object.keys((await keptThings(page))?.entries ?? {})).toContain("dining-diets")
+  await open(page, origin, "/dining/")
+  await expect(filters).toContainText("1 on")
+  await expect(chosen("Dining hall")).toContainText(home.name)
+}
+
 test.describe("a search's results", () => {
   test("[DINE-04] Back after following a result to its menu comes back to the results, with what was typed", async ({ page, fixture }) => {
     const now = Date.now()
@@ -106,9 +118,13 @@ test.describe("a search's results", () => {
     // Followed to the menu that serves it, the search put away
     await expect(search).toHaveValue("")
     await expect(item(food!.name).first()).toBeVisible()
+    await expect(item(food!.name).first().locator("details")).toHaveAttribute("open", "")
     await page.goBack()
     await expect(page).toHaveURL(/\/dining\//)
     await expect(search).toHaveValue(food!.name)
+    await page.goForward()
+    await expect(search).toHaveValue("")
+    await expect(item(food!.name).first().locator("details")).toHaveAttribute("open", "")
   })
 
   test("[DINE-04] following a result to another hall's menu doesn't change the hall remembered", async ({ persistentContext, fixture }) => {
@@ -119,33 +135,18 @@ test.describe("a search's results", () => {
     await routeMenus(persistentContext, now)
     await routeSearch(persistentContext, now)
     await open(page, fixture.origin, "/dining/")
-    const { search, food: item, chosen, filters, main } = dining(page)
+    const { search, food: item, chosen } = dining(page)
     await expect(chosen("Dining hall")).toContainText(home.name)
     await search.fill(food!.name)
     await item(food!.name).first().getByRole("button", { name: new RegExp(` · ${other.name.split(" ")[0]} · `) }).first().click()
-    await expect(chosen("Dining hall")).toContainText(other.name)
-    // A choice made after it, so whatever following it kept is kept by the time this is
-    await filters.click()
-    await main.getByRole("button", { name: menus!.diets[0], exact: true }).click()
-    await expect.poll(async () => Object.keys((await keptThings(page))?.entries ?? {})).toContain("dining-diets")
-    await open(page, fixture.origin, "/dining/")
-    await expect(filters).toContainText("1 on")
-    await expect(chosen("Dining hall")).toContainText(home.name)
+    await expectRememberedHall(page, fixture.origin)
   })
 
   test("[G-70] a link to a hall's menu shows it without changing the hall remembered", async ({ persistentContext, fixture }) => {
     const page = persistentContext.pages()[0]
     await routeMenus(persistentContext, Date.now())
     await open(page, fixture.origin, `/dining/?hall=${other.id}`)
-    const { chosen, filters, main } = dining(page)
-    await expect(chosen("Dining hall")).toContainText(other.name)
-    // A choice made after it, so whatever opening it kept is kept by the time this is
-    await filters.click()
-    await main.getByRole("button", { name: menus!.diets[0], exact: true }).click()
-    await expect.poll(async () => Object.keys((await keptThings(page))?.entries ?? {})).toContain("dining-diets")
-    await open(page, fixture.origin, "/dining/")
-    await expect(filters).toContainText("1 on")
-    await expect(chosen("Dining hall")).toContainText(home.name)
+    await expectRememberedHall(page, fixture.origin)
   })
 
   test("[DINE-05] a result served on the same weekday this week and next says which is which", async ({ page, fixture }) => {
@@ -245,7 +246,6 @@ test.describe("the map's words for a hall", () => {
 
 test.describe("menus read a while ago", () => {
   test("[DINE-11] by evening, a menu read before dawn says its dishes may have changed since", async ({ page, fixture }) => {
-    test.fail()
     const read = tuesday("03:25")
     await page.clock.setFixedTime(tuesday("17:15"))
     await routeMenus(page, read)
@@ -254,6 +254,14 @@ test.describe("menus read a while ago", () => {
     await expect(station(page)).toBeVisible()
     await expect(updated).toContainText(new RegExp(clockOf(localDay(read), 3 * 60 + 25)))
     await expect(main.getByText(/may have changed/i).first()).toBeVisible()
+  })
+
+  test("at lunch, a menu read before dawn says nothing of its dishes changing, as it's that morning's", async ({ page, fixture }) => {
+    await page.clock.setFixedTime(tuesday("12:30"))
+    await routeMenus(page, tuesday("03:25"))
+    await open(page, fixture.origin, "/dining/")
+    await expect(station(page)).toBeVisible()
+    await expect(dining(page).main.getByText(/may have changed/i)).toHaveCount(0)
   })
 
   test("[DINE-12] menus read weeks ago say the date they were read, not a weekday alone", async ({ page, fixture }) => {

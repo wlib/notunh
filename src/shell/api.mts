@@ -17,6 +17,7 @@ import { abortSignalAnyPolyfill } from "bruh/polyfills/abort-signal-any"
 import type { Api } from "../../.types/worker/api.d.mts"
 import { bearerOf } from "../../worker/session.mts"
 import { deviceKept } from "../reminders/browser/store.mts"
+import { hearClock } from "./clock.mts"
 
 /** What a request says where it can't reach the Worker as the browser is offline */
 export const OFFLINE = "You're offline."
@@ -61,8 +62,11 @@ export const askWorker = async (input: RequestInfo | URL, init: RequestInit = {}
   const deadline = AbortSignal.timeout(ANSWER_TIMEOUT_MS)
   const signal = init.signal ? AbortSignal.any([init.signal, deadline]) : deadline
   let response: Response, text: string
+  const asked = performance.now()
   try {
     response = await fetch(input, { ...init, signal })
+    // Every answer of the Worker's is made just now, so it's a reading of the site's clock too (clock.mts)
+    hearClock(response, asked)
     text = await response.text()
   }
   catch (error) {

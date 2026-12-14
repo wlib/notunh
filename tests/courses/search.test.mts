@@ -23,6 +23,14 @@ test("a course code in any spelling finds its sections, and a section number nar
   }), { numRuns: 100 })
 )
 
+test("a term with fewer matches leaves room for sections from another term", () => {
+  const first = fall.sections[0]
+  const earlier = { ...fall, sections: Array.from({ length: 7 }, (_, i) => ({ ...first, crn: String(10000 + i) })) }
+  const later = { ...spring, sections: [{ ...first, crn: "20000" }] }
+  const found = createCourseSearch([earlier, later])(courseOf(first)).sections
+  expect(found.map(({ term }) => term.code)).toEqual([...Array(7).fill(earlier.code), later.code])
+})
+
 test("five digits are a CRN, finding its section alone, or nothing", () => {
   fc.assert(fc.property(fc.constantFrom(...fall.sections), section => {
     expect(search(section.crn).sections).toEqual([{ term: fall, section }])

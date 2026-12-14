@@ -152,6 +152,24 @@ const load = async ({ at = NOON, saved = {} as Record<string, unknown>, session 
   }
 }
 
+test("a slow calendar refresh cannot undo a removal or replace a newer import", async () => {
+  const urls = ["removed", "replaced", "unchanged"].map(name => `https://calendar.example.org/${name}.ics`)
+  const calendars = urls.map(url => ({ url, id: url, name: "Old", at: NOON - 7 * HOUR, events: [] }))
+  const state = await load({ saved: { calendars } })
+  const pending = Promise.withResolvers<Response>()
+  const calendar = (name: string) => new Response(`BEGIN:VCALENDAR\r\nX-WR-CALNAME:${name}\r\nEND:VCALENDAR\r\n`)
+  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => pending.promise.then(response => response.clone()))
+  const refreshing = state.refreshCalendars()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(fetch).toHaveBeenCalledTimes(3)
+  state.forgetCalendar(urls[0])
+  fetch.mockResolvedValueOnce(calendar("New import"))
+  await state.importCalendar({ url: urls[1] })
+  pending.resolve(calendar("Refreshed"))
+  await refreshing
+  expect(state.calendars.peek().map(one => one.name)).toEqual(["New import", "Refreshed"])
+})
+
 const ids = (vehicles: readonly Vehicle[]) =>
   vehicles.map(vehicle => vehicle.id)
 
@@ -360,12 +378,15 @@ test("a trip from your location stays put while you're on a bus, and catches up 
   expect(state.from.peek()).toMatchObject(away)
 })
 
-test("a trip is kept for the rest of the visit, on its day, so a reload within it picks it back up, its time to be there by only until that's past", async () => {
+test.each(["by", "at"] as const)("a trip survives a same-day reload with its %s constraint until that time passes", async mode => {
   const dimond = { lat: 43.1351, lon: -70.9334, name: "Dimond Library" }
   const state = await load()
   state.from.value = { ...CENTER, name: "Stop" }
   state.to.value = dimond
-  state.by.value = (NOON + 4 * 3_600_000) / 1000
+  const time = (NOON + 4 * 3_600_000) / 1000
+  state.arriveBy(time)
+  if (mode === "at")
+    state.leaveAt(time)
   state.choose("walk")
   await vi.advanceTimersByTimeAsync(0)
   const saved = { "map-trip": JSON.parse(state.storage.get("map-trip")!) }
@@ -373,12 +394,13 @@ test("a trip is kept for the rest of the visit, on its day, so a reload within i
   const reloaded = await load({ at: NOON + 3 * 3_600_000, saved })
   expect(reloaded.from.peek()).toEqual({ ...CENTER, name: "Stop" })
   expect(reloaded.to.peek()).toEqual(dimond)
-  expect(reloaded.by.peek()).toBe((NOON + 4 * 3_600_000) / 1000)
+  expect(reloaded[mode].peek()).toBe(time)
+  expect(reloaded[mode === "by" ? "at" : "by"].peek()).toBeUndefined()
   expect(reloaded.selected.peek()).toBe("walk")
 
   const late = await load({ at: NOON + 5 * 3_600_000, saved })
   expect(late.to.peek()).toEqual(dimond)
-  expect(late.by.peek()).toBeUndefined()
+  expect(late[mode].peek()).toBeUndefined()
 
   const tomorrow = await load({ at: NOON + 24 * 3_600_000, saved })
   expect(tomorrow.from.peek()).toBeUndefined()

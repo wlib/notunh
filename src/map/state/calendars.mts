@@ -19,8 +19,9 @@ import { loadTemporal } from "../../shared/temporal.mts"
 import type { Day } from "../../shared/time.mts"
 import * as v from "valibot"
 import { today } from "../../shell/lifecycle.mts"
+import { isOnline } from "../../shell/observed.mts"
 import { remembered } from "../../shell/state.mts"
-import { prefs, sync, synced, things } from "../../shell/sync.mts"
+import { prefs, sync, synced } from "../../shell/sync.mts"
 import type { MapData } from "./data.mts"
 
 /** An imported event on a day, with what it's matched to */
@@ -83,41 +84,54 @@ export const createCalendars = ({ gazetteer, courses, saved, wantCourses, now }:
   const forgetCalendar = (id: string) =>
     calendars.value = calendars.peek().filter(other => other.id !== id)
 
-  /** Reads again the calendars with an address that were read a while ago, keeping what's here where one can't be read */
-  const refreshCalendars = () =>
-    ready().then(() => Promise.all(calendars.peek().filter(({ url, at }) => url && Date.now() - at > STALE_MS).map(({ url, name }) =>
-      fetchCalendar(url!).then(ics => keep(keptOf(ics, { url, name }, Date.now())), () => {}))), () => {})
+  /**
+   * Reads again the calendars with an address that were read a while ago, keeping what's here where one can't be
+   * read. Each takes the place of the very calendar it was read for: one forgotten or imported anew meanwhile stays so
+   */
+  const refreshCalendars = async () => {
+    if (!calendars.peek().length)
+      return
+    await ready().catch(() => {})
+    if (!isReady.peek())
+      return
+    await Promise.allSettled(calendars.peek().map(async previous => {
+      const { url, at } = previous
+      if (!url || Date.now() - at <= STALE_MS)
+        return
+      const ics = await fetchCalendar(url)
+      if (calendars.peek().includes(previous))
+        keep(keptOf(ics, previous, Date.now()))
+    }))
+  }
 
   /** Your feed's token, once it's been asked for here or on another device of yours, and whether the Worker has it yet */
   const feedToken = synced<string | null>(FEED, stored => v.is(FeedToken, stored) ? stored : null)
   /** Whether a token is being made here, whose address isn't given out till the Worker has it */
   const isMaking = r(false)
-  const isFeedKept = r(() => !isMaking.value && prefs.doc.value !== undefined && !prefs.doc.value.unsent.includes(FEED))
-  const feedPath = r(() => isFeedKept.value && feedToken.value ? calendarPath("feed", feedToken.value) : null)
-  const isFeedPending = async () =>
-    (await things.read()).unsent.includes(FEED)
+  /** Whether a token made here is still on its way to the Worker, which no calendar may ask by yet */
+  const feedPending = r(() => isMaking.value || prefs.doc.value?.unsent.includes(FEED) === true)
+  const feedPath = r(() => !feedPending.value && feedToken.value ? calendarPath("feed", feedToken.value) : null)
 
   /**
-   * Makes your feed's token, anew where there's one, which ends the old address, and gives its address out only once
-   * the Worker has it, so no calendar asks by it too soon: sent now, and once more where an exchange already under
-   * way went without it
+   * Makes your feed's token, anew where there's one, which ends the old address, and gives its address once the Worker
+   * has it, so no calendar asks by it too soon: sent now, after any exchange already under way. Nothing is made
+   * offline or while one is still on its way, so a link that couldn't be made never ends the old address later
+   * (CAL-01). Gives no address where the token couldn't be sent yet, or another device's newer one took its place
    */
   const makeFeed = async () => {
+    if (!isOnline.peek() || feedPending.peek())
+      return null
+    const token = randomBase64Url(16)
     isMaking.value = true
     try {
-      const token = randomBase64Url(16)
       await feedToken.edit(() => token)
       await sync()
-      if (await isFeedPending())
-        await sync()
-      if (await isFeedPending())
-        throw new Error("Couldn't reach notunh.")
-      return calendarPath("feed", feedToken.peek()!)
     }
     finally {
       isMaking.value = false
     }
+    return feedToken.peek() === token ? feedPath.peek() : null
   }
 
-  return { calendars, importsOn, nextImport, importCalendar, forgetCalendar, refreshCalendars, feedPath, makeFeed }
+  return { calendars, importsOn, nextImport, importCalendar, forgetCalendar, refreshCalendars, feedPath, feedPending, makeFeed }
 }

@@ -107,7 +107,6 @@ test.describe("on a phone", () => {
   })
 
   test("[CAM-12] with no WebGL, the map's page says it can't draw the map, and its search still finds places, with nothing thrown", async ({ page, fixture }) => {
-    test.fail()
     await page.addInitScript(() => {
       const getContext = HTMLCanvasElement.prototype.getContext
       HTMLCanvasElement.prototype.getContext = function(this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
@@ -123,6 +122,32 @@ test.describe("on a phone", () => {
     await expect(thing(page).heading).toHaveText(place.name)
     expect(errors).toEqual([])
     await expect(page.getByText(/can.t (draw|show) the map|map (isn.t|is not) available/i)).toBeVisible()
+  })
+})
+
+test.describe("tiles that failed offline", () => {
+  test.use({ ...phone, serviceWorkers: "block" })
+
+  test("[LOAD-06] failed campus tiles are requested and drawn on reconnect", async ({ page, fixture }) => {
+    test.skip(!hasTiles, "the build has no campus tiles")
+    let offline = true
+    let failed = 0
+    let loaded = 0
+    await page.route("**/data/map/tiles/*/campus/**", route => {
+      if (offline) {
+        failed++
+        return route.abort("internetdisconnected")
+      }
+      loaded++
+      return route.continue()
+    })
+    await open(page, fixture.origin)
+    await expect.poll(() => failed).toBeGreaterThan(0)
+    await mapReady(page)
+    offline = false
+    await page.evaluate(() => dispatchEvent(new Event("online")))
+    await expect.poll(() => loaded).toBeGreaterThan(0)
+    await expect.poll(() => page.evaluate(() => window.__map!.queryRenderedFeatures().some(feature => feature.source === "campus"))).toBe(true)
   })
 })
 

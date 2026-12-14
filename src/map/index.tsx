@@ -7,7 +7,8 @@ import { r, untrack, watch } from "bruh/reactive"
 import { mount } from "bruh/browser"
 import { startMap } from "./state/map.mts"
 import { DATA_WORDS } from "./state/data.mts"
-import { missing } from "../shell/build.mts"
+import { missing, settled } from "../shell/build.mts"
+import { askClock, isClockOff } from "../shell/clock.mts"
 import { notLoaded } from "../shell/observed.mts"
 import { AppTitle } from "../shell/ui.tsx"
 import { Home } from "./ui/Home.tsx"
@@ -53,6 +54,9 @@ const isPage = r(() => shownPage.value !== undefined)
 
 const mapElement = <div class="map" /> as HTMLElement
 const grabber = <button type="button" class="grabber" /> as HTMLElement
+// A phone whose clock is wrong is told, as every departure and "Leave now" here is worked out from it. Every answer
+// of the Worker's says the time after this (src/shell/api.mts), a sync on coming back among them
+void askClock()
 let header!: HTMLElement
 let body!: HTMLElement
 let panel!: HTMLElement
@@ -81,6 +85,7 @@ mount(document.getElementById("app")!, () => {
           const what = missing.value.flatMap(name => DATA_WORDS[name] ?? [])
           return what.length > 0 && <p class="notice" role="status">{notLoaded(what)}</p>
         }}
+        {() => isClockOff.value && <p class="notice" role="status">This device's clock is off, so the times here may be wrong</p>}
         <RideSuggestion />
         <div hidden={isPage}><Home /></div>
         {/* Only another page replaces the one shown: what a view reads as it's made, like the clock, is its own to follow */}
@@ -186,16 +191,20 @@ watch([ends], () => {
 const plannedAgain = (reminder: Kept): Reminder | undefined => {
   const here = from.peek()?.isYou ? from.peek() : undefined
   const start = reminder.from.isYou ? here : reminder.from
-  if (!start || (!firstRide(reminder) && reminder.by === undefined))
+  if (!start || (!firstRide(reminder) && reminder.by === undefined && reminder.at === undefined))
     return
   const options =
     reminder.visit && reminder.by !== undefined ? state.waysBy(start, reminder.to, reminder.by) :
-    firstRide(reminder)                         ? plansFor(start, reminder.to, reminder.by) :
-                                                  [walkingTo(start, reminder.to, reminder.by)]
+    firstRide(reminder)                         ? plansFor(start, reminder.to, reminder) :
+                                                  [walkingTo(start, reminder.to, reminder)]
   return replanned(feed.peek(), reminder, options, state.now.peek())
 }
 
-/** ms to wait for where you are and for live data before the reminders' trips are planned again, else not this time */
+/**
+ * ms to wait for where you are, for live data, and for the walking network and the model, which load after the rest
+ * (map/index.html.tsx), before the reminders' trips are planned again, else not this time: a plan from straight
+ * walks would move a reminder's leave time, and the Worker would be told
+ */
 const REPLAN_WAIT_MS = 20_000
 
 // A notification's tap opens /map/?reminder=<id>, which brings its trip back, from where you are if it was, and
@@ -224,7 +233,7 @@ void loadKept().then(async () => {
   }
   if (!kept.peek().size)
     return
-  const isReady = await Promise.race([Promise.all([located, heard]).then(() => true), new Promise<false>(resolve => setTimeout(resolve, REPLAN_WAIT_MS, false))])
+  const isReady = await Promise.race([Promise.all([located, heard, settled("walk"), settled("model")]).then(() => true), new Promise<false>(resolve => setTimeout(resolve, REPLAN_WAIT_MS, false))])
   if (isReady)
     await replan(plannedAgain)
 })
@@ -275,7 +284,7 @@ createMap(
         const isDropped = shown.kind === "directions" && dropped !== undefined && to.peek() === dropped
         if (isDropped) {
           to.value = dropped = undefined
-          state.by.value = undefined
+          state.leaveNow()
         }
         if (isDropped || state.focus.peek())
           state.back()

@@ -3,6 +3,8 @@
 // sororities' houses, today's events, and which routes and buses stand out
 
 import { r, watch, type Read } from "bruh/reactive"
+import { resource } from "bruh/time"
+import CorridorWorker from "./corridors.worker.mts?worker"
 import type { GeoJSONSource, Map as MapLibre } from "maplibre-gl"
 import type { Feed } from "../../transit/feed.mts"
 import type { Itinerary } from "../../routing/plan.mts"
@@ -15,7 +17,7 @@ import { groupBy } from "../../shared/group.mts"
 import { isPractice } from "../../social/sport.mts"
 import { type Saves, NO_SAVES, isYours } from "../../social/saves.mts"
 import type { Coordinates } from "../../geo/projection.mts"
-import { laneSlots, lanePieces, measureCorridors } from "./corridors.mts"
+import { type Corridors, type Strand, laneSlots, lanePieces, measureCorridors } from "./corridors.mts"
 import { DENSITY, GREEK, QUIET, buildingIcon, busIcon, chapterIcon, chevronIcon } from "./icons.mts"
 
 const FONT = ["Noto Sans Bold"]
@@ -93,11 +95,44 @@ const stopFeatures = (feed: Feed) =>
   }))
 
 /** Each route's shapes, for laying out the lanes routes share */
-const corridorsOf = (feed: Feed) =>
-  measureCorridors(feed.routes.flatMap(route =>
+const strandsOf = (feed: Feed): Strand[] =>
+  feed.routes.flatMap(route =>
     [...new Set(feed.trips.filter(trip => trip.route === route.id).map(trip => trip.shape))]
       .map(shape => ({ route: route.id, coordinates: feed.shapes[shape] }))
-  ))
+  )
+
+/** ms the worker has to lay the corridors out, about ten times what a slow phone takes, before it's taken for stuck */
+const CORRIDORS_PATIENCE_MS = 5_000
+
+/**
+ * A timetable's corridors, measured in a worker, as that's a few hundred ms of a slow phone's main thread (LOAD-08);
+ * measured here instead where the worker can't start, fails, or hasn't answered in CORRIDORS_PATIENCE_MS
+ */
+const corridorsOf = async (feed: Feed, signal: AbortSignal): Promise<Corridors> => {
+  const strands = strandsOf(feed)
+  if (!strands.length)
+    return []
+  let worker: Worker | undefined
+  try {
+    signal.throwIfAborted()
+    const asked = worker = new CorridorWorker()
+    return await new Promise<Corridors>((resolve, reject) => {
+      const given = AbortSignal.any([signal, AbortSignal.timeout(CORRIDORS_PATIENCE_MS)])
+      given.addEventListener("abort", () => reject(given.reason), { once: true })
+      asked.onmessage = ({ data }: MessageEvent<Corridors>) => resolve(data)
+      asked.onerror = asked.onmessageerror = reject
+      asked.postMessage(strands)
+    })
+  }
+  catch (error) {
+    if (signal.aborted)
+      throw error
+    return measureCorridors(strands)
+  }
+  finally {
+    worker?.terminate()
+  }
+}
 
 /** Each laundry and dining building as a feature, by its index, which taps give back */
 const buildingFeatures = (buildings: readonly Building[]) =>
@@ -413,13 +448,18 @@ export const drawLayers = (
     map.getSource<GeoJSONSource>("stops")!.setData(collection(stopFeatures(state.feed.value)))
   })
 
-  // Only the routes shown share lanes, so they're laid out again when that changes
-  const corridors = r(() => corridorsOf(state.feed.value))
-  const lanes = r(() => laneSlots(corridors.value, state.shownRoutes.value, state.feed.value.routes.map(route => route.id)))
+  // Only the routes shown share lanes, so they're laid out again when that changes. The corridors are of the timetable
+  // they were measured for, and stay drawn while a newer timetable's are measured, so the routes are never blank
+  const corridors = resource(state.feed, async (feed, signal) => ({ feed, corridors: await corridorsOf(feed, signal) }))
   whileStyled(() => {
-    const colors = new Map(state.feed.value.routes.map(route => [route.id, route.color]))
+    const measured = corridors.last.value?.value
+    if (!measured)
+      return
+    const { routes } = measured.feed
+    const colors = new Map(routes.map(route => [route.id, route.color]))
+    const lanes = laneSlots(measured.corridors, state.shownRoutes.value, routes.map(route => route.id))
     map.getSource<GeoJSONSource>("routes")!.setData(collection(
-      lanePieces(lanes.value).map(({ route, slot, isSliding, coordinates }) => {
+      lanePieces(lanes).map(({ route, slot, isSliding, coordinates }) => {
         const color = colors.get(route)!
         return line(coordinates, { route, slot, isSliding, color, faded: fade(color), offset: [0, slot * CHEVRON_LANE] })
       })

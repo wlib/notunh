@@ -5,8 +5,8 @@
 // behavior, marked as failing; the rest are guards
 
 import type { Page } from "@playwright/test"
-import { open } from "../fixture.mts"
-import { expect, phone, skewClock, test } from "../support/contexts.mts"
+import { open, stubReminders } from "../fixture.mts"
+import { expect, keptReminders, phone, skewClock, test } from "../support/contexts.mts"
 import { directions, sheet, thing } from "../support/app.mts"
 import { expectFramed, mapReady, measure, sheetOf } from "../support/camera.mts"
 import { hasTiles, named, patternOf, things } from "../support/data.mts"
@@ -279,6 +279,50 @@ test.describe("a time to be there by", () => {
       const isForThen = arrivals.length > 0 && arrivals.every(found => found?.[3] === "PM" && (["5", "6"].includes(found[1]) || found[1] === "7" && found[2] === "00"))
       expect(said > 0 || isForThen, `the ways there arrive ${arrivals.map(found => found?.[0]).join(", ")}, and nothing says they aren't for the event's day`).toBe(true)
     }).toPass({ timeout: 5_000 })
+  })
+})
+
+const leaveTomorrow = async (page: Page, fixture: Parameters<typeof openAt>[1]) => {
+  await openAt(page, fixture, todayAt(9, 47))
+  await planTrip(page, NORTH, SOUTH)
+  const when = sheetOf(page).getByRole("group", { name: "When" })
+  await when.getByRole("button", { name: "Leave at", exact: true }).click()
+  await when.getByLabel("Day").selectOption({ index: 1 })
+  const time = when.getByLabel("Leave at")
+  await time.fill("14:00")
+  await time.dispatchEvent("change")
+}
+
+const departure = (page: Page) =>
+  sheetOf(page).getByRole("group", { name: "When" }).getByLabel("Leave at", { exact: true })
+
+test("a shared Leave at trip keeps its scheduled departure", async ({ persistentContext, fixture }) => {
+  const page = persistentContext.pages()[0]
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "share", { value: async ({ url }: ShareData) => {
+      document.documentElement.dataset.sharedTrip = url
+    } })
+  })
+  await leaveTomorrow(page, fixture)
+  await sheetOf(page).getByRole("button", { name: "Share", exact: true }).click()
+  const shared = await page.locator("html").getAttribute("data-shared-trip")
+  expect(shared).toBeTruthy()
+  await page.goto(shared!)
+  await expect(departure(page)).toHaveValue("14:00")
+})
+
+test.describe("reminders for a scheduled departure", () => {
+  test.use({ serviceWorkers: "allow" })
+  test("opening the notification keeps the Leave at time", async ({ page, context, fixture, browserName }) => {
+    test.skip(browserName !== "chromium", "PushManager is stubbed in Chromium")
+    await stubReminders(context)
+    await leaveTomorrow(page, fixture)
+    await sheetOf(page).getByRole("button", { name: "Remind me", exact: true }).click()
+    await page.getByRole("dialog", { name: "Remind me" }).getByRole("button", { name: /^Remind me at / }).click()
+    await expect.poll(async () => (await keptReminders(page)).length).toBe(1)
+    const [reminder] = await keptReminders(page)
+    await page.goto(fixture.origin + "/map/?" + new URLSearchParams({ reminder: reminder.id }))
+    await expect(departure(page)).toHaveValue("14:00")
   })
 })
 

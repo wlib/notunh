@@ -179,7 +179,8 @@
     "severity": "wrong",
     "group": "CAL",
     "layer": "browser-unit",
-    "engines": "both"
+    "engines": "both",
+    "fixed": "review"
   },
   "CAL-02": {
     "title": "One-day exam rows are named and exported as class meetings in calendar files",
@@ -258,7 +259,8 @@
     "severity": "minor",
     "group": "CAM",
     "layer": "browser-unit",
-    "engines": "both"
+    "engines": "both",
+    "fixed": "review"
   },
   "CAM-10": {
     "title": "A page opened while the map's WebGL is lost throws `Cannot read properties of null (reading 'setLayoutProperty')`",
@@ -278,7 +280,8 @@
     "severity": "minor",
     "group": "CAM",
     "layer": "e2e",
-    "engines": "both"
+    "engines": "both",
+    "fixed": "review"
   },
   "CRS-01": {
     "title": "Spring 2027 can't be found in search, Add courses, or a pasted schedule during registration",
@@ -421,7 +424,8 @@
     "severity": "minor",
     "group": "CRS",
     "layer": "property",
-    "engines": "both"
+    "engines": "both",
+    "fixed": "review"
   },
   "DINE-01": {
     "title": "Dining says \"Open\" with a green dot and \"Open until 9:00 PM\" on days with no menu: holidays, finals, break, and every day past the bundle's menus",
@@ -488,7 +492,8 @@
     "severity": "minor",
     "group": "DINE",
     "layer": "e2e",
-    "engines": "both"
+    "engines": "both",
+    "fixed": "review"
   },
   "DINE-12": {
     "title": "Old bundled data shows thin or empty lists as complete, and its age only as a weekday without a date",
@@ -605,21 +610,24 @@
     "severity": "minor",
     "group": "HOME",
     "layer": "property",
-    "engines": "both"
+    "engines": "both",
+    "fixed": "review"
   },
   "HOME-15": {
     "title": "A Campus Rec activity is named after its first session (\"Lonesome Lake Snowshoe\" holds \"Cross Country Skiing\")",
     "severity": "minor",
     "group": "HOME",
     "layer": "property",
-    "engines": "both"
+    "engines": "both",
+    "fixed": "review"
   },
   "HOME-16": {
     "title": "Plan ahead's Full term has no games, though its row says \"Deadlines, breaks, and games by month\"",
     "severity": "minor",
     "group": "HOME",
     "layer": "browser-unit",
-    "engines": "both"
+    "engines": "both",
+    "fixed": "review"
   },
   "HOME-17": {
     "title": "Plan ahead's Full term starts tomorrow, leaving out a deadline tonight",
@@ -746,7 +754,8 @@
     "severity": "wrong",
     "group": "LOAD",
     "layer": "e2e",
-    "engines": "webkit"
+    "engines": "webkit",
+    "fixed": "review"
   },
   "LOAD-07": {
     "title": "A cold map page needs 1.3 MB before it shows anything usable: 6.3 s to the sheet, 7 s to search, 9.6 s to the map on Slow 4G",
@@ -760,7 +769,8 @@
     "severity": "wrong",
     "group": "LOAD",
     "layer": "property",
-    "engines": "chromium"
+    "engines": "chromium",
+    "fixed": "review"
   },
   "LOAD-09": {
     "title": "The location dot redraws the map 20 times a second forever",
@@ -879,7 +889,8 @@
     "severity": "minor",
     "group": "MAP",
     "layer": "browser-unit",
-    "engines": "both"
+    "engines": "both",
+    "fixed": "review"
   },
   "MAP-14": {
     "title": "A page opened from a page found by search labels Back \"‹ Search\" but goes to that page",
@@ -1005,7 +1016,8 @@
     "severity": "minor",
     "group": "PARK",
     "layer": "property",
-    "engines": "both"
+    "engines": "both",
+    "fixed": "review"
   },
   "PIN-01": {
     "title": "Link-only events (the default) can't be found again by their host or by people going",
@@ -1220,7 +1232,8 @@
     "severity": "minor",
     "group": "PIN",
     "layer": "property",
-    "engines": "both"
+    "engines": "both",
+    "fixed": "review"
   },
   "REM-01": {
     "title": "A class reminder skips a meeting when a push about the meeting it just left arrives after it moved on (or a redelivered push with a skewed clock)",
@@ -1323,14 +1336,16 @@
     "severity": "minor",
     "group": "SHELL",
     "layer": "e2e",
-    "engines": "both"
+    "engines": "both",
+    "fixed": "review"
   },
   "SHELL-08": {
     "title": "A link at a time the clocks skip lands an hour early",
     "severity": "minor",
     "group": "SHELL",
     "layer": "property",
-    "engines": "both"
+    "engines": "both",
+    "fixed": "review"
   },
   "SHELL-09": {
     "title": "The usage prompt is last in Tab order and can't be dismissed with Escape",
@@ -1464,7 +1479,8 @@
     "severity": "minor",
     "group": "SRV",
     "layer": "e2e",
-    "engines": "both"
+    "engines": "both",
+    "fixed": "review"
   },
   "SRV-06": {
     "title": "Every page's JSON-LD is a list of things, which readers of a block's `@context` can't read",
@@ -1587,7 +1603,8 @@
     "severity": "minor",
     "group": "SYNC",
     "layer": "e2e",
-    "engines": "both"
+    "engines": "both",
+    "fixed": "review"
   },
   "SYNC-12": {
     "title": "A setting written offline stays on its device once it's back, while the Worker and the linked device keep the later write",

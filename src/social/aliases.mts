@@ -10,6 +10,7 @@
 export const ALIASES: Record<string, string> = {
   "MUB":                         "Memorial Union Building",
   "Memorial Union":              "Memorial Union Building",
+  "New Hampshire Memorial Union": "Memorial Union Building",
   "PCAC":                        "Paul Creative Arts Center",
   "T-Hall":                      "Thompson Hall",
   "T Hall":                      "Thompson Hall",

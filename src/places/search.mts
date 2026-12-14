@@ -90,16 +90,24 @@ export const createNameSearch = (namesOf: readonly (readonly string[])[]) => {
       return []
     const key = keyOf(needle)
     const found = new Map<number, { isExact: boolean, byName: boolean }>([...byKey.get(key) ?? []].map(([index, byName]) => [index, { isExact: true, byName }]))
+    const fuzzy = fuzzySearch(names, needle).map(({ index: row }) => rows[row])
+    const add = (index: number) => {
+      if (!found.has(index))
+        found.set(index, { isExact: false, byName: false })
+    }
+    // Then those whose name holds all that's typed, as "lot a" is in "Lot A: Section 2", which a name a letter off
+    // ("Lot S") mustn't outrank
+    for (const { index, name } of fuzzy)
+      if (keyOf(name).includes(key))
+        add(index)
     // Then those a letter off what's typed, which the fuzzy search misses in a name as short as "MUB"
     if (key.length >= NEAR_KEY)
       for (const [other, indexes] of byKey)
         if (isOneOff(key, other))
           for (const index of indexes.keys())
-            if (!found.has(index))
-              found.set(index, { isExact: false, byName: false })
-    for (const { index: row } of fuzzySearch(names, needle))
-      if (!found.has(rows[row].index))
-        found.set(rows[row].index, { isExact: false, byName: false })
+            add(index)
+    for (const { index } of fuzzy)
+      add(index)
     return [...found].map(([index, how]) => ({ index, ...how }))
   }
 }

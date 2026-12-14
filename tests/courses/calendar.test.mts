@@ -92,7 +92,7 @@ test("a term's finals run from the day they begin to the day they end, where the
   }))
 )
 
-test.fails("[CRS-18] a term whose finals' end falls past what was read of the calendar has no last day of finals, not the day they begin", () =>
+test("[CRS-18] a term whose finals' end falls past what was read of the calendar has no last day of finals, not the day they begin", () =>
   fc.assert(fc.property(aTerm, ({ name, code, start, end, begin }) => {
     const { terms } = fromLive25([entry(start, `${name} Classes Begin`, 1), entry(end, `${name} Last Day of Classes`, 2), entry(begin, `${name} Final Exams begin`, 3)], 0)
     // What was read is kept as ever

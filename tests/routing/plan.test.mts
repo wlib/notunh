@@ -248,9 +248,13 @@ const expectOptions = (feed: Feed, options: Itinerary[], from: Place, to: Place,
   options.slice(1).forEach((option, i) => expect(cost(option, now, by)).toBeGreaterThanOrEqual(cost(options[i], now, by)))
 }
 
+/** Meters walked over an itinerary */
+const walkedOver = (itinerary: Itinerary) =>
+  itinerary.legs.reduce((meters, leg) => meters + (leg.kind === "walk" ? leg.meters : 0), 0)
+
 /** Whether a bus itinerary walks less than the whole way, which is the least plan and planBy ask of one */
 const savesWalking = (feed: Feed, itinerary: Itinerary, from: Place, to: Place) =>
-  itinerary.legs.reduce((meters, leg) => meters + (leg.kind === "walk" ? leg.meters : 0), 0) < walksOf(feed).between(from, to).meters
+  walkedOver(itinerary) < walksOf(feed).between(from, to).meters
 
 test("plan suggests valid ways, each once, none beating another on every count, best first, and however long walking is, the way that feels soonest is among them or beaten, give or take the leeway, where it's any help against walking", () =>
   fc.assert(fc.property(scenario, ({ feed, from, to, start }) => {
@@ -321,26 +325,6 @@ test("a run's connections keep a chronology however unevenly its stops are delay
   }))
 )
 
-test("plan's best option feels no worse than catching a bus from a nearer stop, where that saves walking, unless an option beats it on every count", () =>
-  fc.assert(fc.property(scenario, ({ feed, from, to, start }) => {
-    const runs = buildRuns(feed, TODAY, [])
-    const connections = buildConnections(runs, start)
-    const options = plan(feed, walksOf(feed), runs, from, to, start)
-    const quickest = scan(feed, walksOf(feed), runs, connections, from, to, start, { now: start, direct: true })
-    fc.pre(options.length > 0 && quickest !== undefined)
-
-    const meters = quickest!.legs[0].kind === "walk" ? quickest!.legs[0].meters : 0
-    feed.stops.forEach((stop, access) => {
-      if (estimatedMeters(from, stop) >= meters)
-        return
-      const nearer = scan(feed, walksOf(feed), runs, connections, from, to, start, { now: start, direct: true, access })
-      // A way that walks no less than the whole way is no way by bus, however it feels
-      if (nearer && savesWalking(feed, nearer, from, to) && !options.some(option => dominates(option, nearer, LEEWAY)))
-        expect(cost(options[0], start)).toBeLessThanOrEqual(cost(nearer, start) + 1e-6)
-    })
-  }), { numRuns: HEAVY })
-)
-
 /** The day's runs, as Umo's predictions forecast them, answered at an epoch second, by default before anything here */
 const buildRuns = (feed: Feed, today: Day, predictions: StopPredictions[], model?: Parameters<typeof runsOf>[3], at = -Infinity) =>
   runsOf(feed, today, forecastOf(predictions, at), model)
@@ -366,6 +350,45 @@ const lineFeed = (trips: ({ times: number[], timepoints: number[] } & Partial<Tr
     })),
     shapes: {}
   })
+
+// A timetable the property below failed on before it left out ways that are no help: the nearer stop saves some
+// walking, but its loop takes over half again as long as walking while walking over half as far
+const NEARER_STOP = {
+  feed: withIndexes({
+    ...lineFeed([
+      { stops: [0, 1, 0, 1], times: [39353, 39424, 39613, 39741], arrivals: [39353, 39372, 39535, 39731], noPickup: [0], timepoints: [2] },
+      { stops: [0, 1, 0, 1], times: [36564, 36917, 37003, 37063], arrivals: [36564, 36863, 36957, 37061], noPickup: [0], noDropOff: [2], timepoints: [1, 3] }
+    ]),
+    stops: [
+      { lat: 43.15044, lon: -70.99937, name: "Stop 0", id: "0" },
+      { lat: 43.14293, lon: -71.006356, name: "Stop 1", id: "1" }
+    ]
+  }),
+  from: { lat: 43.14912, lon: -71.003612, name: "" },
+  to: { lat: 43.14384, lon: -71.006356, name: "" },
+  start: BASE + 35745
+}
+
+test("plan's best option feels no worse than catching a bus from a nearer stop, where that helps against walking the whole way, unless an option beats it on every count", () =>
+  fc.assert(fc.property(scenario, ({ feed, from, to, start }) => {
+    const walks = walksOf(feed)
+    const { meters: wholeWalk } = walks.between(from, to)
+    const runs = buildRuns(feed, TODAY, [])
+    const connections = buildConnections(runs, start)
+    const options = plan(feed, walks, runs, from, to, start)
+    const quickest = scan(feed, walks, runs, connections, from, to, start, { now: start, direct: true })
+    fc.pre(options.length > 0 && quickest !== undefined)
+
+    const meters = quickest!.legs[0].kind === "walk" ? quickest!.legs[0].meters : 0
+    feed.stops.forEach((stop, access) => {
+      if (estimatedMeters(from, stop) >= meters)
+        return
+      const nearer = scan(feed, walks, runs, connections, from, to, start, { now: start, direct: true, access })
+      if (nearer && savesWalking(feed, nearer, from, to) && !isNoHelp(nearer, wholeWalk) && !options.some(option => dominates(option, nearer, LEEWAY)))
+        expect(cost(options[0], start)).toBeLessThanOrEqual(cost(nearer, start) + 1e-6)
+    })
+  }), { numRuns: HEAVY, examples: [[NEARER_STOP]] })
+)
 
 test("nobody boards an arrivals-only stop, even when it's the only one in reach", () => {
   const times = [8 * 3600, 8 * 3600 + 600, 8 * 3600 + 1200]
@@ -711,10 +734,6 @@ test("planBy finds nothing when no bus arrives in time, and by the first of plan
       expect(Math.max(...inTime.map(option => option.start))).toBeGreaterThanOrEqual(best.start)
   }), { numRuns: HEAVY })
 )
-
-/** Meters walked over an itinerary */
-const walkedOver = (itinerary: Itinerary) =>
-  itinerary.legs.reduce((meters, leg) => meters + (leg.kind === "walk" ? leg.meters : 0), 0)
 
 /**
  * A timetable the property below found the bug in, kept as its first example, as a random search finds one in about

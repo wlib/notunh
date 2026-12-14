@@ -5,8 +5,8 @@
 // among it where this device is told them (state/finals.mts). The home shows three rows at most, one of yours, one for
 // everyone and one public event, then a row on to the term, and says the next date in Campus too (Campus.tsx). The
 // week is the home's days ahead (Week.tsx). The term is a page of its own, by month, its registration windows
-// narrowed to your class standing and its games only those you've saved, as the rest are Athletics' schedule, not a
-// plan. Dates and finals in the next few days join Yours
+// narrowed to your class standing, with every home game among it, as its row on the home says (HOME-16). Dates and
+// finals in the next few days join Yours
 
 import { r } from "bruh/reactive"
 import type { Event } from "../../social/event.mts"
@@ -154,9 +154,7 @@ export const AheadView = () => {
     const from = today
     const items = [
       ...datesFrom(from, to, standing).map(date => ({ day: date.day, row: <DateRow date={date} /> })),
-      ...eventsBetween(from, to)
-        .filter(({ event, mine }) => mine || !isHomeGame(event))
-        .map(({ day, event }) => ({ day, row: <EventRow event={event} day="" /> })),
+      ...eventsBetween(from, to).map(({ day, event }) => ({ day, row: <EventRow event={event} day="" /> })),
       ...finalsBetween(from, to, dayStart(from)).map(yours => ({ day: yours.final.day, row: <FinalRow yours={yours} /> }))
     ].sort((a, b) => a.day.localeCompare(b.day))
     const months = groupBy(items, ({ day }) => day.slice(0, 7))

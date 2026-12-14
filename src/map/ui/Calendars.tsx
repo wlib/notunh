@@ -6,16 +6,22 @@
 // events you're going to. In: My calendar, in You, a feed's address or a file from Canvas, Google or Outlook
 // (state/calendars.mts), kept on this device, its events in your week beside your classes
 
-import { r } from "bruh/reactive"
+import { own, r } from "bruh/reactive"
+import { every } from "bruh/time"
 import { localDay } from "../../shared/time.mts"
 import { Counted, Day } from "../../shell/intl.tsx"
 import { today } from "../../shell/lifecycle.mts"
+import { inView, isOnline } from "../../shell/observed.mts"
+import { sync } from "../../shell/sync.mts"
 import { Icon } from "../../shell/ui.tsx"
 import { capture } from "../../shell/usage.tsx"
 import { state } from "../state/map.mts"
 
 /** How many days of a calendar's events are matched to say how many classes were found in it */
 const MATCHED_DAYS = 28
+
+/** ms between asking the Worker for your things while your feed's address is in view, so one ended elsewhere isn't offered long (SYNC-11) */
+const FEED_REFRESH_MS = 15_000
 
 /** A calendar file's address as a subscription, which a calendar app reads again and again */
 const webcal = (path: string) =>
@@ -42,28 +48,58 @@ export const CalendarLine = ({ path, subscribe }: { path: string, subscribe?: st
 
 /** Your feed: subscribing to it, its address to paste where a calendar asks for one, and a new address, which ends the old */
 export const Feed = () => {
-  const standing = r<string>()
-  const failed = () =>
-    standing.value = "Couldn't make your link; try again online."
-  const made = (then: (path: string) => unknown) => () => {
-    standing.value = undefined
-    const path = state.feedPath.peek()
-    void (path ? Promise.resolve(path) : state.makeFeed()).then(then, failed)
+  /** How the last thing asked of the feed went, which the notice says, until the next */
+  const result = r<"pending" | "failed" | "replaced" | "copied" | "blocked">()
+  // A link still on its way to the Worker is said for as long as it is, whichever page it was made on
+  const message = r(() => {
+    if (state.feedPending.value)
+      return "Waiting to confirm your new calendar link."
+    switch (result.value) {
+      case "pending":  return state.feedPath.value ? "Your new calendar link is ready." : undefined
+      case "failed":   return "Couldn't make your link; try again online."
+      case "replaced": return "New link made; the old one no longer works."
+      case "copied":   return "Link copied."
+      case "blocked":  return "Couldn't copy your calendar link."
+    }
+  })
+  own(inView(every(FEED_REFRESH_MS))(() => {
+    if (isOnline.peek() && state.feedPath.peek())
+      void sync()
+  }))
+  const make = (action: "subscribe" | "copy" | "replace") => async () => {
+    result.value = undefined
+    const existing = action === "replace" ? null : state.feedPath.peek()
+    const path = existing ?? await state.makeFeed().catch(() => null)
+    if (!path) {
+      result.value = state.feedPending.peek() ? "pending" : "failed"
+      return
+    }
+    if (action === "subscribe")
+      location.assign(webcal(path))
+    else if (action === "replace")
+      result.value = "replaced"
+    else {
+      try {
+        await navigator.clipboard.writeText(location.origin + path)
+        result.value = "copied"
+      }
+      catch {
+        result.value = "blocked"
+      }
+    }
   }
-  const copy = (path: string) =>
-    navigator.clipboard?.writeText(location.origin + path).then(() => standing.value = "Link copied.", () => {})
   return <>
     <div class="view-actions">
       {() => state.feedPath.value
         ? <a class="button" href={webcal(state.feedPath.value)} onclick={() => capture("calendar_subscribed")}>Subscribe</a>
-        : <button type="button" class="button" onclick={made(path => location.assign(webcal(path)))}>Subscribe</button>}
-      <button type="button" class="button" onclick={made(copy)}>Copy link</button>
+        : <button type="button" class="button" disabled={state.feedPending} onclick={make("subscribe")}>Subscribe</button>}
+      <button type="button" class="button" disabled={state.feedPending} onclick={make("copy")}>Copy link</button>
     </div>
     <p class="muted">
       Your classes and events in your calendar app, kept up to date. Anyone with the link can read them.
-      {() => state.feedPath.value && <> <button type="button" class="go" onclick={() => void state.makeFeed().then(() => standing.value = "New link made; the old one no longer works.", failed)}>New link</button></>}
+      {() => state.feedPath.value && <> <button type="button" class="go" onclick={make("replace")}>New link</button></>}
     </p>
-    {() => standing.value && <p class="notice" role="status">{standing.value}</p>}
+    {() => message.value && <p class="notice" role="status">{message.value}</p>}
   </>
 }
 

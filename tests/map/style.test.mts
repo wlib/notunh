@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs"
 import { gunzipSync } from "node:zlib"
 import { createExpression, featureFilter, validateStyleMin } from "@maplibre/maplibre-gl-style-spec"
 import type { FilterSpecification, LayerSpecification, StyleSpecification } from "maplibre-gl"
-import { BASE, CAMPUS, GLYPH_RANGES, fontsOf, glyphsFrom, hostedAt, loadStyle, restyle, upstreamGlyphs } from "../../src/map/basemap/style.mts"
+import { BASE, CAMPUS, GLYPH_RANGES, fontsOf, glyphsFrom, hostedAt, loadStyle, restyle, spriteFrom, upstreamGlyphs } from "../../src/map/basemap/style.mts"
 import { pathsOf } from "../../scripts/map/style.mts"
 import { TILE_SETS, tileTemplate } from "../../src/map/basemap/tiles.mts"
 
@@ -193,5 +193,15 @@ test("the style is loaded with its manifest, so one that can't be had fails the 
   }
   finally {
     vi.unstubAllGlobals()
+  }
+})
+
+test("[SRV-05] high-density sprite requests use Cloudflare's canonical path", () => {
+  const origin = "https://notunh.app"
+  for (const extension of ["json", "png"]) {
+    const url = `${origin}${FOLDER}sprite@2x.${extension}`
+    expect(spriteFrom(url, origin)).toBe(`${origin}${FOLDER}sprite%402x.${extension}`)
+    expect(spriteFrom(url.replace("@2x", ""), origin)).toBe(url.replace("@2x", ""))
+    expect(spriteFrom(url, "https://example.com")).toBe(url)
   }
 })

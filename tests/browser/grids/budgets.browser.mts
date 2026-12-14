@@ -5,7 +5,7 @@
 // Bytes are counted by a server in front of the site's (`startValidating`), never by routes, which turn Chromium's
 // HTTP cache off, and a WebKit page under a worker shows them nothing
 
-import { readFileSync } from "node:fs"
+import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import { brotliCompressSync, constants } from "node:zlib"
 import type { Page } from "@playwright/test"
@@ -29,6 +29,14 @@ const PAGES = { "/": "index.html", "/map/": "map/index.html", "/dining/": "dinin
 const html = (file: string) =>
   readFileSync(join(DIST, file), "utf8")
 
+/** The built files that hold posthog-js' own code, told by the registry every file of the library reads, whatever they're named */
+const postHogs = () =>
+  readdirSync(join(DIST, "assets")).filter(file => file.endsWith(".js") && readFileSync(join(DIST, "assets", file), "utf8").includes("__PosthogExtensions__"))
+
+/** Whether a built file is PostHog's: one of those, or one that imports from them, as each file of the library imported by name does */
+const isPostHogs = (path: string) =>
+  postHogs().some(file => path.endsWith(`/${file}`) || new RegExp(`(?:from|import)\\s*["']\\./${file.replaceAll(".", "\\.")}["']`).test(html(path)))
+
 test.describe("the build", () => {
   test.beforeEach(({ browserName }) => {
     test.skip(browserName !== "chromium", "a check of the build, the same in every engine")
@@ -49,11 +57,11 @@ test.describe("the build", () => {
 
   for (const [path, file] of Object.entries(PAGES))
     test(`[SHELL-10] ${path}'s head prefetches nothing of PostHog's, which only a yes to usage stats needs`, () => {
-      test.fail()
       const prefetched = [...html(file).matchAll(/<link[^>]*rel="(?:prefetch|modulepreload)"[^>]*href="([^"]+)"/g)].map(([, href]) => href)
-      // What already holds: the head is there, with its own code preloaded
+      // What already holds: the head is there, with its own code preloaded, and the build has PostHog's to keep
       expect(html(file)).toContain("<head")
-      expect(prefetched.filter(href => /posthog/i.test(href))).toEqual([])
+      expect(postHogs().length).toBeGreaterThan(0)
+      expect(prefetched.filter(isPostHogs)).toEqual([])
     })
 })
 
@@ -112,7 +120,6 @@ test.describe("the map's start, at a phone's speed", () => {
 
   test("[LOAD-08] a warm map, at a quarter of the CPU, runs no task over 200 ms while it starts", async ({ page, fixture }) => {
     test.skip(!hasTiles, "the routes' corridors are laid out only once the map draws, which needs the build's tiles")
-    test.fail()
     await open(page, fixture.origin, "/map/")
     await expect(search(page).field).toBeVisible()
     await page.addInitScript(() => {
@@ -136,7 +143,6 @@ test.describe("the map's start, at a phone's speed", () => {
   })
 
   test("[LOAD-07] a cold map on Slow 4G at a quarter of the CPU is searchable within 3 s and drawn within 5 s @slow", async ({ page, fixture }) => {
-    test.fail()
     test.setTimeout(90_000)
     const cdp = await page.context().newCDPSession(page)
     await cdp.send("Network.enable")
@@ -148,6 +154,7 @@ test.describe("the map's start, at a phone's speed", () => {
     const searchable = Date.now() - start
     const drawn = hasTiles ? await page.waitForFunction(() => globalThis.__map?.loaded(), undefined, { timeout: 60_000 }).then(() => Date.now() - start) : undefined
     test.info().annotations.push({ type: "searchable, drawn", description: `${searchable} ms, ${drawn ?? "no tiles to draw"} ms` })
+    test.fail()
     expect(searchable).toBeLessThanOrEqual(3000)
     if (drawn !== undefined)
       expect(drawn).toBeLessThanOrEqual(5000)

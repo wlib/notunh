@@ -11,7 +11,7 @@ import { Gazetteer } from "../../places/gazetteer.mts"
 import { createPlaceSearch } from "../../places/search.mts"
 import { CHAPTERS, aliasesOf, isPlaced } from "../../places/chapters.mts"
 import { otherNames } from "../../social/aliases.mts"
-import { CAMPUS } from "../../places/durham.mts"
+import { CAMPUS, TOWNS } from "../../places/durham.mts"
 import { type LoadedStyle, loadStyle } from "../basemap/style.mts"
 import { TilesManifest } from "../basemap/tiles.mts"
 import { EventsData } from "../../social/event.mts"
@@ -37,10 +37,8 @@ const NO_FEED = (): Feed => withIndexes({ version: "", start: "", end: "", route
  * the map waits for before it draws at all
  */
 export const loadMapData = async () => {
-  const [feed, model, network, gazetteerData, tiles, style, places, events, rooms, coursesIndex, prereqsIndex, parking, menus, profiles] = await Promise.all([
+  const [feed, gazetteerData, tiles, style, places, events, rooms, coursesIndex, prereqsIndex, parking, menus, profiles] = await Promise.all([
     latest("gtfs", loadFeed, NO_FEED),
-    latest("model", ModelFormat, emptyModel),
-    latest("walk", WalkData, (): WalkData | undefined => undefined),
     // None of OpenStreetMap's places, but notunh's own it adds to them
     latest("gazetteer", Gazetteer, () => v.parse(Gazetteer, { made: { extract: "", generator: "" }, places: [] })),
     latest("tiles", TilesManifest, (): TilesManifest => ({})),
@@ -60,6 +58,13 @@ export const loadMapData = async () => {
     // Buildings' profiles, for their places' pages and search
     latest("profiles", Profiles, () => NO_PROFILES)
   ])
+  // The walking network and the model are the two largest files, and the map is usable without them, on straight
+  // walks and the timetable's own times, so they're marked to load after the rest (map/index.html.tsx) and aren't
+  // waited for. What's written from them waits (build.mts's `settled`)
+  const [model, network] = await Promise.all([
+    latest("model", ModelFormat, emptyModel),
+    latest("walk", WalkData, (): WalkData | undefined => undefined)
+  ])
   const graph = r(() => network.value && loadGraph(network.value))
   const gazetteer = r(() => gazetteerData.value.places)
   const buildings = r(() => places.value.buildings)
@@ -74,7 +79,8 @@ export const loadMapData = async () => {
     const all = [
       ...buildings.value.map(({ lat, lon, name }) => ({ lat, lon, name })),
       ...feed.value.stops.filter((_, i) => boardable.has(i)).map(({ lat, lon, name }) => ({ lat, lon, name })),
-      ...gazetteer.value.map(({ name, at: [lon, lat] }) => ({ lat, lon, name }))
+      ...gazetteer.value.map(({ name, at: [lon, lat] }) => ({ lat, lon, name })),
+      ...TOWNS
     ]
     return createPlaceSearch(all, CAMPUS, otherNames(all.map(({ name }) => name), [...NICKNAMES, ...searchNamesOf(profiles.value)]))
   })

@@ -283,3 +283,10 @@ export const glyphsFrom = (url: string, upstream: string | undefined) => {
     ? upstream.replace("{fontstack}", fontstack).replace("{range}", range)
     : url
 }
+
+/**
+ * A sprite's URL as Cloudflare serves it: the "@2x" maplibre adds to our sprite's name with its @ escaped, which is
+ * the path Cloudflare's static assets redirect the plain one to, at a round trip each for the JSON and the image (SRV-05)
+ */
+export const spriteFrom = (url: string, origin: string) =>
+  url.startsWith(origin + STYLE_ROOT) ? url.replace(/@2x(?=\.(?:json|png)$)/, "%402x") : url

@@ -184,6 +184,10 @@ export const shiftedEvents = (now: number, given: readonly Event[] = (events?.ev
 export const routeEvents = (target: Page | BrowserContext, now: number, given?: readonly Event[]) =>
   routeNamed(target, "events", shiftedEvents(now, given))
 
+/** The build's events as of now, every one, those with no place too, as the grids' rows are of them all */
+export const routeAllEvents = (page: Page) =>
+  routeEvents(page, Date.now(), events?.events)
+
 /** The build's first placed event that's no game, as of now, which the map's home lists once its events are of today */
 export const listedEvent = shiftedEvents(Date.now()).events.find(({ place, game }) => place && !game)
 

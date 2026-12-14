@@ -7,7 +7,7 @@
 // (src/social/event.mts); one whose time is to pick takes marks until its host sets a time, which asks those who marked
 // it "Going?" (src/social/marks.mts, src/social/ask.mts)
 
-import { type SQL, and, eq, gt, inArray, isNotNull, isNull, lt, notInArray, or, sql } from "drizzle-orm"
+import { type SQL, and, eq, gt, inArray, isNotNull, isNull, lt, lte, notInArray, or, sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/d1"
 import * as v from "valibot"
 import { type Pin, type Time, LINGER, LONG, MAX_SPOTS, MAX_TIMES, PINS_AHEAD, PIN_ID, SHORT, isOn, pinPath } from "../src/social/event.mts"
@@ -22,7 +22,7 @@ import { type Call, call, limit, parsed, refused } from "./procedure.mts"
 import { send } from "./mail.mts"
 import { Subscription, push } from "./push.mts"
 import { vapidOf } from "./reminders.mts"
-import { codes, devices, emails, going, links, marks, pins, reports, state } from "./schema.mts"
+import { codes, deletedPinCreations, devices, emails, going, links, marks, pins, reports, state } from "./schema.mts"
 import { type Credential, bearerFrom, credentialFrom } from "./session.mts"
 import { type Entries, type Entry, type Key, FEED, SentEntries, absorbedByVersion, joinedByVersion } from "../src/shared/sync.mts"
 import { type Format, readKept } from "../src/shared/format.mts"
@@ -57,6 +57,7 @@ export const REFUSALS = {
   "Full":                                                              409,
   "The time's set":                                                    409,
   "No such time":                                                      400,
+  "That time has ended":                                               409,
   "No such code, or it's expired":                                     404,
   "That code expired; show a new one":                                 404,
   "That's this device's own code; approve it on your other device":    409,
@@ -281,22 +282,28 @@ const makePin = async (made: v.InferInput<typeof NewPin>): Promise<Pin | Refusal
   const refusal = await refusalOf(db, who, times, pin.visibility, now)
   if (refusal)
     return refusal
-  const [{ n }] = await db.select({ n: sql<number>`count(*)` }).from(pins).where(and(eq(pins.person, who.person), gt(pins.created, now - DAY)))
-  // Refused, not too much at once (429), which a page takes for a failure to try again soon
-  if (n >= MAX_PINS_A_DAY)
+  // Made only within the day's limit, in the one statement that counts, so two made at once can't both take the last
+  // slot, and as whoever the device belongs to the moment it's written, as a link meanwhile moves its pins. Counted
+  // are the person's pins made in the last day, those since deleted or pruned too (PIN-27)
+  const { start, end } = spanOf(times)
+  const recent = now - DAY
+  const owner = sql`(select "person" from "devices" where "id" = ${who.device})`
+  await db.run(sql`insert into "pins" ("id", "person", "title", "description", "place", "where", "start", "end", "times", "spots", "visibility", "created")
+    select ${pin.id}, ${devices.person}, ${pin.title}, ${pin.description}, ${pin.place}, ${pin.where}, ${start}, ${end},
+      ${JSON.stringify(times.length > 1 ? times : [])}, ${spots ?? null}, ${pin.visibility}, ${now}
+    from ${devices} where ${devices.id} = ${who.device}
+    and (select count(*) from ${pins} where ${pins.person} = ${devices.person} and ${pins.created} > ${recent})
+      + (select count(*) from ${deletedPinCreations} where ${deletedPinCreations.person} = ${devices.person}
+        and ${deletedPinCreations.created} > ${recent}) < ${MAX_PINS_A_DAY}
+    on conflict do nothing`)
+  const [row] = await db.select({ person: pins.person, own: sql<number>`${pins.person} = ${owner}` }).from(pins).where(eq(pins.id, pin.id))
+  // Refused, not too much at once (429), which a page takes for a failure to try again soon. One made already,
+  // asked again as when its answer was lost, is there to read however full the day is
+  if (!row)
     throw refused(`At most ${MAX_PINS_A_DAY} events a day`, 403)
-  await db.insert(pins).values({
-    ...pin,
-    ...spanOf(times),
-    times:   times.length > 1 ? times : [],
-    spots:   spots ?? null,
-    person:  who.person,
-    created: now
-  }).onConflictDoNothing()
-  const [row] = await db.select({ person: pins.person }).from(pins).where(eq(pins.id, pin.id))
-  if (row.person !== who.person)
+  if (!row.own)
     throw refused("That id is another's", 409)
-  return (await readPin(db, pin.id, who))!
+  return await readPin(db, pin.id, { ...who, person: row.person }) ?? no("No such event")
 }
 
 const Days = v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(PINS_AHEAD))
@@ -446,8 +453,14 @@ const setTime = async (id: string, at: number): Promise<Pin | Refusal> => {
     return no("The time's set")
   if (time >= row.times.length)
     return no("No such time")
-  await db.update(pins).set({ ...row.times[time], chosen: time }).where(eq(pins.id, row.id))
-  const pin = (await readPin(db, row.id, who))!
+  // A time that's over is none to set: the event would be past as it's set, its marks asked "Going?" of nothing
+  const chosen = row.times[time]
+  if (chosen.end <= Date.now())
+    return no("That time has ended")
+  await db.update(pins).set({ ...chosen, chosen: time }).where(eq(pins.id, row.id))
+  const pin = await readPin(db, row.id, who)
+  if (!pin)
+    return no("No such event")
   await ask(c.env, db, pin)
   return pin
 }
@@ -499,10 +512,16 @@ const editPin = async (id: string, given: v.InferInput<typeof EditedPin>): Promi
   return (await readPin(db, row.id, who))!
 }
 
-/** Everything of a pin, dropped together */
-const dropPins = (db: Db, where: SQL) => {
+/**
+ * Everything of a pin, dropped together, each made within the last day kept as a count against its person's limit
+ * until that day is up (schema.mts's deleted_pin_creations)
+ */
+const dropPins = (db: Db, where: SQL, now: number) => {
   const ids = db.select({ id: pins.id }).from(pins).where(where)
   return [
+    db.insert(deletedPinCreations).select(db.select({
+      id: sql<number>`null`.as("id"), person: pins.person, created: pins.created
+    }).from(pins).where(and(where, gt(pins.created, now - DAY)))),
     db.delete(going).where(inArray(going.pin, ids)),
     db.delete(marks).where(inArray(marks.pin, ids)),
     db.delete(reports).where(inArray(reports.pin, ids)),
@@ -516,7 +535,7 @@ const deletePin = async (id: string): Promise<Refusal | undefined> => {
   const found = await onPin(c, id, true)
   if ("refused" in found)
     return found
-  await found.db.batch(dropPins(found.db, eq(pins.id, found.row.id)))
+  await found.db.batch(dropPins(found.db, eq(pins.id, found.row.id), Date.now()))
 }
 
 const report = async (id: string): Promise<{ hidden: boolean } | Refusal> => {
@@ -618,6 +637,7 @@ const joinedThings = async (db: Db, was: string, into: string) => {
 const join = (db: Db, was: string, into: string) => [
   db.update(devices).set({ person: into }).where(eq(devices.person, was)),
   db.update(pins).set({ person: into }).where(eq(pins.person, was)),
+  db.update(deletedPinCreations).set({ person: into }).where(eq(deletedPinCreations.person, was)),
   db.update(emails).set({ person: into }).where(eq(emails.person, was))
 ] as const
 
@@ -968,6 +988,11 @@ export const personOfFeed = async (db: D1Database, token: string) =>
 export const kept = async <T,>(db: D1Database, person: string, key: Key, by: Format<T>): Promise<T> =>
   readKept(by, (await drizzle(db).select({ value: state.value }).from(state).where(and(eq(state.person, person), eq(state.key, key))))[0]?.value)
 
-/** Drops pins long over, with everything of theirs, link codes expired, and emailed codes a day old, as the nightly prune */
+/** Drops pins long over, with everything of theirs, counts of pins dropped a day old, link codes expired, and emailed codes a day old, as the nightly prune */
 export const pruneSocial = (db: ReturnType<typeof drizzle>, now: number) =>
-  [...dropPins(db, lt(pins.end, now - LINGER)), db.delete(links).where(lt(links.expires, now)), db.delete(codes).where(lt(codes.sent, now - DAY))]
+  [
+    ...dropPins(db, lt(pins.end, now - LINGER), now),
+    db.delete(deletedPinCreations).where(lte(deletedPinCreations.created, now - DAY)),
+    db.delete(links).where(lt(links.expires, now)),
+    db.delete(codes).where(lt(codes.sent, now - DAY))
+  ]

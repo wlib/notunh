@@ -54,6 +54,8 @@ export const Reminder = v.object({
   end:     v.number(),
   /** Epoch seconds it was asked to get there by, if it was */
   by:      v.optional(v.number()),
+  /** Epoch seconds it was asked to leave at, no sooner, if it was, as a trip's `at` is (src/map/link.mts) */
+  at:      v.optional(v.number()),
   /** s before leaving to wake the phone */
   headsUp: v.number(),
   /**
@@ -156,10 +158,12 @@ export const bestOf = (options: Itinerary[], now: number, by: number | undefined
  * to leaving now when nothing makes it, or is too soon to be reminded of, as the card would never offer
  */
 export const replanned = (feed: Feed, reminder: Kept, options: Itinerary[], now: number): Reminder | undefined => {
-  const same = reminder.visit ? bestOf(options, now, reminder.by) : options.find(option => wayKey(option) === reminder.way) ?? options[0]
+  const { at } = reminder
+  const eligible = at === undefined ? options : options.filter(option => option.start >= at)
+  const same = reminder.visit ? bestOf(eligible, now, reminder.by) : eligible.find(option => wayKey(option) === reminder.way) ?? eligible[0]
   if (!same || (reminder.by !== undefined && same.end > reminder.by))
     return
-  const fresh = reminderOf(feed, same, reminder.id, now, { headsUp: reminder.headsUp, by: reminder.by, visit: reminder.visit })
+  const fresh = reminderOf(feed, same, reminder.id, now, { headsUp: reminder.headsUp, by: reminder.by, at: reminder.at, visit: reminder.visit })
   return isTooSoon(fresh, now) ? undefined : fresh
 }
 
@@ -180,7 +184,7 @@ export const unplanned = (id: string, from: Reminder["from"], { visit, to }: Tar
  * when the planner counts on catching the next, which is its departure less the slack its time needs, and of
  * what's left before `by`
  */
-export const reminderOf = (feed: Feed, itinerary: Itinerary, id: string, now: number, { headsUp = HEADS_UP, by, visit }: { headsUp?: number, by?: number, visit?: Visit } = {}): Reminder => {
+export const reminderOf = (feed: Feed, itinerary: Itinerary, id: string, now: number, { headsUp = HEADS_UP, by, at, visit }: { headsUp?: number, by?: number, at?: number, visit?: Visit } = {}): Reminder => {
   const placeOf = ({ lat, lon, name, isYou }: v.InferOutput<typeof Place> & { isYou?: boolean }): v.InferOutput<typeof Place> => ({ lat, lon, name, ...isYou && { isYou: true as const } })
   const legs = itinerary.legs.map((leg): Leg => {
     if (leg.kind === "walk")
@@ -223,6 +227,7 @@ export const reminderOf = (feed: Feed, itinerary: Itinerary, id: string, now: nu
     start:   itinerary.start,
     end:     itinerary.end,
     ...by !== undefined && { by },
+    ...at !== undefined && { at },
     headsUp,
     ...slacks.length && { margin: Math.min(...slacks) },
     ...visit && { visit }

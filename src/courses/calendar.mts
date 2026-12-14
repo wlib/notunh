@@ -134,6 +134,9 @@ export const fromLive25 = (json: unknown, fetched: number): Calendar => {
   const calendar = emptyCalendar()
   calendar.fetched = fetched
   const seen = new Set<string>()
+  // Each term's finals as their two ends are read, a window only once both are: the end may fall past what was read
+  // of the calendar, and the day they begin alone would pass for all of them (CRS-18)
+  const finals: Record<string, { begin?: Day, end?: Day }> = {}
   for (const { title: html, startDateTime, allDay, canceled, categoryCalendar = "" } of v.parse(usable(Live25Event), json)) {
     const title = plain(html, 200)
     const day = startDateTime.slice(0, 10)
@@ -157,21 +160,25 @@ export const fromLive25 = (json: unknown, fetched: number): Calendar => {
     const [, season, year, rest] = title.match(/^(Fall|Spring|J-Term|Summer) (\d{4}) (.*)$/) ?? []
     if (!season)
       continue
-    const dates = calendar.terms[termCode(season as Season, +year)] ??= { name: `${season} ${year}`, reading: [] }
+    const code = termCode(season as Season, +year)
+    const dates = calendar.terms[code] ??= { name: `${season} ${year}`, reading: [] }
     if (/^Classes Begin$/.test(rest))
       dates.start = day
     else if (/^(Classes End|Last Day of Classes)$/.test(rest))
       dates.end = day
     else if (/Final Exams? begin/i.test(rest))
-      dates.finals = [day, dates.finals?.[1] ?? day]
+      (finals[code] ??= {}).begin = day
     else if (/Final Exams? End/i.test(rest))
-      dates.finals = [dates.finals?.[0] ?? day, day]
+      (finals[code] ??= {}).end = day
     // "Spring 2027 registration begins for all Graduate students at 8am", the first of several, whoever it's for
     else if (/^registration begins\b/i.test(rest) && !(dates.opens && dates.opens < day))
       dates.opens = day
     if (/Reading Day/.test(rest))
       dates.reading.push(day)
   }
+  for (const [code, { begin, end }] of Object.entries(finals))
+    if (begin && end && begin <= end)
+      calendar.terms[code].finals = [begin, end]
   const sorted = (days: string[]) => [...new Set(days)].sort()
   for (const dates of Object.values(calendar.terms))
     dates.reading = sorted(dates.reading)

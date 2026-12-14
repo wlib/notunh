@@ -12,7 +12,7 @@ import { test, fc } from "@fast-check/vitest"
 import { flush } from "bruh/reactive"
 import * as v from "valibot"
 import type { Device as Things, Entries } from "bruh/merge"
-import { type Key, SYNCED, absorbedByVersion } from "../../src/shared/sync.mts"
+import { type Key, MAX_BYTES, SYNCED, SentEntries, absorbedByVersion } from "../../src/shared/sync.mts"
 import { type Format, format, read, readKept, versionOf } from "../../src/shared/format.mts"
 import { PREFS } from "../../src/shell/sync.mts"
 import { CACHE } from "../../src/reminders/browser/store.mts"
@@ -52,6 +52,8 @@ const openWorker = () => {
     await Promise.resolve()
     if (worker.isDown)
       throw new TypeError("Failed to fetch")
+    if (!v.is(SentEntries, sent))
+      return new Response(null, { status: 400 })
     const secret = new Headers(init.headers).get("authorization")
     asked.push({ device: secret?.match(/^Bearer ([\w-]+)\./)?.[1] ?? "", secret, sent })
     worker.kept = absorbedByVersion(worker.kept, sent, worker.now, at)
@@ -115,6 +117,48 @@ const openBrowser = async (worker: ReturnType<typeof openWorker>, { skew = 0, sa
 }
 
 const key = fc.constantFrom(...SYNCED.slice(0, 3))
+
+test("a large merged list still syncs in bounded requests, even if the first reply is lost", async () => {
+  const worker = openWorker()
+  const phone = await openBrowser(worker, { isKnown: true })
+  const laptop = await openBrowser(worker, { isKnown: true })
+  const key = "map-goals"
+  const trips = (side: string) => Array.from({ length: 55 }, (_, i) => ({
+    lat: 43.13, lon: -70.93, by: "12:00", name: side + " Department classroom " + i
+  }))
+  const north = trips("North")
+  const south = trips("South")
+  await phone.write(key, north)
+  await laptop.write(key, south)
+  phone.enter()
+  await phone.sync()
+  laptop.enter()
+  await laptop.sync()
+  const merged = laptop.stored(key) as typeof north
+  expect(merged).toHaveLength(110)
+  const remaining = merged.slice(0, -1)
+  expect(JSON.stringify(remaining).length).toBeGreaterThan(MAX_BYTES)
+  await laptop.write(key, remaining)
+  await laptop.write("parking-permit", "commuter")
+  worker.answered = () => {
+    worker.answered = undefined
+    throw new TypeError("Lost the reply")
+  }
+  await laptop.sync()
+  expect(laptop.unsent()).toContain(key)
+  const before = worker.asked.length
+  await laptop.sync()
+  const batches = worker.asked.slice(before)
+  expect(batches.length).toBeGreaterThan(1)
+  expect(batches.every(({ sent }) => v.is(SentEntries, sent))).toBe(true)
+  expect(worker.kept[key].value).toEqual(remaining)
+  expect(worker.kept["parking-permit"].value).toBe("commuter")
+  expect(laptop.unsent()).toEqual([])
+  phone.enter()
+  await phone.sync()
+  expect(phone.stored(key)).toEqual(remaining)
+})
+
 const op = fc.oneof(
   fc.record({ kind: fc.constant("write" as const), browser: fc.nat(2), key, value: fc.integer(), tick: fc.nat(5) }),
   fc.record({ kind: fc.constant("sync" as const), browser: fc.nat(2), isDown: fc.boolean(), during: fc.option(fc.record({ key, value: fc.integer() }), { nil: undefined }), tick: fc.nat(5) })

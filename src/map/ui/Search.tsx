@@ -15,6 +15,7 @@ import { type Read, own, r, watch } from "bruh/reactive"
 import { type Place, createNameSearch, isNamedBy } from "../../places/search.mts"
 import { CHAPTERS, aliasesOf, isPlaced } from "../../places/chapters.mts"
 import * as photon from "../../places/photon.mts"
+import { distance } from "../../geo/projection.mts"
 import { Icon } from "../../shell/ui.tsx"
 import { state } from "../state/map.mts"
 import { capture } from "../../shell/usage.tsx"
@@ -22,7 +23,7 @@ import { remembered } from "../../shell/state.mts"
 import { CourseResults, Group } from "./Courses.tsx"
 import { ParkingResults, parkingFound } from "./Parking.tsx"
 import { DiningResults, meansFood } from "./Campus.tsx"
-import { ChapterKind, DayName, EventResults, Row, eventsFound, placeNamed } from "./Pages.tsx"
+import { ChapterKind, DayName, EventResults, Row, eventsFound, placeOrTown } from "./Pages.tsx"
 import { ProgramResults, programsFound } from "./Program.tsx"
 import { PhoneResults } from "./Phones.tsx"
 import { SeriesResults, seriesFound } from "./Explore.tsx"
@@ -42,13 +43,12 @@ type Field = "search" | "from" | "to"
 export const editing = r<Field>()
 const query = r("")
 /**
- * The places the map knows for what's typed, those Photon names among them, and Photon's others further off, which list
- * after everything local
+ * What's found for what's typed, as one value, so it changes at once: the places the map knows, those Photon names
+ * among them, Photon's others further off, which list after everything local, and whether Photon was asked and
+ * couldn't answer, failing or taking too long
  */
-const suggestions = r<Place[]>([])
-const elsewhere = r<Place[]>([])
-/** Whether Photon was asked for what's typed and couldn't answer, failing or taking too long */
-const isUnanswered = r(false)
+type Results = { local: Place[], remote: Place[], failed?: true }
+const results = r<Results>({ local: [], remote: [] })
 /** The option the arrow keys moved to, by its index among the options, where 0 is "Your location" in the planner's fields */
 const moved = r<number>()
 
@@ -57,6 +57,7 @@ const FEW      = 3
 const FREQUENT = 5     // places chosen often, suggested before anything's typed
 const KEPT     = 50    // places remembered as chosen, the most often chosen kept
 const PATIENCE = 8_000 // ms Photon has to answer before it's said it couldn't
+const SAME     = 150   // m apart a place of Photon's and one of the map's by its name may be and still be the one place
 
 type Chosen = Place & { uses: number }
 
@@ -99,7 +100,7 @@ const options = r((): (Place | undefined)[] => {
   // Derived rather than suggested, as the list shows the same moment the field is focused, and follows the places
   // chosen as one more is
   const places = query.value.trim()
-    ? [...suggestions.value, ...elsewhere.value]
+    ? [...results.value.local, ...results.value.remote]
     : chosen.value.slice(0, FREQUENT).map(({ lat, lon, name }) => ({ lat, lon, name }))
   return [...offersYou() ? [undefined] : [], ...places.filter(option => !(other && isSamePlace(option, other)))]
 })
@@ -111,8 +112,32 @@ const options = r((): (Place | undefined)[] => {
  */
 const active = r(() => moved.value ?? (
   editing.value !== "search" ? query.value.trim() && offersYou() ? 1 : 0 :
-  leader.value === "places" && suggestions.value.length > 0 ? 0 : -1
+  leader.value === "places" && results.value.local.length > 0 ? 0 : -1
 ))
+
+/** A place of the map's as the one found, where it's that near it: a name alone may be a namesake's in another town */
+const nearby = (place: Place, named: Place | undefined) =>
+  named && distance(named, place) <= SAME ? named : undefined
+
+/**
+ * The places found here with Photon's: Photon names the town after the place, as "Stoke Hall, Durham", and one the
+ * map knows there is the map's own, which opens its page, listed once with the rest it knows; the others are further off
+ */
+const combined = (local: Place[], found: Place[]): Results => {
+  const places = [...local]
+  const remote: Place[] = []
+  for (const place of found) {
+    const name = place.name.split(", ")[0]
+    const named = nearby(place, placeOrTown(name))
+    if (places.some(other => other.name === (named?.name ?? name) && nearby(place, other)))
+      continue
+    if (named)
+      places.push({ lat: named.lat, lon: named.lon, name: named.name })
+    else
+      remote.push(place)
+  }
+  return { local: places, remote }
+}
 
 /** Suggestions for what's typed: the places the map knows, and Photon's, once it's had a moment to type more */
 const suggest = () => {
@@ -128,9 +153,7 @@ const suggest = () => {
     near: other && !other.isYou ? other : fix,
     uses: place => chosen.peek().find(({ name }) => name === place.name)?.uses ?? 0
   })
-  suggestions.value = local
-  elsewhere.value = []
-  isUnanswered.value = false
+  results.value = { local, remote: [] }
   moved.value = undefined
   // Only Photon knows addresses
   const isAddress = /\d/.test(text)
@@ -138,29 +161,14 @@ const suggest = () => {
     return
 
   const controller = new AbortController()
-  let isGone = false
-  const timer = setTimeout(() => {
-    const slow = setTimeout(() => controller.abort(), PATIENCE)
-    photon.search(text, controller.signal)
-      .then(found => {
-        // Photon names the town after the place, as "Stoke Hall, Durham": one the map knows is the map's own, which
-        // opens its page, listed with the rest it knows
-        const ownOf = (place: Place) => placeNamed(place.name.split(", ")[0])
-        const own = new Map(found.flatMap(place => {
-          const named = ownOf(place)
-          return named ? [[named.name, { lat: named.lat, lon: named.lon, name: named.name }] as const] : []
-        }))
-        suggestions.value = [...local, ...[...own.values()].filter(place => !local.some(other => other.name === place.name))]
-        elsewhere.value = found.filter(place => !ownOf(place) && !local.some(other => other.name === place.name.split(", ")[0]))
-      })
-      .catch(() => {
-        if (!isGone)
-          isUnanswered.value = true
-      })
-      .finally(() => clearTimeout(slow))
+  const { signal } = controller
+  const timer = setTimeout(async () => {
+    const request = AbortSignal.any([signal, AbortSignal.timeout(PATIENCE)])
+    const found = await photon.search(text, request).catch(() => undefined)
+    if (!signal.aborted)
+      results.value = found ? combined(local, found) : { local, remote: [], failed: true }
   }, 300)
   return () => {
-    isGone = true
     clearTimeout(timer)
     controller.abort()
   }
@@ -175,14 +183,13 @@ const stopOf = (place: Place) =>
  * else, like an address, as directions there, leaving now
  */
 const openFound = (place: Place) => {
-  const stop = !placeNamed(place.name) && stopOf(place)
-  if (placeNamed(place.name))
-    state.go({ kind: "place", name: place.name })
+  const named = nearby(place, placeOrTown(place.name))
+  const stop = !named && stopOf(place)
+  if (named)
+    state.go({ kind: "place", name: named.name })
   else if (stop)
     state.go({ kind: "stop", id: stop.id })
   else {
-    state.fromYou()
-    state.leaveNow()
     void state.directTo(place)
     state.go({ kind: "directions" })
   }
@@ -356,11 +363,11 @@ const PlaceInput = ({ field, label, placeholder }: { field: Field, label?: strin
           onclick={() => {
             if (place) {
               place.value = undefined
-              // A start cleared is no longer you, and a time to be there by goes with where, so it's cleared along
+              // A start cleared is no longer you, and the trip time goes with the destination, so it's cleared along
               if (field === "from")
                 state.isFromYou.value = false
               else
-                state.by.value = undefined
+                state.leaveNow()
             }
             show(query.value = "")
             input.focus()
@@ -447,8 +454,8 @@ const rankOf = (text: string, names: readonly string[], isAsked = false) =>
 
 /** Where the places rank among the groups: first for one named just so, after the groups asked for for one it starts, and else after any a row of starts */
 const placesRank = (text: string) =>
-  suggestions.value.some(({ name }) => isNamedBy(name, text, true)) ? 0 :
-  suggestions.value.some(({ name }) => isNamedBy(name, text))       ? 2.5 :
+  results.value.local.some(({ name }) => isNamedBy(name, text, true)) ? 0 :
+  results.value.local.some(({ name }) => isNamedBy(name, text))       ? 2.5 :
                                                                       4
 
 type ResultGroup = {
@@ -536,7 +543,7 @@ const leader = r(() => {
  */
 export const Suggestions = () => {
   const field = editing.peek()!
-  const isFar = (option: Place | undefined) => option !== undefined && elsewhere.value.includes(option)
+  const isFar = (option: Place | undefined) => option !== undefined && results.value.remote.includes(option)
   const places =
     <ul class="suggestions" id="place-options" role="listbox">
       {() => options.value.map((option, i) => !isFar(option) && <Option option={option} i={i} />)}
@@ -560,12 +567,12 @@ export const Suggestions = () => {
           ...groups.filter(group => group !== lead).map(({ View }) => <View query={query} />)
         ]
       }}
-      {() => elsewhere.value.length > 0 &&
+      {() => results.value.remote.length > 0 &&
         <ul class="suggestions" role="listbox" aria-label="Further off">
           {options.value.map((option, i) => isFar(option) && <Option option={option} i={i} />)}
         </ul>
       }
-      {() => isUnanswered.value && <p class="notice" role="status">Addresses couldn't be looked up just now</p>}
+      {() => results.value.failed && <p class="notice" role="status">Addresses couldn't be looked up just now</p>}
       {() => isEmpty.value && query.value.trim().length >= 2 && <p class="notice muted" role="status">Nothing found for “{query.value.trim()}”</p>}
     </div>
   const drawn = new MutationObserver(() => isEmpty.value = !found.querySelector("li"))

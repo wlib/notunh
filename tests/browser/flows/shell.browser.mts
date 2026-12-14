@@ -70,7 +70,6 @@ test.describe("for a reader whose English keeps a 24-hour clock", () => {
 })
 
 test("[SHELL-07] a phone whose clock is ten minutes slow is told so, as every departure it shows is off by as much", async ({ page, context, fixture }) => {
-  test.fail()
   await skewClock(context, -10 * MINUTE)
   await open(page, fixture.origin)
   // What already holds: the page opens and reads the phone's own clock, which the site's server's answers disagree with

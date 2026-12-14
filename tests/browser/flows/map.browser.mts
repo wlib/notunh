@@ -48,12 +48,10 @@ test.describe("on a phone", () => {
     test(`[MAP-02] a tap on ${what} on the map opens its page, not a pin named for something else`, async ({ page, fixture }) => {
       test.skip(!hasTiles, "the build has no map tiles, so its map never loads")
       test.skip(!found?.at, `the build has no such thing as ${what}`)
-      // Its own page frames it close; back on the home, it's still where it was
-      await open(page, fixture.origin, found!.path)
+      // The home, drawn close on where it is, as Back from its own page no longer leaves the camera there (CAM-09)
+      await open(page, fixture.origin)
       await mapReady(page)
-      await expect(thing(page).heading).toContainText(found!.name)
-      await sheet(page).back.click()
-      await expect(page).toHaveURL(`${fixture.origin}/map/`)
+      await page.evaluate(([lon, lat]) => globalThis.__map!.jumpTo({ zoom: 17, center: [lon, lat] }), found!.at!)
       await settled(page)
       await page.mouse.click(...(await measure(page, found!.at!)).at!)
       await expect(page).toHaveURL(fixture.origin + found!.path)
@@ -288,7 +286,6 @@ test.describe("on a phone", () => {
   })
 
   test("[MAP-13] a town has a page, with Directions and Share", async ({ page, fixture }) => {
-    test.fail()
     // A town the buses go to, which no place of the map's is named for
     const town = ["Dover", "Newmarket", "Portsmouth"].find(town => !places.some(({ name }) => name === town))
     test.skip(!town, "the map has a place by each town's name already")

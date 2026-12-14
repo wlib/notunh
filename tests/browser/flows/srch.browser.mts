@@ -9,7 +9,7 @@ import { open } from "../fixture.mts"
 import { CHAPTERS, isPlaced } from "../../../src/places/chapters.mts"
 import { search, sheet, thing } from "../support/app.mts"
 import { expect, phone, test } from "../support/contexts.mts"
-import { routeEvents, things } from "../support/data.mts"
+import { routeAllEvents, things } from "../support/data.mts"
 import { PLACES, featureOf, found, routePhoton, type } from "./srch.support.mts"
 
 test.use({ ...phone, serviceWorkers: "block" })
@@ -27,7 +27,7 @@ const mistyped = (text: string) => {
 }
 
 test.beforeEach(async ({ page, fixture }) => {
-  await routeEvents(page, Date.now())
+  await routeAllEvents(page)
   await open(page, fixture.origin)
 })
 
@@ -230,6 +230,18 @@ test("[SRCH-05] a building of the map's that Photon names opens its own page, no
   await search(page).enter()
   await expect(page).toHaveURL(fixture.origin + place.odd!.path, { timeout: 3000 })
 })
+
+for (const city of ["Dover", ""])
+  test(`Photon keeps a distant namesake as a destination ${city ? "with a city" : "without a city"}`, async ({ page, fixture }) => {
+    test.skip(!place.odd, "the build has no building")
+    const name = place.odd!.name
+    await routePhoton(page, [featureOf(name, city, [-70.9, 43.2])])
+    await type(page, "123 Example Boulevard Dover")
+    const { further } = found(page)
+    await expect(further).toHaveText([city ? `${name}, ${city}` : name])
+    await further.click()
+    await expect(page).toHaveURL(fixture.origin + "/map/directions")
+  })
 
 //#endregion
 

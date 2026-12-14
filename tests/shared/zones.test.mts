@@ -121,7 +121,7 @@ const springs = fc.integer({ min: 2026, max: 2035 }).map(year => {
   return `${year}-03-${String(1 + (7 - first) % 7 + 7).padStart(2, "0")}`
 })
 
-test.fails("[SHELL-08] a link at a time the clocks skip is the same moment by the clock after them, an hour on, never an hour before", () =>
+test("[SHELL-08] a link at a time the clocks skip is the same moment by the clock after them, an hour on, never an hour before", () =>
   fc.assert(fc.property(springs, fc.integer({ min: 0, max: 59 }), (day, minutes) => {
     const mm = String(minutes).padStart(2, "0")
     // What already holds: the day is the one the clocks change on, and the hours either side read back as written

@@ -25,8 +25,8 @@ const meeting = (club: string, days = 0): Event =>
 /** An appointment's id on a Campus Rec program's calendar, which a weekly class's sessions are told by */
 const CLASS = "e2a93f69-836e-4930-b52b-dbcff8152609"
 
-const rec = (title: string, program: string, days = 0): Event =>
-  ({ id: `rec:${program}-${days}`, title, start: at(days), end: at(days) + HOUR, where: "Studio 2", place: "Hamel Rec Center", source: "rec", url: `https://crec.unh.edu/Program/GetProgramDetails?courseId=${program}&semesterId=x` })
+const rec = (title: string, program: string, days = 0, programName?: string): Event =>
+  ({ id: `rec:${program}-${days}`, title, start: at(days), end: at(days) + HOUR, where: "Studio 2", place: "Hamel Rec Center", source: "rec", url: `https://crec.unh.edu/Program/GetProgramDetails?courseId=${program}&semesterId=x`, ...programName && { programName } })
 
 const practice = (club: number, days = 0): Event =>
   ({ id: `dserec:${club}${days}`, title: "Tennis: Practice", start: at(days), end: at(days) + 2 * HOUR, where: "", source: "dserec", url: `https://unh.dserec.com/online/clubsports/club/${club}/events` })
@@ -214,13 +214,13 @@ test("a fair on two days of one week isn't an activity, as only a series by its 
   expect(directory([fair(0), fair(1), fair(7)], [], at(-1))).toEqual([])
 })
 
-test.fails("[HOME-15] a Campus Rec program whose sessions have different titles isn't named after its first session alone", () =>
+test("[HOME-15] a Campus Rec program whose sessions have different titles isn't named after its first session alone", () =>
   fc.assert(fc.property(fc.boolean(), isFirst => {
-    const sessions = [rec("Lonesome Lake Snowshoe", "trips", 2), rec("Cross Country Skiing", "trips", 9)]
+    const sessions = [rec("Lonesome Lake Snowshoe", "trips", 2, "Outdoor Adventures"), rec("Cross Country Skiing", "trips", 9, "Outdoor Adventures")]
     const [listing] = directory(isFirst ? sessions : sessions.toReversed(), [], at(-1))
     expect(listing.key).toBe("rec:trips")
     expect(listing.sessions).toHaveLength(2)
-    expect(["Lonesome Lake Snowshoe", "Cross Country Skiing"]).not.toContain(listing.name)
+    expect(listing.name).toBe("Outdoor Adventures")
   }))
 )
 

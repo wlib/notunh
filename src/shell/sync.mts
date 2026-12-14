@@ -23,7 +23,7 @@ import { type Store, inCache, kept } from "bruh/kept"
 import { withOptions } from "bruh/rpc"
 import { type Device as Things, merging } from "bruh/merge"
 import { replica } from "bruh/replica"
-import { type Entries, type Key, SYNCED, absorbedByVersion, isSynced, takenByVersion, written } from "../shared/sync.mts"
+import { type Entries, type Key, SYNCED, absorbedByVersion, batchesOf, isSynced, takenByVersion, written } from "../shared/sync.mts"
 import { type Format, format, read, readKept, versionOf } from "../shared/format.mts"
 import { randomBase64Url } from "../shared/base64url.mts"
 import { CACHE, device, deviceKept, recovered } from "../reminders/browser/store.mts"
@@ -136,10 +136,15 @@ export const prefs = replica({ ...merging, taken: (things: Things, answer: Entri
   kept:    things,
   wait:    SETTLE_MS,
   timeout: EXCHANGE_MS,
-  send:    async (sent, signal) =>
-    await (Object.keys(sent).length ? device() : deviceKept().then(kept => kept ?? recovered()))
-      ? withOptions(api, { signal }).state(sent, Date.now())
-      : {}
+  send:    async (sent, signal) => {
+    if (!await (Object.keys(sent).length ? device() : deviceKept().then(kept => kept ?? recovered())))
+      return {}
+    // A list too long for one request goes in parts, one after another, and the last answer says all that's kept
+    let answer: Entries = {}
+    for (const batch of batchesOf(sent))
+      answer = await withOptions(api, { signal }).state(batch, Date.now())
+    return answer
+  }
 })
 
 /** Exchanges with the Worker now, resolving once it's done, whether or not it could */

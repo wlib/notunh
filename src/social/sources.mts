@@ -344,6 +344,12 @@ export const fromDserec = (json: unknown, match: Matcher): Event[] => {
       continue
     const { start, end, single } = sessionOf(event.calculated_start, event.calculated_end)
     const where = plain(event.field ?? "")
+    // A game whose name says where it is, "Game at UMass Amherst", is there whatever DSE Rec's location says
+    // (HOME-14): kept only where that's a place of the map's, which it's then at. A time isn't a where, as "Game at 7pm"
+    const said = plain(event.name).match(/\b(?:game|match|tournament)\s+at\s+(\D.*)$/i)?.[1]
+    const named = said === undefined ? undefined : match(said)
+    if (said !== undefined && !named)
+      continue
     const key = `${event.club_id} ${start} ${end}`
     if (kept.has(key) && (kept.get(key)!.single || !single))
       continue
@@ -352,7 +358,7 @@ export const fromDserec = (json: unknown, match: Matcher): Event[] => {
       title:  titleOf(event),
       start,
       end,
-      place:  match(where),
+      place:  named ?? match(where),
       where,
       source: "dserec",
       url:    `https://unh.dserec.com/online/clubsports/club/${event.club_id}/events`
@@ -454,6 +460,7 @@ const recEvents = (sessions: Session[], program: Program, match: Matcher): Event
       where:  (room !== place ? room : "") || (place ? "" : plain(meets) || program.name),
       source: "rec",
       url:    programUrl(program.id),
+      ...program.name && { programName: plain(program.name) },
       left,
       ...closes !== undefined && { closes }
     }]

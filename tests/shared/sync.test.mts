@@ -346,4 +346,46 @@ test("no item is kept marked later than the Worker's clock, so a device's clock 
   expect(absorbedByVersion(kept, toSend(later), 2001)["dining-diets"].value).toEqual([])
 })
 
+test("retrying a fast device's write after a lost reply cannot revive an item someone else removed", () => {
+  const key = "courses-saved"
+  const phone = written({ by: "phone", entries: {}, unsent: [] }, key, ["MATH 425"], 10_000)
+  const sent = toSend(phone)
+  const added = absorbedByVersion({}, sent, 1000, 10_000)
+  const laptop = written({ by: "laptop", entries: added, unsent: [] }, key, [], 1100)
+  const removed = absorbedByVersion(added, toSend(laptop), 1200, 1100)
+
+  // Sent again, the phone's clock measured as far ahead as before, a little off that, or not said at all
+  expect(absorbedByVersion(removed, sent, 1300, 10_300)).toEqual(removed)
+  expect(absorbedByVersion(removed, sent, 1400, 10_050)).toEqual(removed)
+  expect(absorbedByVersion(removed, sent, 1500)).toEqual(removed)
+  const savedAgain = written(takenByVersion(phone, sent, removed), key, ["MATH 425"], 10_600)
+  expect(absorbedByVersion(removed, toSend(savedAgain), 1600, 10_600)[key].value).toEqual(["MATH 425"])
+})
+
+test.prop([
+  fc.boolean(),
+  fc.integer({ min: 1, max: 3_600_000 }),
+  fc.integer({ min: 1, max: 60_000 }),
+  fc.array(fc.record({ wait: fc.integer({ min: 1, max: 60_000 }), lag: fc.integer({ min: 0, max: 60_000 }), isClockSaid: fc.boolean() }), { minLength: 1, maxLength: 4 })
+])(
+  "a fast device's write of a list, by this code or a page of before's, sent again however its clock is measured then, never brings back an item another device took away since",
+  (isMarked, ahead, gap, retries) => {
+    const key = "courses-saved"
+    const start = 1_000_000
+    const phone = (isMarked ? written : writtenWhole)({ by: "phone", entries: {}, unsent: [] }, key, ["MATH 425", "CS 520"], start + ahead)
+    const sent = toSend(phone)
+    const added = absorbedByVersion({}, sent, start, start + ahead)
+    const laptop = written({ by: "laptop", entries: structuredClone(added), unsent: [] }, key, ["CS 520"], start + gap)
+    const removed = absorbedByVersion(added, toSend(laptop), start + gap, start + gap)
+    expect(removed[key].value).toEqual(["CS 520"])
+    let [kept, now] = [removed, start + gap]
+    for (const { wait, lag, isClockSaid } of retries) {
+      now += wait
+      // The phone's clock as it asked, `lag` before the Worker took the request, or not said at all, as a page of before's wasn't
+      kept = absorbedByVersion(kept, sent, now, isClockSaid ? now + ahead - lag : undefined)
+      expect(kept[key].value).toEqual(["CS 520"])
+    }
+  }
+)
+
 //#endregion

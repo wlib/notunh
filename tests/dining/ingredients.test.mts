@@ -1,6 +1,6 @@
 import { test, expect } from "vitest"
 import fc from "fast-check"
-import { flattenIngredients, formatIngredients, parseIngredients, type Ingredient } from "../../src/dining/ingredients.mts"
+import { flattenIngredients, formatIngredients, mayContainIn, parseIngredients, type Ingredient } from "../../src/dining/ingredients.mts"
 
 // Words from real labels, none of which start a "Contains … of" clause
 const word = fc.constantFrom("Wheat", "Flour", "Niacin", "salt", "Soybean", "Oil", "2%", "Vitamin", "B1", "O'Brien", "Half-and-Half", "&")
@@ -50,6 +50,11 @@ test("real label shapes", () => {
   expect(parseIngredients("Yogurt (milk, cultures (L. bulgaricus, S. thermophilus")).toEqual([
     ["Yogurt", ["milk", ["cultures", ["L. bulgaricus", "S. thermophilus"]]]]
   ])
+})
+
+test("a precautionary warning does not downgrade a confirmed ingredient", () => {
+  const ingredients = parseIngredients("Flour (Wheat), Oats (May contain Wheat, Soy)")
+  expect(mayContainIn(ingredients)).toEqual(new Set(["Soy"]))
 })
 
 /** Whether a name in a tree, or anything it's listed under, says "may contain" */

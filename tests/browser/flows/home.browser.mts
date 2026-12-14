@@ -235,7 +235,6 @@ test("[HOME-13] a club whose practice is tonight says when, not that no meeting'
 })
 
 test("[HOME-16] Full term lists the home games its row promises", async ({ page, fixture }) => {
-  test.fail()
   const now = noonToday()
   const game = aGame("ahead", "Field Hockey", "Testville", atClock(dayAfter(10), "19:00"))
   await page.clock.setFixedTime(now)

@@ -95,11 +95,12 @@ export type Corridors = {
 export const measureCorridors = (strands: Strand[]): Corridors => {
   const resampled = strands.map(strand => resample(strand.coordinates))
   const { toMeters } = frame(resampled.flat()[0] ?? [0, 0])
-  const segments = resampled.flatMap((points, strand) =>
+  const byStrand = resampled.map((points, strand) =>
     points.slice(1).map((point, index): Segment =>
       ({ strand, index, a: toMeters(points[index]), b: toMeters(point), bearing: bearing(points[index], point) })
     )
   )
+  const segments = byStrand.flat()
 
   // Segments indexed by their boxes, so only nearby ones get compared. The index exists whenever a segment does
   const index = indexBoxes(segments.map(({ a, b }) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])]))
@@ -124,7 +125,7 @@ export const measureCorridors = (strands: Strand[]): Corridors => {
   return strands.map((strand, i) => ({
     strand,
     points: resampled[i],
-    segments: segments.filter(segment => segment.strand === i).map(alongside)
+    segments: byStrand[i].map(alongside)
   }))
 }
 
@@ -135,22 +136,32 @@ const taper = (points: Coordinates[], slots: number[]) => {
     along.push(along[i - 1] + segmentMeters(points[i - 1], points[i]))
   // A change between two segments is centered on the point they share
   const changes = slots.flatMap((slot, i) => i && slot !== slots[i - 1] ? [{ at: along[i], by: slot - slots[i - 1] }] : [])
-  const slotAt = (meters: number) =>
-    changes.reduce((slot, { at, by }) => {
-      const t = Math.min(1, Math.max(0, (meters - at) / TAPER + 0.5))
-      return slot + by * t * t * (3 - 2 * t)
-    }, slots[0] ?? 0)
+  let nextChange = 0
+  let settled = slots[0] ?? 0
+  const slotAt = (meters: number) => {
+    while (nextChange < changes.length && changes[nextChange].at + TAPER / 2 <= meters)
+      settled += changes[nextChange++].by
+    let slot = settled
+    for (let i = nextChange; i < changes.length && changes[i].at - TAPER / 2 < meters; i++) {
+      const { at, by } = changes[i]
+      const t = (meters - at) / TAPER + 0.5
+      slot += by * t * t * (3 - 2 * t)
+    }
+    return slot
+  }
 
   const tapered: Pick<LaneSlots, "points" | "slots"> = { points: [], slots: [] }
   points.forEach((point, i) => {
     const [from, to] = [along[i], along[i + 1]]
-    const isSliding = to !== undefined && changes.some(({ at }) => from < at + TAPER / 2 && to > at - TAPER / 2)
+    const initial = slotAt(from)
+    const change = changes[nextChange]
+    const isSliding = to !== undefined && change && to > change.at - TAPER / 2
     const steps = isSliding ? Math.ceil((to - from) / FINE) : 1
     for (let step = 0; step < steps; step++) {
       const t = step / steps
       const next = points[i + 1] ?? point
       tapered.points.push([point[0] + (next[0] - point[0]) * t, point[1] + (next[1] - point[1]) * t])
-      tapered.slots.push(slotAt(from + ((to ?? from) - from) * t))
+      tapered.slots.push(step === 0 ? initial : slotAt(from + ((to ?? from) - from) * t))
     }
   })
   return tapered

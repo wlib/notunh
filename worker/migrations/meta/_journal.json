@@ -85,6 +85,13 @@
       "when": 1796778016439,
       "tag": "0011_state_items",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1796945815453,
+      "tag": "0012_deleted_pin_creations",
+      "breakpoints": true
     }
   ]
 }

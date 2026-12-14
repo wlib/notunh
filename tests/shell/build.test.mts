@@ -340,6 +340,28 @@ test("a page starts with a fallback when its data can't load the first time, if 
   expect(model.peek()).toBe("learned")
 })
 
+test("deferred data starts with its fallback, reports a stall only after patience, then updates in place", async () => {
+  const page = await load({ model: "/assets/model-AAAAAAAA.json" })
+  vi.spyOn(document, "querySelector").mockImplementation(selector => selector === 'link[data-name="model"][data-later]' ? {} as Element : null)
+  const pending = Promise.withResolvers<string>()
+  page.answers.set("/assets/model-AAAAAAAA.json", () => pending.promise)
+  const model = await page.latest<string>("model", undefined, () => "estimate")
+  expect(model.peek()).toBe("estimate")
+  expect(page.missing.peek()).toEqual([])
+  // What's kept from its data waits for it, as nothing else does
+  let isSettled = false
+  void page.settled("model").then(() => isSettled = true)
+  await vi.advanceTimersByTimeAsync(page.PATIENCE_MS - 1)
+  expect(isSettled).toBe(false)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(isSettled).toBe(true)
+  expect(page.missing.peek()).toEqual(["model"])
+  pending.resolve("learned")
+  await vi.advanceTimersByTimeAsync(0)
+  expect(model.peek()).toBe("learned")
+  expect(page.missing.peek()).toEqual([])
+})
+
 test("a data file that doesn't fit its schema fails to load as any other would: first for the fallback, later keeping what was there", async () => {
   const page = await load(dataOf(["model"], ["AAAAAAAA"]))
   page.answers.set("/assets/model-AAAAAAAA.json", async () => ({ version: 4, through: null }))

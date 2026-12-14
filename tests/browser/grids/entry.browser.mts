@@ -7,14 +7,12 @@ import { open } from "../fixture.mts"
 import { search, sheet, thing } from "../support/app.mts"
 import { mapReady, measure, settled } from "../support/camera.mts"
 import { expect, phone, test } from "../support/contexts.mts"
-import { type Kind, grid, hasTiles, lacking, named, routeEvents, routeRooms, titleOf } from "../support/data.mts"
-import type { EventsData } from "../../../src/social/event.mts"
+import { type Kind, grid, hasTiles, lacking, routeAllEvents, routeRooms, titleOf } from "../support/data.mts"
 import { laundryRoom } from "../flows/map.support.mts"
 import { PLACES, found } from "../flows/srch.support.mts"
 
 test.use({ ...phone, serviceWorkers: "block" })
 
-const events = named<EventsData>("events")?.events
 /**
  * An ordinary one of each kind, as the app links it: a laundry hall at its room's page, under the room's name, as its
  * building's name may be longer ("Christensen Hall", whose room is "Christensen"), or none where no room is the building's
@@ -73,14 +71,14 @@ for (const { name } of grid.filter(thing => thing.kind === "laundry" && !thing.i
 for (const { kind, name, path } of ordinary) {
   test.describe(`a ${kind}`, () => {
     test.beforeEach(async ({ page }) => {
-      await routeEvents(page, Date.now(), events)
+      await routeAllEvents(page)
       await routeRooms(page)
     })
 
     test("opened cold by its link, is the page its address names, after a reload too, and Back goes to the map", async ({ persistentContext, fixture }) => {
       // Loaded twice, so in a context that keeps what the first load wrote, as a phone does
       const page = persistentContext.pages()[0]
-      await routeEvents(page, Date.now(), events)
+      await routeAllEvents(page)
       await routeRooms(page)
       // The laundry's page is headed by the app's name, with the hall's heading under it
       const heading = path.startsWith("/map/") ? thing(page).heading : page.getByRole("heading", { name })

@@ -1057,6 +1057,26 @@ test("a value cleared is kept as null, ordered as any other write, and every lin
   expect((await valuesOf(laptop, { "class-standing": { value: null, at: 50, by: "l" } }))["class-standing"]).toEqual({ version: 1, standing: "senior" })
 })
 
+test("a linked device's retried list write keeps its original order against a removal read back from D1", async () => {
+  const { device } = worker()
+  const [phone, laptop] = [device("phone"), device("laptop")]
+  const { code } = await (await laptop.call("linkCode")).json() as { code: string }
+  expect((await phone.call("approve", code)).status).toBe(200)
+  const key = "courses-saved"
+  const saved = written({ by: "phone", entries: {}, unsent: [] }, key, ["MATH 425"], NOW + 10_000)
+  const sent = toSend(saved)
+  expect((await phone.call("state", sent, NOW + 10_000)).status).toBe(200)
+  const seen = await thingsOf(laptop)
+  at(100)
+  const remove = written({ by: "laptop", entries: seen, unsent: [] }, key, [], NOW + 100)
+  expect((await laptop.call("state", toSend(remove), NOW + 100)).status).toBe(200)
+  at(200)
+  const retried = await phone.call("state", sent, NOW + 10_050)
+  expect(retried.status).toBe(200)
+  expect((await retried.json() as Entries)[key].value).toEqual([])
+  expect((await thingsOf(laptop))[key].value).toEqual([])
+})
+
 test.prop([fc.integer({ min: 1, max: 3_600_000 }), fc.array(fc.record({ value: fc.integer(), isExchanged: fc.boolean(), isAnswerLost: fc.boolean() }), { minLength: 1, maxLength: 8 })], { numRuns: 30 })(
   "a phone whose clock runs ahead keeps the latest of its quick writes of one key, however they fall between exchanges all within one instant of the Worker's clock, and whichever answers are lost",
   async (ahead, writes) => {
@@ -1369,15 +1389,75 @@ test("[PIN-18] an event two hours past its end is no longer read by its id, nor 
   expect(await said(device("cy").call("setGoing", pin.id, true))).toBe("No such event")
 })
 
-test.fails("[PIN-27] a person makes at most ten events a day, deleting one giving none back, as docs/social.md has it", async () => {
+test("choosing an elapsed option leaves the poll open and another option available", async () => {
   const { device } = worker()
-  const ana = device("ana")
-  const pins: Pin[] = []
-  for (let i = 0; i < MAX_PINS_A_DAY; i++)
-    pins.push(await made(ana))
-  expect(await said(ana.call("makePin", newPin()))).not.toBe(200)
-  expect((await ana.call("deletePin", pins[0].id)).status).toBeLessThan(300)
-  expect(await said(ana.call("makePin", newPin()))).not.toBe(200)
+  const host = device("host")
+  const times = [{ start: NOW + 100, end: NOW + 200 }, { start: soon() + LINGER, end: soon() + LINGER + 100 }]
+  const pin = await made(host, { times })
+  at(201 + LINGER)
+  expect(await said(setTime(host, pin, 0))).toBe("That time has ended")
+  const stillOpen = await (await host.call("pin", pin.id)).json() as Pin
+  expect(stillOpen.chosen).toBeUndefined()
+  expect(stillOpen.times).toEqual(times)
+  expect(await (await setTime(host, pin, 1)).json()).toMatchObject({ chosen: 1, ...times[1] })
 })
+
+test("[PIN-27] deleting, pruning, and linking keep creations counted until the day has passed", async () => {
+  const { env, device } = worker()
+  const [phone, laptop] = [device("phone"), device("laptop")]
+  const kept = newPin({ times: [{ start: NOW + DAY, end: NOW + DAY + 120_000 }] })
+  await made(phone, kept)
+  await made(phone, { times: [{ start: NOW + 100, end: NOW + 200 }] })
+  for (let i = 2; i < MAX_PINS_A_DAY - 1; i++)
+    await made(phone)
+  const removed = await made(laptop)
+  expect((await laptop.call("deletePin", removed.id)).status).toBe(204)
+  const { code } = await (await laptop.call("linkCode")).json() as { code: string }
+  expect((await phone.call("approve", code)).status).toBe(200)
+  at(201 + LINGER)
+  const db = drizzle(env.DB)
+  const prune = () => db.batch(pruneSocial(db, Date.now()) as never)
+  await prune()
+  expect(rowsOf(env, "deleted_pin_creations")).toHaveLength(2)
+  for (const who of [phone, laptop])
+    expect((await who.call("makePin", newPin())).status).toBe(403)
+  // One made already is there to ask for again, as when its answer was lost, however full the day is
+  expect(await said(laptop.call("makePin", kept))).toBe(200)
+  const tomorrow = newPin({ times: [{ start: NOW + DAY + 100, end: NOW + DAY + 200 }] })
+  at(DAY - 1)
+  expect((await laptop.call("makePin", tomorrow)).status).toBe(403)
+  at(DAY)
+  await prune()
+  expect(rowsOf(env, "deleted_pin_creations")).toEqual([])
+  expect(await said(laptop.call("makePin", tomorrow))).toBe(200)
+})
+
+test.prop([fc.scheduler()], { numRuns: 15 })(
+  "simultaneous pin creations and a deletion by linked devices use only the one remaining slot",
+  async scheduler => {
+    const { env, device } = worker()
+    const [phone, laptop] = [device("phone"), device("laptop")]
+    const { code } = await (await laptop.call("linkCode")).json() as { code: string }
+    expect((await phone.call("approve", code)).status).toBe(200)
+    const removed = await made(laptop)
+    for (let i = 1; i < MAX_PINS_A_DAY - 1; i++)
+      await made(phone)
+    const db = env.DB
+    env.DB = scheduled(db, scheduler)
+    const asking = Promise.all([
+      phone.call("makePin", newPin()),
+      laptop.call("makePin", newPin()),
+      phone.call("deletePin", removed.id)
+    ])
+    await scheduler.waitFor(asking, async turn => {
+      await new Promise(resolve => setTimeout(resolve, 1))
+      return turn()
+    })
+    expect((await asking).map(answer => answer.status).toSorted()).toEqual([200, 204, 403])
+    env.DB = db
+    expect(rowsOf(env, "pins")).toHaveLength(MAX_PINS_A_DAY - 1)
+    expect(rowsOf(env, "deleted_pin_creations")).toHaveLength(1)
+  }
+)
 
 //#endregion

@@ -80,7 +80,6 @@ test("[G-67] your feed has a section saved and not one forgotten, and a new link
 })
 
 test("[CAL-01] a new link made offline, which said it failed, leaves the old address working and offered once the phone's back online, or says the new one took", async ({ fixture, context }) => {
-  test.fail()
   test.skip(!saved, "the build has no section of a term not over")
   const { who, page } = await deviceOf(fixture, context)
   await save(who)
@@ -124,9 +123,8 @@ test.describe("a linked device's You, left open", () => {
   })
 
   test("[SYNC-11] offers the new link another made while it stays open, and not the address it ended", async ({ fixture, context, anotherContext }) => {
-    test.fail()
     const { theirs, made } = await both(fixture, context, anotherContext())
-    await expect.poll(() => feedToken(theirs)).toBe(made)
+    await expect.poll(() => feedToken(theirs), { timeout: 22_000 }).toBe(made)
   })
 })
 

@@ -7,13 +7,10 @@ import type { Page } from "@playwright/test"
 import { open } from "../fixture.mts"
 import { thing } from "../support/app.mts"
 import { expect, phone, test } from "../support/contexts.mts"
-import { type Kind, grid, lacking, named, routeEvents, routeRooms, titleOf } from "../support/data.mts"
-import type { EventsData } from "../../../src/social/event.mts"
+import { type Kind, grid, lacking, routeAllEvents, routeRooms, titleOf } from "../support/data.mts"
 import { laundryRoom } from "../flows/map.support.mts"
 
 test.use({ ...phone, serviceWorkers: "block" })
-
-const events = named<EventsData>("events")?.events
 
 /** What a page of each kind offers, by the names of its buttons, in the order drawn */
 const ACTIONS: Record<Kind, string[]> = {
@@ -52,7 +49,7 @@ const linked = grid.map(thing => thing.kind === "laundry" ? { ...thing, ...laund
 for (const { kind, isOdd, name, path } of linked)
   test(`${isOdd ? "an odd" : "an ordinary"} ${kind}'s page opened by its link is headed by its name, with ${ACTIONS[kind].length ? ACTIONS[kind].join(", ") : "nothing to do but read it"}`, async ({ page, fixture }) => {
     test.skip(!path, `the laundry's list has no room in ${name}`)
-    await routeEvents(page, Date.now(), events)
+    await routeAllEvents(page)
     await routeRooms(page)
     await open(page, fixture.origin, path)
     await expect(headingOf(page, path, name)).toContainText(titleOf(kind, name))

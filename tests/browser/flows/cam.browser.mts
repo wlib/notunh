@@ -124,7 +124,6 @@ test.describe("on a phone", () => {
 
   test("[CAM-09] Back to the home puts the camera back where it was before the place opened", async ({ page, fixture }) => {
     needsTiles()
-    test.fail()
     await openAt(page, fixture, todayAt(9, 47), "/map/")
     await settled(page)
     const before = await measure(page, HALL.at)

@@ -49,12 +49,18 @@ export const dayStart = (day: Day) => {
 
 /**
  * Epoch milliseconds of a time of day on Durham's clock, "HH:MM", on a day. The offset is the one in force at that
- * time, found as dayStart finds midnight's, so an hour that the clocks skip or repeat lands an hour off at worst
+ * time. A skipped hour is moved forward across the gap and a repeated hour uses its first occurrence.
  */
 export const atClock = (day: Day, time: string) => {
   const [hours, minutes] = time.split(":").map(Number)
-  const guess = dayStart(day) + (hours * 60 + minutes) * 60_000
-  return guess + offsetAt(dayStart(day)) - offsetAt(guess)
+  const midnight = dayStart(day)
+  const guess = midnight + (hours * 60 + minutes) * 60_000
+  const midnightOffset = offsetAt(midnight)
+  const guessedOffset = offsetAt(guess)
+  if (midnightOffset === guessedOffset)
+    return guess
+  const corrected = guess + midnightOffset - guessedOffset
+  return offsetAt(corrected) < guessedOffset ? guess : corrected
 }
 
 /** A moment as "HH:MM" on Durham's clock, as atClock takes it back and a time field holds it */

@@ -137,15 +137,29 @@ export const serviceDayStart = (day: Day) => {
   return noon - offsetAt(noon) - 12 * HOUR
 }
 
+/**
+ * The service days that may run a trip in a span: the day before it starts, whose trips run past midnight, each day
+ * of it, and the day after where that's begun by the span's end, as the day the clocks spring forward starts at 11 PM
+ */
+const serviceDays = (from: number, to: number) => {
+  const last = localDay(to)
+  const days: Day[] = []
+  for (let day = addDays(localDay(from), -1); day <= last; day = addDays(day, 1))
+    days.push(day)
+  const tomorrow = addDays(last, 1)
+  if (serviceDayStart(tomorrow) <= to)
+    days.push(tomorrow)
+  return days
+}
+
 /** Epoch seconds a trip's times count from, on whichever service day running it is nearest a time */
-export const tripBase = (feed: FeedData, trip: Trip, at: number) => {
-  const today = localDay(at * 1000)
+export const tripBase = (feed: Pick<FeedData, "services">, trip: Trip, at: number) => {
   const offset = (base: number) =>
     Math.max(0, base + trip.times[0] - at, at - base - trip.times.at(-1)!)
-  return [addDays(today, -1), today]
+  return serviceDays(at * 1000, at * 1000)
     .filter(day => isServiceActive(feed.services[trip.service], day))
     .map(day => serviceDayStart(day) / 1000)
-    .sort((a, b) => offset(a) - offset(b))[0] as number | undefined
+    .sort((a, b) => offset(a) - offset(b)).at(0)
 }
 
 /**
@@ -154,7 +168,7 @@ export const tripBase = (feed: FeedData, trip: Trip, at: number) => {
  */
 export const scheduledFrom = (feed: Pick<FeedData, "trips" | "services">, stop: number, from: number, to: number) => {
   const departures: { trip: Trip, at: number }[] = []
-  for (let day = addDays(localDay(from), -1); day <= localDay(to); day = addDays(day, 1)) {
+  for (const day of serviceDays(from, to)) {
     const base = serviceDayStart(day)
     for (const trip of feed.trips)
       if (isServiceActive(feed.services[trip.service], day))

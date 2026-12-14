@@ -54,6 +54,16 @@ type Slot = {
 const slots = new Map<string, Slot>()
 /** Each slot's first load, which pages wait for */
 const firstLoads: Promise<void>[] = []
+/** Each file's first load, by its name */
+const settling = new Map<string, Promise<void>>()
+
+/**
+ * Resolves once a file the page loads has loaded the first time, or failed or was late, which `latest` waits for
+ * itself but for a file marked data-later: what's kept from such a file's data waits for this, so it's never made
+ * from the fallback while the file is on its way
+ */
+export const settled = (name: string) =>
+  settling.get(name) ?? Promise.reject(new Error(`The page loads no data ${name}`))
 
 /**
  * Takes in a newer copy of the page: newer data to load, and newer code to reload for. Its data is loaded whatever
@@ -161,18 +171,22 @@ export const missing: Read<readonly string[]> = missingNow
  * of its own. It's loaded again whenever a newer build names a newer file, and only swapped in once loaded, so what
  * depends on it never waits. Pages await the first load, so they start with their data, however many tries that
  * takes. With a fallback, they start with that if the first try fails or takes longer than PATIENCE_MS, the file
- * missing meanwhile, and it's swapped in once it loads. A newer build announced meanwhile is loaded instead
+ * missing meanwhile, and it's swapped in once it loads. A newer build announced meanwhile is loaded instead. A file
+ * whose link is marked data-later (Head.tsx) isn't waited for at all: the page starts with its fallback at once, and
+ * the file is missing only once it has failed or is late, as any other
  */
 export const latest = async <T,>(name: string, by: By<T> | Loader<T> = response => readJson<T>(response), fallback?: () => T): Promise<Read<T>> => {
   const url = announced.data[name]
   if (url === undefined)
     throw new Error(`The page names no data ${name}`)
   const wanted = r(url)
+  const deferred = fallback && document.querySelector(`link[data-name="${name}"][data-later]`)
+  const initial = deferred ? { value: fallback() } : undefined
   /** The fallback, once the first load has failed or is late */
   const fallen = r<{ value: T }>()
   const fallBack = () => {
     if (fallback && !file.last.peek() && !fallen.peek())
-      fallen.value = { value: fallback() }
+      fallen.value = initial ?? { value: fallback() }
   }
   const load = loadFile(typeof by === "function" ? by : jsonOf(by), error => {
     console.error(error)
@@ -196,7 +210,7 @@ export const latest = async <T,>(name: string, by: By<T> | Loader<T> = response 
       throw error
     }
   }, LOADING)
-  const value = r(() => file.last.value ? file.last.value.value.value as T : fallen.value?.value)
+  const value = r(() => file.last.value ? file.last.value.value.value as T : (fallen.value ?? initial)?.value)
   slots.set(name, { wanted, file, value })
   const patience = setTimeout(fallBack, PATIENCE_MS)
   const isMissing = r(() => !file.last.value && fallen.value !== undefined)
@@ -214,6 +228,8 @@ export const latest = async <T,>(name: string, by: By<T> | Loader<T> = response 
     })
   })
   firstLoads.push(loaded)
-  await loaded
+  settling.set(name, loaded)
+  if (!initial)
+    await loaded
   return value as Read<T>
 }

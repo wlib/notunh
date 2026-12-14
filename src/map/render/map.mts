@@ -1,11 +1,11 @@
 import "maplibre-gl/dist/maplibre-gl.css"
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url"
-import { Map as MapLibre, AttributionControl, Marker, NavigationControl, addProtocol, setWorkerUrl } from "maplibre-gl"
+import { Map as MapLibre, AttributionControl, GPUInitializationError, Marker, NavigationControl, addProtocol, setWorkerUrl } from "maplibre-gl"
 import { type Read, r, watch } from "bruh/reactive"
-import type { StyleSpecification } from "maplibre-gl"
+import type { ErrorEvent, StyleSpecification, Tile } from "maplibre-gl"
 import type { Coordinates } from "../../geo/projection.mts"
 import type { MapState } from "../state/map.mts"
-import { DRAWN_ICONS, glyphsFrom, hostedAt, upstreamGlyphs } from "../basemap/style.mts"
+import { DRAWN_ICONS, glyphsFrom, hostedAt, spriteFrom, upstreamGlyphs } from "../basemap/style.mts"
 import { PROTOCOL, tileLoader } from "../basemap/tiles.mts"
 import { type Aim, type Padding, type Show, aimed, framing } from "./camera.mts"
 import { covering } from "../ui/sheet.mts"
@@ -110,9 +110,18 @@ const cornersOf = ([west, south, east, north]: Box): Coordinates[] =>
  */
 const followPage = (map: MapLibre, state: MapState, show: Show, busAt: (id: string) => Coordinates | undefined) => {
   let held: Aim | undefined
+  // The camera as the home last had it, kept as a page opens over the home, and eased back to as the home's shown
+  // again after a page that moved it (CAM-09)
+  let home = { center: OPENING as Coordinates | ReturnType<MapLibre["getCenter"]>, zoom: OPENING_ZOOM, bearing: 0, pitch: 0 }
+  let wasHome = false
   watch(() => {
     const page = state.page.value
     const view = viewOf(page)
+    if (page && wasHome)
+      home = { center: map.getCenter(), zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() }
+    if (!page && held && !wasHome)
+      show(padding => map.easeTo({ ...home, padding }))
+    wasHome = !page
     const focus = state.focus.value?.view === view ? state.focus.value : undefined
     const stop = page?.kind === "stop" ? state.feed.value.stops[state.selectedStop.value ?? -1] : undefined
     const bus = page?.kind === "bus" ? state.vehicles.value.find(vehicle => vehicle.id === page.id) : undefined
@@ -155,6 +164,10 @@ setWorkerUrl(workerUrl)
 
 /** Where the map opens, on campus */
 const OPENING: Coordinates = [CAMPUS.lon, CAMPUS.lat]
+const OPENING_ZOOM = 14.5
+
+/** How many of a source's failed tiles are remembered to ask for again, about what a few screens of them hold */
+const MAX_FAILED = 256
 
 /**
  * Draws the map, following the data as newer builds swap it in: the timetable's stops and routes, the model the
@@ -172,13 +185,33 @@ export const createMap = (
   addProtocol(PROTOCOL, tileLoader(version))
   // Glyphs outside the ranges kept with our style come from where it says
   let upstream: string | undefined
-  const map = new MapLibre({
-    container,
-    center: OPENING,
-    zoom: 14.5,
-    attributionControl: false,
-    transformRequest: (url, type) => type === "Glyphs" ? { url: glyphsFrom(url, upstream) } : undefined
-  })
+  let map: MapLibre
+  try {
+    map = new MapLibre({
+      container,
+      center: OPENING,
+      zoom: OPENING_ZOOM,
+      attributionControl: false,
+      transformRequest: (url, type) => {
+        if (type === "Glyphs")
+          return { url: glyphsFrom(url, upstream) }
+        if (type === "SpriteJSON" || type === "SpriteImage")
+          return { url: spriteFrom(url, location.origin) }
+      }
+    })
+  }
+  catch (error) {
+    // No WebGL, as a browser with no GPU has none: the map says so where it would be, and the sheet works without
+    // it (CAM-12)
+    if (!(error instanceof GPUInitializationError))
+      throw error
+    const notice = document.createElement("p")
+    notice.className = "map-unavailable"
+    notice.setAttribute("role", "status")
+    notice.textContent = "This browser can't draw the map. Search and directions still work."
+    container.replaceChildren(notice)
+    return
+  }
   // Our style as loaded, keeping what the map added to the one before: the sources and layers that aren't the style's
   const transformStyle = (previous: StyleSpecification | undefined, style: StyleSpecification) => {
     upstream = upstreamGlyphs(style)
@@ -216,6 +249,21 @@ export const createMap = (
     for (const [id, source] of Object.entries(map.getStyle()?.sources ?? {}))
       if ("tiles" in source && source.tiles?.some(tile => tile.startsWith(`${PROTOCOL}://`)))
         map.refreshTiles(id)
+  })
+  // A tile that fails to load, as every one does offline, stays failed, so those that have, ours and anyone's, are
+  // asked for again as the browser comes back online, each by its id, the latest few hundred of a source (LOAD-06)
+  const failed = new Map<string, { x: number, y: number, z: number }[]>()
+  // A source's error for a tile says the tile and the source, which the event's type leaves out
+  map.on("error", (event: ErrorEvent & { tile?: Tile, sourceId?: string }) => {
+    const { tile, sourceId } = event
+    if (tile && sourceId)
+      failed.set(sourceId, [...failed.get(sourceId) ?? [], tile.tileID.canonical].slice(-MAX_FAILED))
+  })
+  addEventListener("online", () => {
+    for (const [source, tiles] of failed)
+      if (map.getSource(source))
+        map.refreshTiles(source, tiles)
+    failed.clear()
   })
   map.addControl(foldedCredits(), "bottom-right")
   map.addControl(new NavigationControl({ visualizePitch: true }), "top-right")

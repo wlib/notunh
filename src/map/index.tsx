@@ -10,13 +10,12 @@ import { DATA_WORDS } from "./state/data.mts"
 import { missing, settled } from "../shell/build.mts"
 import { askClock, isClockOff } from "../shell/clock.mts"
 import { notLoaded } from "../shell/observed.mts"
-import { AppTitle } from "../shell/ui.tsx"
+import { MapTitle } from "../shell/ui.tsx"
 import { Home } from "./ui/Home.tsx"
 import { topUpClasses } from "./ui/Remind.tsx"
 import { open as openReminder } from "./ui/Reminders.tsx"
 import { RemindSheet } from "../reminders/ui/Sheet.tsx"
 import { PageView, Toast, placeNamed } from "./ui/Pages.tsx"
-import { Status } from "./ui/Buses.tsx"
 import { isAsked, refreshVerified } from "./ui/You.tsx"
 import { RideSuggestion } from "./ui/BusView.tsx"
 import { editing } from "./ui/Search.tsx"
@@ -63,14 +62,11 @@ let panel!: HTMLElement
 
 // The map and its panel, mounted, so what a page's view started stops once another page takes its place
 mount(document.getElementById("app")!, () => {
-  // The map's title and how live the buses are, which opens them, or with a page shown, Back to what it was opened
-  // from, which the sheet lowered still shows
+  // With a page shown, Back to what it was opened from, which the sheet lowered still shows. The home has its search
+  // there instead, and its title for screen readers alone
   header =
     <header class="panel-header">
-      <span class="panel-title" hidden={isPage}>
-        <AppTitle page="Map" />
-        <button type="button" class="status-button" onclick={() => state.go({ kind: "buses" })}><Status /> ›</button>
-      </span>
+      {() => !isPage.value && <MapTitle />}
       <button type="button" class="back" hidden={r(() => !isPage.value)} aria-label={r(() => `Back to ${backTo.value}`)} onclick={() => state.back()}>
         <span aria-hidden="true">‹</span> {backTo}
       </button>

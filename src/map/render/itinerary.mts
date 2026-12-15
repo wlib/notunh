@@ -6,17 +6,15 @@ import type { GeoJSONSource, Map as MapLibre } from "maplibre-gl"
 import type { Feed } from "../../transit/feed.mts"
 import type { Itinerary } from "../../routing/plan.mts"
 import type { LegPath } from "../state/trip.mts"
-import type { Page } from "../link.mts"
 import { collection, line } from "./layers.mts"
 
-/** Draws the itinerary as its legs' paths have it, while directions are shown */
+/** Draws the itinerary as its legs' paths have it */
 export const drawItinerary = (
   map: MapLibre,
   state: {
-    page:      Read<Page | undefined>,
-    feed:      Read<Feed>,
-    itinerary: Read<Itinerary | undefined>,
-    legPaths:  Read<LegPath[]>
+    feed:           Read<Feed>,
+    drawnItinerary: Read<Itinerary | undefined>,
+    legPaths:       Read<LegPath[]>
   },
   styled: Read<boolean>
 ) => {
@@ -24,7 +22,7 @@ export const drawItinerary = (
   watch(() => {
     if (!styled.value)
       return
-    const itinerary = state.page.value?.kind === "directions" ? state.itinerary.value : undefined
+    const itinerary = state.drawnItinerary.value
     const paths = state.legPaths.value
     const source = map.getSource<GeoJSONSource>("itinerary")!
 

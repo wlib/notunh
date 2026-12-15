@@ -1,7 +1,7 @@
 /** @jsxImportSource bruh/server */
 import { MetaDocument } from "bruh/server"
 import { Head } from "../src/shell/Head.tsx"
-import { AppTitle } from "../src/shell/ui.tsx"
+import { MapTitle } from "../src/shell/ui.tsx"
 import { PAGES } from "../src/shell/pages.mts"
 import * as v from "valibot"
 import { type Event, EventsData, WEEK, today, upcoming, whereOf } from "../src/social/event.mts"
@@ -76,7 +76,7 @@ export default () =>
           <aside class="panel">
             <div class="grabber" />
             <header class="panel-header">
-              <AppTitle page="Map" />
+              <MapTitle />
             </header>
             <section class="shell">
               <p class="muted">{PAGES["/map/"].description}</p>

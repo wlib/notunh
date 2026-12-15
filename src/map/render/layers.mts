@@ -413,7 +413,7 @@ export const drawLayers = (
     now:              Read<number>,
     shownRoutes:      Read<ReadonlySet<string>>,
     highlightedRoute: Read<string | undefined>,
-    itinerary:        Read<Itinerary | undefined>
+    drawnItinerary:   Read<Itinerary | undefined>
   },
   styled: Read<boolean>
 ) => {
@@ -469,14 +469,14 @@ export const drawLayers = (
     map.setFilter("vehicles", ["in", ["get", "route"], ["literal", [...state.shownRoutes.value]]])
   })
 
-  // Routes fade behind an itinerary, and a highlighted one stands out: on top, wider, the rest faded
+  // Routes fade behind the itinerary drawn, and a highlighted one stands out: on top, wider, the rest faded
   whileStyled(() => {
     const highlighted = state.highlightedRoute.value
     const isHighlighted = ["==", ["get", "route"], highlighted ?? ""] as any
     const dim = (bright: any, dimmed: any) =>
-      state.itinerary.value ? dimmed :
-      highlighted           ? ["case", isHighlighted, bright, dimmed] as any :
-                              bright
+      state.drawnItinerary.value ? dimmed :
+      highlighted                ? ["case", isHighlighted, bright, dimmed] as any :
+                                   bright
     const opacity = (dimmed: number) => dim(1, dimmed)
     const wider = (width: (zoom: number) => number) =>
       byZoom(zoom => ["case", isHighlighted, width(zoom) * 1.6, width(zoom)])

@@ -2,7 +2,7 @@
 import { MetaDocument } from "bruh/server"
 import { Head } from "./src/shell/Head.tsx"
 import { REPO } from "./src/shell/pages.mts"
-// Backward, so address harvesters reading the page or this source skip it; page.mts turns it into a link
+// Backward, so address harvesters reading the page or this source skip it; page.tsx turns it into a link
 const EMAIL_BACKWARD = "ppa.hnuton@leinad"
 
 // The map is the app, so this device's way in once it has had it open, by the trip the map keeps for the day whether or
@@ -19,7 +19,7 @@ const ELSEWHERE = `if (location.pathname !== "/") { document.currentScript.previ
 export default () =>
   new MetaDocument(
     <html lang="en-US">
-      <Head path="/" script="/src/shell/page.mts" />
+      <Head path="/" script="/src/shell/page.tsx" />
       <body>
         <script>{RETURNING}</script>
         <main class="page">
@@ -50,6 +50,8 @@ export default () =>
             Or straight to <a href="/dining/">dining menus</a>, <a href="/laundry/">laundry</a>, or{" "}
             <a href="/map/buses">the buses</a>. Keep it handy: add notunh to your home screen.
           </p>
+          {/* How, in the browser it's open in (src/shell/install.tsx) */}
+          <div data-install />
 
           <section>
             <h2>Made for UNH students</h2>

@@ -99,7 +99,7 @@ test("JSON in a script reads back as it was, and nothing in it can end the scrip
 test("each page's shell says what it does before its app loads, with the laundry rooms as links", () => {
   for (const path of PATHS) {
     const body = rendered[path].split("<body>")[1]
-    expect(body, path).toContain(path === "/" ? "<h1" : `class="app-title"`)
+    expect(body, path).toContain(path === "/" ? "<h1" : `class="app-title`)
   }
   for (const path of ["/map/", "/dining/", "/laundry/"] as const)
     expect(rendered[path].split("<body>")[1]).toContain(PAGES[path].description)

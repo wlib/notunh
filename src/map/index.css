@@ -119,10 +119,20 @@ body {
   translate: 0 var(--sheet-shift);
 }
 
-/* Dragging the header moves the sheet, never the page; a hairline under it says the body has scrolled beneath */
+/* Dragging the header moves the sheet, never the page; a hairline under it says the body has scrolled beneath. It
+   lies over the grabber, which takes what's beside Back. On the home, with no Back, it's only room for a
+   finger on the handle, as a drag starting on the search below is the field's */
 .panel-header {
+  flex: none;
+  z-index: 1;
+  min-block-size: 0.875rem;
   padding-inline: var(--inset);
+  pointer-events: none;
   touch-action: none;
+}
+
+.panel-header > * {
+  pointer-events: auto;
 }
 
 .panel.scrolled .panel-header {
@@ -151,12 +161,13 @@ body {
   transition: translate 200ms cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 
-/* Down to just the header, leaving the map */
-.panel-body {
+/* Down to just the header, or the home's search, leaving the map */
+.view,
+.home-body {
   transition: opacity 250ms;
 }
 
-.panel.lowered .panel-body {
+.panel.lowered :is(.view, .home-body) {
   opacity: 0;
 }
 
@@ -172,19 +183,20 @@ body {
   overflow-y: auto;
 }
 
-/* The home's title and summary, served for another of the map's pages, until the app shows it (map/index.html.tsx) */
-[data-elsewhere] .panel:has(> .panel-header > h1.app-title) > :is(.panel-header, .shell) {
+/* The home's summary, served for another of the map's pages, until the app shows it (map/index.html.tsx) */
+[data-elsewhere] .panel:has(> .panel-header > h1.app-title) > .shell {
   visibility: hidden;
 }
 
-/* A handle to drag or tap the sheet down and back up by, a finger's height, with the header right under it */
+/* A handle to drag or tap the sheet down and back up by, a finger's height, drawn at the sheet's very top, so the
+   header and the search lie over the rest of it */
 .grabber {
   flex: none;
   display: grid;
-  place-items: center;
+  place-items: start center;
   block-size: var(--tap);
-  margin-block-end: calc(-1 * var(--gap));
-  padding: 0;
+  margin-block-end: calc(0.5rem - var(--tap) - var(--gap));
+  padding: 0.5rem 0 0;
   border: none;
   background: var(--surface);
   touch-action: none;
@@ -227,7 +239,7 @@ body {
     translate: none;
   }
 
-  .panel.lowered .panel-body {
+  .panel.lowered :is(.view, .home-body) {
     opacity: 1;
   }
 
@@ -236,7 +248,13 @@ body {
   }
 
   .panel-header {
+    min-block-size: 0;
     touch-action: auto;
+  }
+
+  /* With no Back in it, it leaves no gap either */
+  .panel-header:has(> h1) {
+    margin-block-end: calc(-1 * var(--gap));
   }
 
   .map .maplibregl-ctrl-bottom-right {
@@ -244,37 +262,9 @@ body {
   }
 }
 
-/* The title and how live the buses are, which opens them, or with a page shown, Back to what it was opened from */
-.panel-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.25rem 0.75rem;
-}
-
-.panel-title {
-  display: contents;
-}
-
-/* At the header's end, no taller than the title beside it, with --tap around it from base.css; under the title where
-   the header's too narrow for both, as with large text */
-.status-button {
-  position: relative;
-  margin-inline-start: auto;
-  padding: 0;
-  border: none;
-  background: none;
-  font-size: 0.85rem;
-  color: var(--muted);
-  white-space: nowrap;
-}
-
-.status-button:hover {
-  color: var(--text);
-}
-
 /* Back from a page to what it was opened from, in the header's place, so the sheet lowered says where it goes */
 .back {
+  display: block;
   max-inline-size: 100%;
   min-inline-size: var(--tap);
   min-block-size: var(--tap);
@@ -289,7 +279,7 @@ body {
   color: var(--accent);
 }
 
-.panel-title[hidden],
+.panel-header > [hidden],
 .panel-content > [hidden] {
   display: none;
 }

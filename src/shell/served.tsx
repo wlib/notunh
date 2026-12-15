@@ -110,6 +110,6 @@ export const summaryHtml = ({ preview: { kind, title, lines }, parts }: Summary)
 export const withSummary = (html: string, summary: Summary) => {
   const body = Math.max(0, html.indexOf("<body"))
   return html.slice(0, body) + html.slice(body)
-    .replace(/<h1 class="app-title">([\s\S]*?)<\/h1>/, (_, title: string) => `<p class="app-title">${title}</p>`)
+    .replace(/<h1 class="(app-title[^"]*)">([\s\S]*?)<\/h1>/, (_, name: string, title: string) => `<p class="${name}">${title}</p>`)
     .replace(/<section class="shell">[\s\S]*?<\/section>/, () => summaryHtml(summary))
 }

@@ -65,7 +65,7 @@ const RouteList = () =>
 
 /** How live the buses are, in a few words, and that the timetable has run out once it has */
 export const Status = () => {
-  // Only buses on the routes the map shows, so the two agree, and as a number, so the header only redraws when
+  // Only buses on the routes the map shows, so the two agree, and as a number, so it's only redrawn when
   // the count changes rather than with every poll
   const count = r(() =>
     [...state.liveCounts.value].reduce((total, [route, live]) => total + (state.shownRoutes.value.has(route) ? live : 0), 0)

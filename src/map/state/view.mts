@@ -39,11 +39,17 @@ export const createView = (
     ) ?? pickedRoute.value
   )
 
-  /** Buses to pick out on the map: the viewed one, else the ones an itinerary rides, else those on the picked route */
+  /**
+   * The itinerary the map draws, and quiets everything else behind: the trip's, while its directions are shown. A trip
+   * is kept for the day, so on any other page it's neither drawn nor makes way for itself
+   */
+  const drawnItinerary = r(() => page.value?.kind === "directions" ? itinerary.value : undefined)
+
+  /** Buses to pick out on the map: the viewed one, else the ones the itinerary drawn rides, else those on the picked route */
   const focusedBuses = r((): { vehicles?: ReadonlySet<string>, route?: string } => {
     if (viewedBus.value !== undefined)
       return { vehicles: new Set([viewedBus.value]) }
-    const rides = itinerary.value?.legs.filter(leg => leg.kind === "ride") ?? []
+    const rides = drawnItinerary.value?.legs.filter(leg => leg.kind === "ride") ?? []
     if (rides.length)
       return { vehicles: new Set(rides.flatMap(leg => leg.run.vehicle ?? [])) }
     return { route: highlightedRoute.value }
@@ -62,5 +68,5 @@ export const createView = (
   const chosenRoutes = r<ReadonlySet<string>>()
   const shownRoutes = r(() => chosenRoutes.value ?? activeRoutes.value)
 
-  return { selectedStop, selectedStopId, selectedBus, viewedBus, pickedRoute, highlightedRoute, focusedBuses, chosenRoutes, shownRoutes }
+  return { selectedStop, selectedStopId, selectedBus, viewedBus, pickedRoute, highlightedRoute, drawnItinerary, focusedBuses, chosenRoutes, shownRoutes }
 }

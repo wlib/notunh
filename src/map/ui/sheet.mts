@@ -1,5 +1,5 @@
-// The panel as a bottom sheet on phones, at one of three heights to drag or tap between: down to just its header to
-// leave the map, about half the screen, or taller for long directions. It's also lifted above the on-screen keyboard,
+// The panel as a bottom sheet on phones, at one of three heights to drag or tap between: down to just its header, or
+// on the home its search, to leave the map, about half the screen, or taller for long directions. It's also lifted above the on-screen keyboard,
 // which iOS draws over the page rather than making room for, and the page kept from scrolling under it
 //
 // Each detent is a height of its own, whatever the page shown: what's in the sheet never sizes it, so going from a
@@ -95,9 +95,17 @@ export const makeSheet = (panel: HTMLElement, grabber: HTMLElement, header: HTML
     return { half, tall: Math.max(half, room - MAP_LEFT * rem) }
   }
 
-  /** px of the panel that show when lowered: its header, and the room below that clears the home indicator */
-  const loweredExtent = () =>
-    header.offsetTop + header.offsetHeight + parseFloat(getComputedStyle(body).paddingBottom) - keyboard
+  /**
+   * px of the panel that show when lowered: its header, or on the home, down to the end of its search, wherever the
+   * body's scrolled, and the room below that clears the home indicator
+   */
+  const loweredExtent = () => {
+    const search = pages.hasPage() ? null : body.querySelector(".search-row")
+    const shown = search
+      ? body.offsetTop + search.getBoundingClientRect().bottom - content.getBoundingClientRect().top
+      : header.offsetTop + header.offsetHeight
+    return shown + parseFloat(getComputedStyle(body).paddingBottom) - keyboard
+  }
 
   /** Where the sheet's bottom edge sits, above the keyboard */
   const floor = () => app.getBoundingClientRect().bottom - keyboard

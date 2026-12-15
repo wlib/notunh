@@ -5,6 +5,7 @@
 // and the home, today's reminder in Today at its time, and the strip in the poster blue. Screenshots go to
 // NOTUNH_SHOTS when it's set, light and dark
 
+import { guideFor } from "../../src/shell/install.mts"
 import { test as base, expect, devices, type Page } from "@playwright/test"
 import { type Fixture, open, shoot, startFixture, stubReminders } from "./fixture.mts"
 import { segmentOf } from "../../src/map/link.mts"
@@ -201,7 +202,7 @@ test("on iPhone in Safari, Remind me's sheet lists the three steps to the Home S
   await page.getByRole("button", { name: "Remind me", exact: true }).click()
   const sheet = sheetOf(page)
   await expect(sheet.getByText("iPhone sends reminders only to the Home Screen app.")).toBeVisible()
-  await expect(sheet.getByRole("listitem")).toHaveText([/^Tap Share/, "Tap Add to Home Screen.", "Open notunh from there and tap Remind me again."])
+  await expect(sheet.getByRole("listitem")).toHaveText([...guideFor(await page.evaluate(() => navigator.userAgent), 5)!.steps.map(({ text }) => text), "Open notunh from there and tap Remind me again"])
   await expect(sheet.getByRole("button", { name: /^Remind me at / })).toBeDisabled()
   await shootBoth(page, "built-sheet-ios")
   expect(sent).toEqual([])

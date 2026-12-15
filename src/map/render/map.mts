@@ -126,7 +126,7 @@ const followPage = (map: MapLibre, state: MapState, show: Show, busAt: (id: stri
     const stop = page?.kind === "stop" ? state.feed.value.stops[state.selectedStop.value ?? -1] : undefined
     const bus = page?.kind === "bus" ? state.vehicles.value.find(vehicle => vehicle.id === page.id) : undefined
     const route = page?.kind === "buses" ? state.pickedRoute.value : undefined
-    const itinerary = page?.kind === "directions" ? state.itinerary.value : undefined
+    const itinerary = state.drawnItinerary.value
     const paths = itinerary ? state.legPaths.value.flatMap(path => path.coordinates) : []
     const spot = focus?.place ?? stop
     const target =

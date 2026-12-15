@@ -165,3 +165,38 @@ test.describe("on a laptop", () => {
     expect((await windowErrorsOf(page)).filter(message => /ResizeObserver/.test(message))).toEqual([])
   })
 })
+
+test.describe("a trip planned, then left for the home", () => {
+  test.use(phone)
+
+  test("the routes are in their own colors on the home, and again once reopened, and quieter only behind the trip's directions", async ({ page, fixture }) => {
+    const isFaded = () =>
+      page.evaluate(() => JSON.stringify(globalThis.__map!.getPaintProperty("routes", "line-color")) === JSON.stringify(["get", "faded"]))
+    await open(page, fixture.origin, place.path)
+    await mapReady(page)
+    await sheet(page).panel.getByRole("button", { name: "Directions", exact: true }).first().click()
+    await expect.poll(isFaded).toBe(true)
+    for (let backs = 0; backs < 2; backs++)
+      await sheet(page).panel.getByRole("button", { name: /^Back to / }).click()
+    await expect(page).toHaveURL(`${fixture.origin}/map/`)
+    await expect.poll(isFaded).toBe(false)
+    // The trip's kept for the day, so the map opens with it still planned
+    await page.reload()
+    await mapReady(page)
+    await expect.poll(isFaded).toBe(false)
+  })
+})
+
+test.describe("the sheet lowered on the home", () => {
+  test.use(phone)
+
+  test("still shows the search, whole and above the screen's bottom edge, which brings the sheet back up", async ({ page, fixture }) => {
+    await open(page, fixture.origin, "/map/")
+    await sheet(page).setDetent("lowered")
+    const field = page.getByRole("combobox", { name: "Search campus" })
+    await expect(field).toBeInViewport({ ratio: 1 })
+    await expect(page.locator(".home-body")).toHaveCSS("opacity", "0")
+    await field.click()
+    await expect.poll(() => sheet(page).detent()).not.toBe("lowered")
+  })
+})

@@ -262,10 +262,12 @@ test("[G-06] a recess is skipped: during it a section's next meeting is its firs
     const now = atClock(term.recess[into], time)
     const { current, next } = standing(term, section, calendar, now)
     expect(current).toBeUndefined()
-    expect(next).toBeDefined()
-    expect(localDay(next!.start) > term.recess[4]).toBe(true)
-    expect(calendar.noClass).not.toContain(localDay(next!.start))
-    expect(next!.id).toBe(meetingsFrom(term, section, calendar, term.recess[into]).find(event => event.start > now)?.id)
+    // None where every class left after it falls on a day without any
+    expect(next?.id).toBe(meetingsFrom(term, section, calendar, term.recess[into]).find(event => event.start > now)?.id)
+    if (next) {
+      expect(localDay(next.start) > term.recess[4]).toBe(true)
+      expect(calendar.noClass).not.toContain(localDay(next.start))
+    }
   }))
 )
 

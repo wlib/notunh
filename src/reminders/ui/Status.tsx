@@ -2,11 +2,12 @@
 
 // What a reminder's status says (src/reminders/status.mts), wherever it's shown: the line under a reminder's row,
 // nothing while it's set; and how this phone stands for reminders, once, at the top of a list or in the sheet, with
-// what fixes it: turning notifications on again, or, on iPhone in Safari, the three steps to the Home Screen app
+// what fixes it: turning notifications on again, or, on iPhone in a browser, the steps to the Home Screen app
 
 import type { BruhChild } from "bruh/browser"
 import type { Reach, Status } from "../status.mts"
 import { Icon } from "../../shell/ui.tsx"
+import { InstallSteps } from "../../shell/install.tsx"
 
 /** Where notifications are turned on again: an iPhone's Settings, or else the browser's own for the site */
 export const settingsOf = () =>
@@ -19,21 +20,17 @@ export const StatusLine = ({ isWarned, children }: { isWarned?: boolean, childre
     <div>{children}</div>
   </div>
 
-/** On iPhone in Safari, pushes come only to the Home Screen app, so the steps there */
-export const InstallSteps = () =>
+/** On iPhone, pushes come only to the Home Screen app, so the steps there */
+const InstallFirst = () =>
   <>
     <strong>iPhone sends reminders only to the Home Screen app.</strong>
-    <ol>
-      <li>Tap Share <span class="muted">(the square with the arrow)</span>.</li>
-      <li>Tap Add to Home Screen.</li>
-      <li>Open notunh from there and tap Remind me again.</li>
-    </ol>
+    <InstallSteps then="Open notunh from there and tap Remind me again" />
   </>
 
 /** Why pushes don't reach this phone, said once, with how to fix it, or none where they do, or a tap will ask */
 export const Unreachable = ({ reach, what = "these" }: { reach: Reach, what?: string }) =>
   reach === "denied"  ? <StatusLine isWarned><strong>Notifications are off for notunh,</strong> so {what} won't arrive. Turn them on in {settingsOf()}.</StatusLine> :
-  reach === "install" ? <StatusLine isWarned><InstallSteps /></StatusLine> :
+  reach === "install" ? <StatusLine isWarned><InstallFirst /></StatusLine> :
   reach === "none"    ? <StatusLine isWarned><strong>This browser can't get reminders.</strong></StatusLine> :
                         null
 

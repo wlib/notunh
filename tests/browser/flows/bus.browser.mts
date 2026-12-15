@@ -95,12 +95,12 @@ test.describe("a stop's page", () => {
     const umo = await routeUmo(page, lines())
     umo.status = 500
     await open(page, fixture.origin)
-    await expect(sheetOf(page).getByRole("button", { name: /^Live updates unavailable/ })).toBeVisible()
+    await expect(sheetOf(page).getByRole("button", { name: /Buses.*Live updates unavailable/ })).toBeVisible()
     await search(page).type(MIDWAY.name)
     await search(page).pick(MIDWAY.name)
     await expect(sheet(page).heading).toHaveText(MIDWAY.name)
     await expect(rows(page).first()).toBeVisible()
-    // Of what's in sight, the stop's own word, as the home under this page says live updates are unavailable already
+    // Of what's in sight, the stop's own word, as the home's Buses row, under this page, says live updates are unavailable already
     await expect(sheetOf(page).getByText("Live updates unavailable · times from the schedule").filter({ visible: true })).toBeVisible()
     await expect(sheetOf(page).getByText("Live from the bus").filter({ visible: true })).toHaveCount(0)
   })

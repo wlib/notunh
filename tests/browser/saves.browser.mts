@@ -118,10 +118,10 @@ test("Plan ahead shows a saved game once and the next home game, and activity fi
   await expect(preview.getByText("Maine", { exact: true })).toHaveCount(1)
   await expect(preview.getByText("Vermont", { exact: true })).toHaveCount(1)
   expect(await preview.locator("li:not(.onward)").count()).toBeLessThanOrEqual(3)
-  // The full term is a plan, not the Athletics schedule: the saved game, never the rest
+  // The full term has every home game, as its row says, the saved one once (HOME-16)
   await preview.getByRole("button", { name: /Full term/ }).click()
   await expect(page.locator(".view .ahead").getByText("Maine", { exact: true })).toHaveCount(1)
-  await expect(page.locator(".view .ahead").getByText("Vermont", { exact: true })).toHaveCount(0)
+  await expect(page.locator(".view .ahead").getByText("Vermont", { exact: true })).toHaveCount(1)
   await page.goBack()
   await page.getByRole("button", { name: /Clubs & activities/ }).click()
   await page.getByRole("button", { name: "Meets today" }).click()

@@ -142,27 +142,19 @@ test.describe("on a phone", () => {
   })
 })
 
-/**
- * A mouse click on the app's name in the panel's header, which leads home: to the front door, which may send a
- * visitor of the map back to it
- */
-const clickWordmark = async (page: Page, fixture: Fixture) => {
-  await open(page, fixture.origin, "/map/")
-  const wordmark = sheetOf(page).getByRole("link", { name: "notunh", exact: true })
-  await expect(wordmark).toBeVisible()
-  // Gone no further than asked for, so the page stays the map's
-  await page.route(`${fixture.origin}/`, route => route.abort())
-  const home = page.waitForRequest(request => request.isNavigationRequest() && new URL(request.url()).pathname === "/", { timeout: 5_000 })
-  await wordmark.click()
-  await home
+/** A mouse click on Back, the control in the panel's header, from a page opened by its address, which goes to the home */
+const clickBack = async (page: Page, fixture: Fixture) => {
+  await open(page, fixture.origin, "/map/phones")
+  await sheetOf(page).getByRole("button", { name: "Back to Map" }).click()
+  await expect(page).toHaveURL(`${fixture.origin}/map/`)
 }
 
 test.describe("on a phone with a mouse", () => {
   test.use({ ...phone, hasTouch: false, serviceWorkers: "block" })
 
   // In both engines, as the sheet's header takes the pointer for a drag whatever the browser
-  test("[CAM-08] a mouse click on the app's name in the sheet's header goes home", async ({ page, fixture }) => {
-    await clickWordmark(page, fixture)
+  test("[CAM-08] a mouse click on Back in the sheet's header goes back", async ({ page, fixture }) => {
+    await clickBack(page, fixture)
   })
 })
 
@@ -170,7 +162,7 @@ test.describe("on a desktop", () => {
   test.use({ ...desktop, serviceWorkers: "block" })
 
   // The side panel is no sheet, so its header is no handle to drag
-  test("a mouse click on the app's name in the side panel's header goes home", async ({ page, fixture }) => {
-    await clickWordmark(page, fixture)
+  test("a mouse click on Back in the side panel's header goes back", async ({ page, fixture }) => {
+    await clickBack(page, fixture)
   })
 })

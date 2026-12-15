@@ -193,7 +193,6 @@ select {
 .chip::after,
 .close::after,
 .also-time::after,
-.status-button::after,
 .link::after,
 .go::after,
 .segmented button::after,
@@ -340,6 +339,16 @@ a {
   vertical-align: 0.1em;
 }
 
+/* Said to screen readers only, like which of a stack a dryer is beside its arrow */
+.visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* The app's name, then the page's, with the name leading home */
 .app-title {
   font-size: 1.2rem;
@@ -442,6 +451,39 @@ a {
 
 .icon-person {
   --icon: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'><circle cx='12' cy='8' r='4'/><path d='M4.5 20.5a7.5 7.5 0 0 1 15 0'/></svg>");
+}
+
+/* What to tap to add notunh to a Home Screen, as each browser draws it (install.mts) */
+.icon-share {
+  --icon: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M12 15V3m-4 4 4-4 4 4M8 10H6v11h12V10h-2'/></svg>");
+}
+
+.icon-add-box {
+  --icon: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M7 3h10a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4zM12 8v8m-4-4h8'/></svg>");
+}
+
+.icon-lines {
+  --icon: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M4 7h16M4 12h16M4 17h10'/></svg>");
+}
+
+.icon-dots {
+  --icon: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'><path d='M5 12h.01M12 12h.01M19 12h.01'/></svg>");
+}
+
+.icon-dots-down {
+  --icon: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'><path d='M12 5v.01M12 12v.01M12 19v.01'/></svg>");
+}
+
+.icon-expand {
+  --icon: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='m5 9 7 7 7-7'/></svg>");
+}
+
+.icon-install {
+  --icon: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M12 3v11m-4-4 4 4 4-4M4 17v4h16v-4'/></svg>");
+}
+
+.icon-browser {
+  --icon: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM15.5 8.5l-2 5-5 2 2-5z'/></svg>");
 }
 
 /* The campus index's marks, the laundry's and dining's as the map draws them on their buildings (render/icons.mts) */
@@ -573,9 +615,42 @@ a {
   color: var(--warn);
 }
 
-.remind-status ol {
-  margin: 0.3rem 0 0;
-  padding-inline-start: 1.1rem;
+/* The steps to a Home Screen (install.tsx), each led by what to tap, drawn as the browser draws it */
+.install-steps {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.install-steps li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.install-mark {
+  display: grid;
+  place-items: center;
+  inline-size: 2.5rem;
+  block-size: 2.5rem;
+  border-radius: var(--radius-s);
+  background: var(--surface-raised);
+  font-size: 1.15rem;
+  color: var(--accent);
+}
+
+.remind-status .install-mark {
+  background: var(--surface);
+}
+
+.install > summary {
+  align-content: center;
+  min-block-size: var(--tap);
+  cursor: pointer;
+  font-weight: 600;
 }
 
 /* Remind me's one sheet (src/reminders/ui/Sheet.tsx): a modal at the screen's foot, as wide as a phone at most,

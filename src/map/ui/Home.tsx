@@ -25,6 +25,7 @@ import { whereOf } from "../../social/event.mts"
 import { atClock, localDay } from "../../shared/time.mts"
 import { ClockTime, Day, minutesText } from "../../shell/intl.tsx"
 import { Icon } from "../../shell/ui.tsx"
+import { Install } from "../../shell/install.tsx"
 import { capture } from "../../shell/usage.tsx"
 import type { Imported } from "../state/calendars.mts"
 import type { YourFinal } from "../state/finals.mts"
@@ -352,6 +353,7 @@ export const Home = () => {
         </section>
         <section id="campus" class="agenda-part" aria-label="Campus" tabindex="-1">
           <CampusIndex />
+          <Install />
           <a class="more about" href="/">About notunh ›</a>
         </section>
       </div>

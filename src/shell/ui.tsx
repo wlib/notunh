@@ -18,6 +18,10 @@ export const AppTitle = ({ page, isHeading = true }: { page: string, isHeading?:
   )
 }
 
+/** The map's heading, for screen readers and search engines alone, as the sheet opens on its search */
+export const MapTitle = () =>
+  <h1 class="app-title visually-hidden">notunh map</h1>
+
 /** An icon from base.css, like "close" */
 export const Icon = ({ name }: { name: string }) =>
   <span class={`icon icon-${name}`} aria-hidden="true" />

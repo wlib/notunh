@@ -105,6 +105,18 @@
   pointer-events: none;
 }
 
+/* Rows sink away beneath the heading, over no more than the room above a row's words, as it's there before any has */
+.rooms-head::after {
+  content: "";
+  position: absolute;
+  inset: 100% 0 auto;
+  block-size: 0.75rem;
+  background: color-mix(in oklch, var(--surface) 94%, transparent);
+  backdrop-filter: blur(0.25rem);
+  mask: linear-gradient(to top, var(--fade));
+  pointer-events: none;
+}
+
 .room-open {
   display: grid;
   grid-column: 1 / 4;

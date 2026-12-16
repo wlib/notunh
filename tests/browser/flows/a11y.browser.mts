@@ -4,7 +4,6 @@
 
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import Color from "colorjs.io"
 import type { Locator, Page } from "@playwright/test"
 import { open } from "../fixture.mts"
 import { expect, phone, skewClock, test } from "../support/contexts.mts"
@@ -97,9 +96,9 @@ test.describe("focus as pages open and close", () => {
 test.describe("search, the grabber, and the dialogs", () => {
   test("[G-40] the arrow keys move search's active suggestion, and the home under it is inert and hidden while it's searched", async ({ page, fixture }) => {
     await open(page, fixture.origin, "/map/")
-    const parts = sheet(page).panel.getByRole("navigation", { name: "Parts of the page", includeHidden: true })
-    await expect(parts).toBeAttached()
-    expect(await parts.evaluate(element => element.closest("[inert]") === null)).toBe(true)
+    const agenda = sheet(page).panel.locator(".agenda")
+    await expect(agenda).toBeAttached()
+    expect(await agenda.evaluate(element => element.closest("[inert]") === null)).toBe(true)
     await search(page).field.focus()
     await search(page).type("Hall")
     await expect(search(page).options.nth(1)).toBeVisible()
@@ -111,7 +110,7 @@ test.describe("search, the grabber, and the dialogs", () => {
     expect(second).toBeTruthy()
     expect(second).not.toBe(first)
     expect(await page.locator(`[id="${second}"]`).getAttribute("role")).toBe("option")
-    expect(await parts.evaluate(element => element.closest("[inert]") !== null && element.closest("[aria-hidden=true]") !== null)).toBe(true)
+    expect(await agenda.evaluate(element => element.closest("[inert]") !== null && element.closest("[aria-hidden=true]") !== null)).toBe(true)
   })
 
   test("[G-42] the grabber lowers and raises the panel by Enter and by Space, its name saying which it will do", async ({ page, fixture }) => {
@@ -230,40 +229,6 @@ test.describe("forced colors", () => {
     expect(await look(chip)).not.toBe(await look(other))
   })
 })
-
-/** The contrast of an element's text with what's behind it, by WCAG 2.1, its background layers composited */
-const contrastOf = async (locator: Locator) => {
-  // Every layer from the element down to the page's own, read in Node, where colorjs is
-  const { color, layers } = await locator.evaluate(element => {
-    const layers: string[] = []
-    for (let at: Element | null = element; at; at = at.parentElement)
-      layers.push(getComputedStyle(at).backgroundColor)
-    return { color: getComputedStyle(element).color, layers }
-  })
-  const parsed = layers.map(layer => new Color(layer))
-  const opaque = parsed.findIndex(layer => layer.alpha === 1)
-  let behind = opaque === -1 ? new Color("white") : parsed[opaque]
-  for (const layer of parsed.slice(0, opaque === -1 ? undefined : opaque).reverse())
-    behind = behind.mix(layer.clone().set("alpha", 1), Number(layer.alpha), { space: "srgb" })
-  const text = new Color(color)
-  const shown = Number(text.alpha) < 1 ? behind.mix(text.clone().set("alpha", 1), Number(text.alpha), { space: "srgb" }) : text
-  return Math.round(shown.contrast(behind, "WCAG21") * 100) / 100
-}
-
-for (const colorScheme of ["light", "dark"] as const)
-  test.describe(`in the ${colorScheme} theme`, () => {
-    test.use({ colorScheme })
-
-    test(`[A11Y-05] the home's part not in view reads at 3:1 or more, as large text, in the ${colorScheme} theme`, async ({ page, fixture }) => {
-      await open(page, fixture.origin, "/map/")
-      const parts = sheet(page).panel.getByRole("navigation", { name: "Parts of the page" }).getByRole("link")
-      await expect(parts.first()).toBeVisible()
-      const notCurrent = parts.and(page.locator(":not([aria-current=true])")).first()
-      // What already holds: one part is the current one, and another isn't
-      await expect(parts.and(page.locator("[aria-current=true]"))).toHaveCount(1)
-      expect(await contrastOf(notCurrent)).toBeGreaterThanOrEqual(3)
-    })
-  })
 
 const laundry = things.laundry.ordinary
 const room = laundry && ROOMS.find(({ name }) => `/laundry/${slug(name)}/` === laundry.path)

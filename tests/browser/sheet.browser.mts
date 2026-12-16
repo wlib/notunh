@@ -144,7 +144,7 @@ test.describe(() => {
 
     await page.clock.setFixedTime(tuesday("12:00"))
     await open(page, fixture.origin, "/map/")
-    const dining = page.locator("#today").getByRole("list", { name: "Dining" })
+    const dining = page.getByRole("region", { name: "Today" }).getByRole("list", { name: "Dining" })
     const hall = dining.getByRole("link", { name: new RegExp(first.name) })
     await expect(dining.getByRole("link")).toHaveCount(2)
     await expect(hall).toContainText(new RegExp(`Open until ${clockOf(today, spans(today)[0][1])}`))
@@ -171,13 +171,11 @@ test.describe(() => {
 
     await page.clock.setFixedTime(tuesday("22:30"))
     await page.reload()
-    await expect(page.locator("#campus").getByRole("button", { name: /^Dining/ })).toContainText(new RegExp(`Closed · \\S+ opens tomorrow ${opens}`))
+    await expect(page.getByRole("list", { name: "Campus" }).getByRole("button", { name: /^Dining/ })).toContainText(new RegExp(`Closed · \\S+ opens tomorrow ${opens}`))
     await expect(dining).toHaveCount(0)
     await shoot(page, "dining-closed")
-    // Where Campus says when the next opens, scrolled to at once
-    await page.emulateMedia({ reducedMotion: "reduce" })
-    await page.locator(".parts").getByRole("link", { name: "Campus" }).tap()
-    await expect(page.locator(".parts a[aria-current]")).toHaveText("Campus")
+    // Where Campus says when the next opens
+    await page.getByRole("list", { name: "Campus" }).scrollIntoViewIfNeeded()
     await shoot(page, "dining-closed-campus")
   })
 })

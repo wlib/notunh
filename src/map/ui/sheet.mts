@@ -126,6 +126,12 @@ export const makeSheet = (panel: HTMLElement, grabber: HTMLElement, header: HTML
   // The grabber only shows when the panel is a sheet
   const isSheet = () => grabber.offsetParent !== null
 
+  /** The field of the sheet's being typed in, if one is */
+  const typedIn = () => {
+    const field = document.activeElement
+    return field instanceof HTMLElement && panel.contains(field) && field.matches("input, textarea") ? field : undefined
+  }
+
   /** A field to bring into sight once the sheet's at rest, as the keyboard has come up under it */
   let reveal: Element | undefined
   const revealField = () => {
@@ -261,6 +267,9 @@ export const makeSheet = (panel: HTMLElement, grabber: HTMLElement, header: HTML
   watch([detent], () => {
     panel.classList.toggle("lowered", detent.value === "lowered")
     grabber.setAttribute("aria-label", detent.value === "lowered" ? "Raise the panel" : "Lower the panel")
+    // Lowered, the keyboard goes too, as what it was typing in is put away
+    if (detent.value === "lowered")
+      typedIn()?.blur()
     move()
   })
   // The room it has changing sets it at its detent again, and what it shows changing size is scrolled on to where
@@ -281,9 +290,11 @@ export const makeSheet = (panel: HTMLElement, grabber: HTMLElement, header: HTML
   // Dragged to any height between lowered and tall, and on into scrolling the body, by the grabber or the header, or
   // by the content when its first move makes the touch the sheet's. Tapping the grabber or the header toggles it,
   // and taps on anything else are left alone. A touch only becomes a drag once it's moved, so a tap changes nothing
-  // about the sheet, and a field never starts one: what it opens, a keyboard or a picker, is placed by where the
-  // field is as it's touched
-  let touched: { x: number, y: number, at: number, isHandle: boolean, canGoBack: boolean, owner?: Owner } | undefined
+  // about the sheet, and a field tapped opens its keyboard or picker where it is. Where a touch starts says what a
+  // drag from there moves: from the handle, the grabber or the header, the sheet alone; from the home's search, its
+  // buttons too, the sheet alone as well, though a tap there is the search's; from the rest of the content, the sheet
+  // and on into scrolling
+  let touched: { x: number, y: number, at: number, from: "handle" | "search" | "content", canGoBack: boolean, owner?: Owner } | undefined
   /**
    * A drag in hand: the finger's last y and when, how fast its travel is changing, and the sheet as the drag found
    * it, laid out in a box as tall as tall, with its travel from there and its furthest (travelOf in detents.mts)
@@ -310,9 +321,9 @@ export const makeSheet = (panel: HTMLElement, grabber: HTMLElement, header: HTML
 
   /**
    * Takes the sheet up from where it is, laid out to move anywhere between lowered and tall and, by its content, to
-   * scroll on past it; by its handle it goes no further than tall, and leaves the content scrolled as it is
+   * scroll on past it; alone, as by its handle, it goes no further than tall, and leaves the content scrolled as it is
    */
-  const grab = (y: number, at: number, isHandle: boolean) => {
+  const grab = (y: number, at: number, isAlone: boolean) => {
     const { half, tall } = caps()
     const extent = extentNow()
     const scrolled = body.scrollTop - translated(content)
@@ -326,7 +337,7 @@ export const makeSheet = (panel: HTMLElement, grabber: HTMLElement, header: HTML
     const most = maxScroll()
     // At tall to the fraction of a px that a rect can be off by is at tall
     const { from, base, most: furthest } =
-      isHandle ? { from: extent, base: scrolled, most: height } : travelOf({ lowered, tall: height }, extent >= height - 1 ? height : extent, scrolled, most)
+      isAlone ? { from: extent, base: scrolled, most: height } : travelOf({ lowered, tall: height }, extent >= height - 1 ? height : extent, scrolled, most)
     drag = { y, at, velocity: 0, travel: from, visible: NaN, box: height, base, most: furthest, maxScroll: most, lowered, half, tall: height }
     show(from)
     return drag
@@ -372,7 +383,7 @@ export const makeSheet = (panel: HTMLElement, grabber: HTMLElement, header: HTML
     if (dx === 0 && dy === 0)
       return
     const isTall = extentNow() >= caps().tall - 1
-    const canScroll = body.scrollTop < maxScroll() - 1
+    const canScroll = touched.from === "content" && body.scrollTop < maxScroll() - 1
     const whose = owner({ isTall, canScroll, canGoBack: touched.canGoBack, dx, dy })
     if (whose === "content")
       touched = undefined
@@ -392,13 +403,17 @@ export const makeSheet = (panel: HTMLElement, grabber: HTMLElement, header: HTML
       return
     const target = event.target as Element
     touched = undefined
-    // Fields keep the pointer, and a question asked does; so do links and buttons in the header, which is otherwise a
-    // handle
-    if (!isSheet() || target.closest("input, textarea, select, dialog"))
+    // A question asked keeps the pointer, as does a field of many lines being typed in, which scrolls, and any field
+    // from a mouse, which opens it as it's pressed. A finger only opens a field with a tap, so a drag up or down from
+    // one is the sheet's, as from anything else, the keyboard up or not, while one across it is the field's, for its
+    // cursor. Links and buttons in the header, which is otherwise a handle, keep theirs too
+    const field = target.closest("input, textarea, select")
+    if (!isSheet() || target.closest("dialog") || field && (event.pointerType === "mouse" || field === document.activeElement && field.matches("textarea")))
       return
     const isHandle = target.closest(".grabber, .panel-header") !== null && !target.closest("a, button:not(.grabber)")
-    const canGoBack = !isHandle && !swipe && canSwipeBack({ hasPage: pages.hasPage(), x: event.clientX, inScroller: inScroller(target) })
-    touched = { x: event.clientX, y: event.clientY, at: event.timeStamp, isHandle, canGoBack, owner: isHandle ? "sheet" : undefined }
+    const from = isHandle ? "handle" : target.closest(".search-row") ? "search" : "content"
+    const canGoBack = from === "content" && !field && !swipe && canSwipeBack({ hasPage: pages.hasPage(), x: event.clientX, inScroller: inScroller(target) })
+    touched = { x: event.clientX, y: event.clientY, at: event.timeStamp, from, canGoBack, owner: isHandle ? "sheet" : undefined }
     // A handle holds the pointer from the start, so a drag up off the sheet still moves it; anything else only once
     // it's a drag, as a click goes to whatever holds the pointer when it's let go
     if (isHandle)
@@ -443,7 +458,7 @@ export const makeSheet = (panel: HTMLElement, grabber: HTMLElement, header: HTML
       panel.setPointerCapture(event.pointerId)
     }
     // From where and when it was touched, so the first move's speed is over the time since, not an instant
-    const held = drag ?? grab(touched.y, touched.at, touched.isHandle)
+    const held = drag ?? grab(touched.y, touched.at, touched.from !== "content")
     const was = held.travel
     const travel = show(was + held.y - event.clientY)
     held.velocity = (travel - was) / Math.max(1, event.timeStamp - held.at)
@@ -461,7 +476,7 @@ export const makeSheet = (panel: HTMLElement, grabber: HTMLElement, header: HTML
     }
     if (!drag) {
       // A tap on the grabber or the header toggles it
-      if (wasTouched?.isHandle && event.type === "pointerup")
+      if (wasTouched?.from === "handle" && event.type === "pointerup")
         toggle()
       return
     }
@@ -516,8 +531,8 @@ export const makeSheet = (panel: HTMLElement, grabber: HTMLElement, header: HTML
       document.documentElement.style.setProperty("--keyboard-inset", px(keyboard))
       settle()
       // The field typed in, in sight above the keyboard once the sheet's at rest there, now or after its slide
-      if (isNew && covered && panel.contains(document.activeElement) && document.activeElement!.matches("input, textarea"))
-        reveal = document.activeElement!
+      if (isNew && covered)
+        reveal = typedIn()
       if (!panel.classList.contains("moving"))
         revealField()
     }

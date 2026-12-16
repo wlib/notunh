@@ -616,6 +616,52 @@ test("a flick down on the content at its top lowers the sheet, and at tall a pul
   await holds(page, half)
 })
 
+test("a finger dragging up or down from the search moves the sheet and opens no keyboard, at any height, and a tap on it still does", async ({ page, fixture }) => {
+  test.skip(test.info().project.name === "webkit", "WebKit makes no touches from script, and a mouse opens a field as it's pressed")
+  await open(page, fixture.origin, "/map/")
+  const half = await sheetHeight(page)
+  const field = page.getByPlaceholder("Search campus")
+  const from = async () => {
+    const { x, y, width, height } = (await field.boundingBox())!
+    return [x + width / 2, y + height / 2] as const
+  }
+  const isTyping = () => field.evaluate(element => element === document.activeElement)
+
+  await finger(page, ...await from(), 250)
+  expect(await sheetHeight(page)).toBeLessThan(half - 150)
+  expect(await isTyping()).toBe(false)
+  await finger(page, ...await from(), -250)
+  await holds(page, half)
+  await finger(page, ...await from(), -420)
+  expect(await sheetHeight(page)).toBeGreaterThan(half + 100)
+  expect(await isTyping()).toBe(false)
+
+  // Nor does the pull run on into the content at tall, as one from in the content does
+  expect(await scrollOf(page)).toBe(0)
+  await finger(page, ...await from(), -60)
+  expect(await scrollOf(page)).toBe(0)
+
+  const tall = await sheetHeight(page)
+  await field.tap()
+  expect(await isTyping()).toBe(true)
+  // Being typed in, it moves the sheet just the same, never the content, and lowered, it's typed in no more
+  await finger(page, ...await from(), -60)
+  await holds(page, tall)
+  expect(await scrollOf(page)).toBe(0)
+  expect(await isTyping()).toBe(true)
+  await finger(page, ...await from(), tall - 60, { steps: 20 })
+  expect(await sheetHeight(page)).toBeLessThan(half - 150)
+  expect(await isTyping()).toBe(false)
+
+  // Nor once lowered by a tap on the handle
+  await field.tap()
+  expect(await isTyping()).toBe(true)
+  await holds(page, half)
+  await page.locator(".grabber").tap({ position: { x: 195, y: 8 } })
+  await expect.poll(isTyping).toBe(false)
+  expect(await sheetHeight(page)).toBeLessThan(half - 150)
+})
+
 test("a flick moves the sheet one detent on, and let go after a rest it settles at the nearest", async ({ page, fixture }) => {
   test.slow()
   await open(page, fixture.origin, "/map/")

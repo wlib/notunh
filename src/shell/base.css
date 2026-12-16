@@ -190,6 +190,55 @@ select {
   white-space: nowrap;
 }
 
+/* A row that scrolls sideways out to the edges of what it's in, --side from it on either side, blurring into them only
+   where there's more: each end's blur rests beside the row, over its own margin, and sticks at the edge once the row
+   runs past it. The row is the one child, as long as all that's in it, which is as far as what's stuck in it can go.
+   Anything sticking out of it up or down, like the room for a tap around a chip, would have it scroll that way too */
+.sideways {
+  --side: 1rem;
+
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  margin-inline: calc(-1 * var(--side));
+}
+
+.sideways::-webkit-scrollbar {
+  display: none;
+}
+
+.sideways > * {
+  display: flex;
+  gap: 0.375rem;
+  inline-size: max-content;
+  min-inline-size: 100%;
+}
+
+.sideways > ::before,
+.sideways > ::after {
+  content: "";
+  position: sticky;
+  z-index: 1;
+  flex: none;
+  align-self: stretch;
+  inline-size: var(--side);
+  background: color-mix(in oklch, var(--surface) 70%, transparent);
+  backdrop-filter: blur(0.25rem);
+  pointer-events: none;
+}
+
+.sideways > ::before {
+  inset-inline-start: 0;
+  margin-inline-end: -0.375rem;
+  mask: linear-gradient(to left, var(--fade));
+}
+
+.sideways > ::after {
+  inset-inline-end: 0;
+  margin-inline-start: -0.375rem;
+  mask: linear-gradient(to right, var(--fade));
+}
+
 /* Text in a chip or row that's cut short rather than pushing it wider, like a long place's name */
 .truncate {
   min-inline-size: 0;

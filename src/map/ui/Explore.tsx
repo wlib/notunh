@@ -158,12 +158,12 @@ export const ExploreView = () => {
   return (
     <>
       <Head title="Clubs & activities" poster={() => <Counted value={state.listings.value.filter(listing => listing.sessions.length).length} one="activity meeting" other="activities meeting" />} />
-      <div class="chips filters" role="group" aria-label="Could I go?">
+      <div class="sideways filters" role="group" aria-label="Could I go?"><div>
         <FilterChip label="Meets today" isOn={() => filters.value.today} toggle={() => set({ today: !filters.peek().today })} />
         <FilterChip label="Drop-in" isOn={() => filters.value.dropIn} toggle={() => set({ dropIn: !filters.peek().dropIn })} />
         {day}
         {part}
-      </div>
+      </div></div>
       {() => {
         const now = nowMs()
         const chosen = filters.value
@@ -179,12 +179,12 @@ export const ExploreView = () => {
         const followed = matching.filter(listing => state.isFollowing(listing.key))
         const shown = matching.filter(listing => !state.isFollowing(listing.key))
         return <>
-          <div class="chips interests" role="group" aria-label="Interests">
+          <div class="sideways interests" role="group" aria-label="Interests"><div>
             <FilterChip label="All" isOn={() => !filters.value.interest} toggle={() => set({ interest: undefined })} />
             {interests.map(interest =>
               <FilterChip label={interest} isOn={() => filters.value.interest === interest} toggle={() => set({ interest: filters.peek().interest === interest ? undefined : interest })} />
             )}
-          </div>
+          </div></div>
           <p class="view-facts muted"><Counted value={matching.length} one="activity" other="activities" />{unposted.length > 0 && <> · <Count value={unposted.length} /> more clubs haven't posted a meeting</>}</p>
           {followed.length > 0 && <>
             <h2 class="eyebrow">Following</h2>

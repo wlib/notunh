@@ -87,11 +87,11 @@ export const Photos = ({ name, photos }: { name: string, photos: readonly Photo[
   }
   return (
     <>
-      <ul class="photo-strip" aria-label="Photos">
+      <div class="sideways photo-strip"><ul aria-label="Photos">
         {photos.map((photo, i) =>
           <li><button type="button" class="shot" onclick={() => open(i)}><Shot photo={photo} width={500} eager={i === 0} /></button></li>
         )}
-      </ul>
+      </ul></div>
       {viewer}
     </>
   )

@@ -1,7 +1,7 @@
 /** @jsxImportSource bruh/browser */
 
-// The home, under the search, as one page in two parts, each named in its own type at the top, where a tap scrolls to
-// it and the one in view is lit: Today, a timeline, and Campus, a directory (Campus.tsx). Today is one day read down:
+// The home, under the search, as one page in two parts: Today, a timeline, and under a rule, Campus, a directory
+// (Campus.tsx). Today is one day read down:
 // what you're due at next, once you have anything, as the one card, a saved class, a final, the next thing in the
 // calendars you've imported, a session you've saved, the next of an activity you follow or an event you're going to,
 // whichever is soonest or under way; then the halls serving or about to, each opening its menu (Campus.tsx); then
@@ -23,7 +23,7 @@ import { codeOf, courseOf } from "../../courses/course.mts"
 import type { Dated } from "../../courses/saved.mts"
 import { whereOf } from "../../social/event.mts"
 import { atClock, localDay } from "../../shared/time.mts"
-import { ClockTime, Day, minutesText } from "../../shell/intl.tsx"
+import { ClockTime, minutesText } from "../../shell/intl.tsx"
 import { Icon } from "../../shell/ui.tsx"
 import { Install } from "../../shell/install.tsx"
 import { capture } from "../../shell/usage.tsx"
@@ -273,8 +273,8 @@ const Today = ({ yours }: { yours: YoursNow }) => {
       <h2 class="eyebrow">Now</h2>
       <ul class="rows" aria-label="Now"><EventLines events={on} standing={() => <span class="on">On</span>} rows={NEXT_FEW} /></ul>
     </>}
-    {/* Under the part's own name, the day's list needs none unless something comes between them, and one under
-        what's on now heads something later */}
+    {/* Right under the search, the day's list needs no name, only under something else, and one under what's on now
+        heads something later */}
     {() => isOn.value
       ? (later.value.length > 0 || also.value.length > 0) && <h2 class="eyebrow">Later today</h2>
       : (next.value || serving.value.length > 0) && <h2 class="eyebrow">Today</h2>}
@@ -286,57 +286,6 @@ const Today = ({ yours }: { yours: YoursNow }) => {
   </>
 }
 
-const PARTS = ["today", "campus"] as const
-type Part = typeof PARTS[number]
-
-/** The part of the home in view, which its name at the top is lit for */
-const inView = r<Part>("today")
-
-// px a part's top may be under the names before it counts as the one in view
-const NEAR = 24
-
-/**
- * The home's two parts by name, in its largest type, staying at the top as the page scrolls under them, the one in
- * view lit, with the day beside them. Each is a link to its part, which a tap scrolls to within the sheet, leaving
- * the address and the history as they are
- */
-const Parts = () => {
-  const nav: HTMLElement =
-    <nav class="parts" aria-label="Parts of the page">
-      {PARTS.map(part =>
-        <a
-          href={`#${part}`}
-          aria-current={r(() => inView.value === part ? "true" : undefined)}
-          onclick={(event: MouseEvent) => {
-            event.preventDefault()
-            const body = nav.closest(".panel-body")
-            const to = document.getElementById(part)
-            if (!body || !to)
-              return
-            // To just under the names where they stick, at the body's top, wherever they are now
-            const top = part === PARTS[0] ? 0 : body.scrollTop + to.getBoundingClientRect().top - body.getBoundingClientRect().top - nav.offsetHeight
-            // The keyboard's focus goes with it, so the next Tab is within the part
-            to.focus({ preventScroll: true })
-            body.scrollTo({ top, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })
-          }}
-        >
-          {part[0].toUpperCase() + part.slice(1)}
-        </a>
-      )}
-      <span class="parts-day eyebrow">{() => <Day of={today.value} weekday="short" month="short" day="numeric" />}</span>
-    </nav>
-  // The last part whose top has reached the names is the one in view, and at the page's foot the last is, as it may
-  // be too short to reach them. Heard as the sheet's body scrolls, which doesn't bubble, so on its way down
-  document.addEventListener("scroll", ({ target }) => {
-    if (!(target instanceof Element) || !target.contains(nav))
-      return
-    const under = target.getBoundingClientRect().top + nav.offsetHeight + NEAR
-    const isFoot = target.scrollTop + target.clientHeight >= target.scrollHeight - 2 && target.scrollTop > 0
-    inView.value = isFoot ? PARTS[PARTS.length - 1] : PARTS.findLast(part => (document.getElementById(part)?.getBoundingClientRect().top ?? Infinity) <= under) ?? PARTS[0]
-  }, { capture: true, passive: true })
-  return nav
-}
-
 export const Home = () => {
   const yours = yoursNow()
   return <section class="home">
@@ -344,14 +293,13 @@ export const Home = () => {
     <div class="home-body">
       <div class="agenda" inert={isSearching} aria-hidden={r(() => isSearching.value ? "true" : undefined)}>
         <ReminderStrip />
-        <Parts />
-        <section id="today" class="agenda-part" aria-label="Today" tabindex="-1">
+        <section class="agenda-part" aria-label="Today">
           <Today yours={yours} />
           <DaysAhead />
           <Yours yours={yours} />
           <PlanAhead />
         </section>
-        <section id="campus" class="agenda-part" aria-label="Campus" tabindex="-1">
+        <section class="agenda-part" aria-label="Campus">
           <CampusIndex />
           <Install />
           <a class="more about" href="/">About notunh ›</a>

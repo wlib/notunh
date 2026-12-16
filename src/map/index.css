@@ -392,76 +392,11 @@ body {
   gap: 0.5rem;
 }
 
-/* A part takes the focus as its name at the top is followed, only so the next Tab is within it: the scroll shows where */
-.agenda-part:focus {
-  outline: none;
-}
-
 /* The second part starts well clear of the first, under a rule, so the page reads as two */
 .agenda-part + .agenda-part {
   margin-block-start: 1.25rem;
   padding-block-start: 0.5rem;
   border-block-start: 1px solid var(--border);
-}
-
-/* The two parts by name, in the display type, kept at the top as the page scrolls under them: the one in view in ink
-   over a rule, the other muted beside it */
-.parts {
-  position: sticky;
-  inset-block-start: 0;
-  z-index: 1;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 1rem;
-  /* As wide as a row's gold wash, which would otherwise show at its sides */
-  margin-inline: -0.5rem;
-  padding-inline: 0.5rem;
-  background: var(--surface);
-}
-
-.parts a {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  min-block-size: var(--tap);
-  font-size: clamp(1.4rem, 6.5cqi, 1.6rem);
-  font-weight: 800;
-  letter-spacing: -0.035em;
-  line-height: 1.05;
-  text-decoration: none;
-  /* Muted, but 3:1 or more in either theme, as large text needs */
-  color: color-mix(in oklch, var(--muted) 75%, var(--surface));
-}
-
-.parts a:hover {
-  color: var(--muted);
-}
-
-.parts a[aria-current] {
-  color: var(--text);
-}
-
-.parts a[aria-current]::after {
-  content: "";
-  position: absolute;
-  inset: auto 0 0.3rem;
-  block-size: 0.1875rem;
-  border-radius: 999px;
-  background: var(--text);
-}
-
-/* The rule under the part in view is a background, which forced colors would draw as the page's own */
-@media (forced-colors: active) {
-  .parts a[aria-current]::after {
-    forced-color-adjust: none;
-    background: CanvasText;
-  }
-}
-
-.parts .parts-day.eyebrow {
-  margin: 0 0 0 auto;
-  font-variant-numeric: tabular-nums;
 }
 
 /* What you're due at next: the one poster in the sheet, short enough to leave the list under it in view half up */

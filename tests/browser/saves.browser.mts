@@ -50,7 +50,7 @@ test("a club's meeting saved from today's list is that meeting alone, in Yours, 
   await expect(page.getByRole("status").filter({ hasText: `Saved ${weekdayOf(now + HOUR)}` })).toBeVisible()
   await sent
   // Yours today, it's the card that leads the day, or in its place in the day's list
-  await expect(page.locator("#today").getByText("Hillel meeting").first()).toBeVisible()
+  await expect(page.getByRole("region", { name: "Today" }).getByText("Hillel meeting").first()).toBeVisible()
   await shoot(page, "saved")
   // Next week's meeting isn't saved by it
   await page.goto(`${fixture.origin}/map/event/${encodeURIComponent(`presence:hillel/meeting/${localDay(now + HOUR + WEEK)}`)}`)

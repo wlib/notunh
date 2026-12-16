@@ -152,7 +152,7 @@ test("[G-38] a fold of the week's opened, an event in it, and Back: the fold's s
 
 //#endregion
 
-//#region Today's list (HOME-07, HOME-09, HOME-10, HOME-11)
+//#region Today's list (HOME-07, HOME-09, HOME-10)
 
 test("[HOME-07] a session saved by its star on the home keeps the keyboard's focus on its star", async ({ page, fixture }) => {
   const now = noonToday()
@@ -187,16 +187,6 @@ test("[HOME-10] Later today heads something later today, never nothing", async (
   await expect(page.getByRole("list", { name: "Today" }).getByRole("button", { name: /New event/ })).toBeVisible()
   await expect(page.getByRole("list", { name: "Today" }).getByRole("button", { name: /^Save / })).toHaveCount(0)
   await expect(sheet(page).panel.getByRole("heading", { name: "Later today" })).toHaveCount(0, { timeout: 3000 })
-})
-
-test("[HOME-11] the home's Campus link takes the keyboard's focus to Campus", async ({ page, fixture }) => {
-  await page.clock.setFixedTime(noonToday())
-  await open(page, fixture.origin)
-  const campus = page.getByRole("navigation", { name: "Parts of the page" }).getByRole("link", { name: "Campus" })
-  await campus.focus()
-  await page.keyboard.press("Enter")
-  await expect(campus).toHaveAttribute("aria-current", "true")
-  await expect.poll(() => page.getByRole("region", { name: "Campus" }).evaluate(part => part.contains(document.activeElement)), { timeout: 3000 }).toBe(true)
 })
 
 //#endregion

@@ -23,6 +23,15 @@
   --sky:            oklch(87% 0.075 235);
   --on-sky:         oklch(25% 0.1 262);
   --shadow: 0 10px 30px oklch(23% 0.03 265 / 0.16), 0 1px 3px oklch(23% 0.03 265 / 0.12);
+  /* From nothing to all of it, eased, as the stops of a mask for what sinks away beneath something over it */
+  --fade:
+    transparent,
+    rgb(0 0 0 / 4%) 10%,
+    rgb(0 0 0 / 16%) 22%,
+    rgb(0 0 0 / 50%) 42%,
+    rgb(0 0 0 / 84%) 64%,
+    rgb(0 0 0 / 96%) 82%,
+    black;
   /* Sheets and cards, fields and cards within them, and buttons */
   --radius-l: 1.125rem;
   --radius-m: 0.75rem;

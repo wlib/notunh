@@ -6,7 +6,7 @@
 // long page to a short one, a field's suggestions coming and going, or a trip being planned leaves it where it was.
 // Only a drag, the grabber, or something new asking a lowered sheet up moves it
 //
-// Its grabber and header stay put; only the body below them scrolls. Dragging and scrolling are one motion, as a
+// Its grabber and header stay put; only the body scrolls, beneath them. Dragging and scrolling are one motion, as a
 // phone's own sheets have them: below tall, a pull anywhere moves the sheet, and a pull up that reaches tall runs on
 // into scrolling the body; at tall, the body scrolls as ever when pulled up, and pulled down it's taken back to its
 // top and the sheet comes down after, in the one pull. Its first move decides whose a touch is (owner in
@@ -102,7 +102,7 @@ export const makeSheet = (panel: HTMLElement, grabber: HTMLElement, header: HTML
   const loweredExtent = () => {
     const search = pages.hasPage() ? null : body.querySelector(".search-row")
     const shown = search
-      ? body.offsetTop + search.getBoundingClientRect().bottom - content.getBoundingClientRect().top
+      ? content.offsetTop + search.getBoundingClientRect().bottom - content.getBoundingClientRect().top
       : header.offsetTop + header.offsetHeight
     return shown + parseFloat(getComputedStyle(body).paddingBottom) - keyboard
   }
@@ -282,9 +282,13 @@ export const makeSheet = (panel: HTMLElement, grabber: HTMLElement, header: HTML
   for (const element of [app, panel, header, content])
     resized.observe(element)
 
-  // Anything taking focus in the sheet, like a field, needs it up
-  panel.addEventListener("focusin", raise)
-  // The header draws a line under itself once the body has scrolled beneath it
+  // Anything taking focus in the sheet, like a field, needs it up, but the grabber, which Chrome focuses as it's tapped,
+  // right after the tap has lowered the sheet
+  panel.addEventListener("focusin", ({ target }) => {
+    if (target !== grabber)
+      raise()
+  })
+  // The header blurs the body once it has scrolled beneath it
   body.addEventListener("scroll", () => panel.classList.toggle("scrolled", body.scrollTop > 0), { passive: true })
 
   // Dragged to any height between lowered and tall, and on into scrolling the body, by the grabber or the header, or

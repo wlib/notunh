@@ -660,6 +660,37 @@ test("a finger dragging up or down from the search moves the sheet and opens no 
   expect(await sheetHeight(page)).toBeLessThan(half - 150)
 })
 
+test("the content starts under the handle and the header, and what scrolls beneath them is blurred, out of a finger's reach, and brought back out as it takes focus", async ({ page, fixture }) => {
+  await withWeeks(page, Date.now())
+  /** Where the handle and the header end, where the content starts, and what a finger at the header's far end touches */
+  const head = () => page.evaluate(() => {
+    const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect()
+    const grabber = rect(".grabber")
+    return {
+      under:   Math.max(grabber.bottom, rect(".panel-header").bottom),
+      content: rect(".panel-content").top,
+      touched: document.elementFromPoint(grabber.right - 24, grabber.bottom - 2)?.className
+    }
+  })
+  // Each with a button at its content's top, as Playwright's WebKit brings no field into sight as it takes focus
+  for (const [path, first] of [["/map/", page.locator(".search-row").getByRole("button").first()], ["/map/place/Huddleston+Hall", page.locator(".view").getByRole("button").first()]] as const) {
+    await open(page, fixture.origin, path)
+    await expect(first).toBeVisible()
+    await sheetHeight(page)
+    const { under, content } = await head()
+    expect(content).toBeGreaterThanOrEqual(under - 0.5)
+    await expect(page.locator(".panel")).not.toHaveClass(/scrolled/)
+
+    await page.locator(".panel-body").evaluate(body => body.scrollTop = 240)
+    await expect(page.locator(".panel")).toHaveClass(/scrolled/)
+    await expect.poll(() => page.locator(".panel").evaluate(panel => getComputedStyle(panel, "::before").opacity)).toBe("1")
+    expect(await head()).toEqual({ under, content: content - 240, touched: "grabber" })
+    expect((await first.boundingBox())!.y).toBeLessThan(under)
+    await first.focus()
+    expect((await first.boundingBox())!.y).toBeGreaterThanOrEqual(under - 0.5)
+  }
+})
+
 test("a flick moves the sheet one detent on, and let go after a rest it settles at the nearest", async ({ page, fixture }) => {
   test.slow()
   await open(page, fixture.origin, "/map/")

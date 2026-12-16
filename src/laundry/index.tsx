@@ -6,7 +6,7 @@ import "./index.css"
 import { r } from "bruh/reactive"
 import { mount } from "bruh/browser"
 import { isFromList, isUnknownRoom, openRoom } from "./state.mts"
-import { AppTitle, PageHead } from "../shell/ui.tsx"
+import { AppTitle, Icon, PageHead } from "../shell/ui.tsx"
 import { RoomList } from "./ui/RoomList.tsx"
 import { RoomView } from "./ui/RoomView.tsx"
 
@@ -17,7 +17,7 @@ import { RoomView } from "./ui/RoomView.tsx"
 const Head = () =>
   () => openRoom.value && isFromList.value
     ? <header class="page-head">
-        <a class="back" href="/laundry/" onclick={(event: MouseEvent) => { event.preventDefault(); history.back() }}><span aria-hidden="true">‹</span> All rooms</a>
+        <a class="back" href="/laundry/" onclick={(event: MouseEvent) => { event.preventDefault(); history.back() }}><Icon name="back" />All rooms</a>
         <AppTitle page="Laundry" />
       </header>
     : <PageHead page="Laundry" sheet="/map/laundry" />

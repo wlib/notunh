@@ -32,6 +32,6 @@ export const Icon = ({ name }: { name: string }) =>
  */
 export const PageHead = ({ page, sheet }: { page: string, sheet: string }) =>
   <header class="page-head">
-    <a class="back" href={sheet} data-back><span aria-hidden="true">‹</span> Map</a>
+    <a class="back" href={sheet} data-back><Icon name="back" />Map</a>
     <AppTitle page={page} />
   </header>

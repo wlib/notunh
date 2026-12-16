@@ -10,7 +10,7 @@ import { DATA_WORDS } from "./state/data.mts"
 import { missing, settled } from "../shell/build.mts"
 import { askClock, isClockOff } from "../shell/clock.mts"
 import { notLoaded } from "../shell/observed.mts"
-import { MapTitle } from "../shell/ui.tsx"
+import { Icon, MapTitle } from "../shell/ui.tsx"
 import { Home } from "./ui/Home.tsx"
 import { topUpClasses } from "./ui/Remind.tsx"
 import { open as openReminder } from "./ui/Reminders.tsx"
@@ -68,7 +68,7 @@ mount(document.getElementById("app")!, () => {
     <header class="panel-header">
       {() => !isPage.value && <MapTitle />}
       <button type="button" class="back" hidden={r(() => !isPage.value)} aria-label={r(() => `Back to ${backTo.value}`)} onclick={() => state.back()}>
-        <span aria-hidden="true">‹</span> {backTo}
+        <Icon name="back" />{backTo}
       </button>
     </header>
 

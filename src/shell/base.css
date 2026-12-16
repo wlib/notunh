@@ -392,7 +392,6 @@ a {
   justify-self: start;
   display: inline-flex;
   align-items: center;
-  gap: 0.3em;
   min-inline-size: var(--tap);
   min-block-size: var(--tap);
   padding: 0;
@@ -420,6 +419,15 @@ a {
 
 .icon-close {
   --icon: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.25' stroke-linecap='round'><path d='M6.5 6.5l11 11M17.5 6.5l-11 11'/></svg>");
+}
+
+/* Back's chevron, as tall as the capital beside it and as heavy as its letters, its own margin the gap between them */
+.icon-back {
+  --icon: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 16' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'><path d='M8 2 2 8l6 6'/></svg>");
+  inline-size: 0.55em;
+  block-size: 0.88em;
+  margin-inline-end: 0.3em;
+  vertical-align: -0.08em;
 }
 
 .icon-swap {

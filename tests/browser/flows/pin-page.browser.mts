@@ -125,8 +125,10 @@ test.describe("one of people's own", () => {
     await expect(sheet(page).heading).toHaveText("Edit event")
     await expect(sheet(page).back).toBeVisible()
     const lines = await sheet(page).back.evaluate(back => {
+      // Its words alone, as the chevron before them is as tall as a capital, not the line
       const range = document.createRange()
-      range.selectNodeContents(back)
+      range.setStartAfter(back.querySelector(".icon")!)
+      range.setEnd(back, back.childNodes.length)
       return new Set([...range.getClientRects()].filter(({ width }) => width > 0).map(({ top }) => Math.round(top / 4))).size
     })
     expect(lines).toBe(1)

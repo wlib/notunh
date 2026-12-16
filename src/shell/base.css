@@ -740,7 +740,8 @@ a {
 }
 
 .remind-sheet::backdrop {
-  background: oklch(0% 0 0 / 0.35);
+  background: oklch(0% 0 0 / 0.25);
+  backdrop-filter: blur(0.5rem);
 }
 
 .remind-sheet-body {
@@ -848,7 +849,8 @@ a {
 }
 
 .confirm::backdrop {
-  background: oklch(0% 0 0 / 0.35);
+  background: oklch(0% 0 0 / 0.25);
+  backdrop-filter: blur(0.5rem);
 }
 
 .confirm p {

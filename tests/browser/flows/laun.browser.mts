@@ -161,16 +161,17 @@ test.describe("a room's page", () => {
     const now = Date.now()
     await page.clock.setFixedTime(now)
     await routeCounts(page, () => summariesOf(now, ROOMS))
+    // Numbers no time of day has in it, as a tile's found by its number alone
     await routeRooms(page, () => now, [
-      { kind: "dryer", number: "17", status: "running", raw: "IN_USE", remaining: 10 * 60, ago: 15 * 60_000 },
-      { kind: "dryer", number: "18", status: "running", raw: "IN_USE", remaining: 30 * 60, ago: 15 * 60_000 }
+      { kind: "dryer", number: "117", status: "running", raw: "IN_USE", remaining: 10 * 60, ago: 15 * 60_000 },
+      { kind: "dryer", number: "118", status: "running", raw: "IN_USE", remaining: 30 * 60, ago: 15 * 60_000 }
     ])
     await open(page, fixture.origin, pathOf(first.id))
     // One short of its end counts down to it
-    await expect(tileOf(page, "18")).toContainText(/15 min/)
-    await expect(tileOf(page, "18")).toContainText(clockTime(now + 15 * 60_000))
-    await expect(tileOf(page, "17")).toBeVisible()
-    await expect(tileOf(page, "17")).toContainText(/done|finish/i)
+    await expect(tileOf(page, "118")).toContainText(/15 min/)
+    await expect(tileOf(page, "118")).toContainText(clockTime(now + 15 * 60_000))
+    await expect(tileOf(page, "117")).toBeVisible()
+    await expect(tileOf(page, "117")).toContainText(/done|finish/i)
   })
 
   test("[LAUN-09] a machine's tile says which kind it is with its number: \"Washer 2, 20 min, until …\"", async ({ page, fixture }) => {

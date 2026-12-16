@@ -71,10 +71,14 @@ body {
   inset: env(safe-area-inset-top) 3.25rem auto 0;
 }
 
-/* The grabber and the header stay put at the top; the body below them is all that scrolls */
+/* The grabber and the header stay put at the top; the body is all that scrolls, beginning under them and passing
+   beneath them */
 .panel {
   --gap:   clamp(0.5rem, 2cqi, 0.875rem);
   --inset: clamp(0.75rem, 3.5cqi, 1rem);
+  /* The header's own height, and how far down the body's content starts: under the handle, the header, and a gap */
+  --header: 0.875rem;
+  --head:   calc(0.5rem + var(--header) + var(--gap));
 
   grid-area: 2 / 1;
   /* The sheet measures its header and body from here */
@@ -91,17 +95,61 @@ body {
      toolbar float above the keys, left out of the visual viewport the sheet's detents stand on, so a sheet that
      stopped at its floor would leave a gap of map between it and the keys */
   block-size: calc(var(--sheet-max, min(45cqb, 40rem)) + var(--keyboard));
+  /* Never larger than its room in the app's grid, whatever it holds */
+  min-inline-size: 0;
+  min-block-size: 0;
   translate: 0 var(--sheet-drop);
-  overflow: hidden;
+  /* What's in it rounds itself to this, as clipped here, the header's blur wouldn't fade out in Chromium */
   border-radius: var(--radius-l) var(--radius-l) 0 0;
   background: var(--surface);
   box-shadow: var(--shadow);
   overflow-wrap: break-word;
 }
 
+/* A page's header is as tall as Back in it */
+.panel:has(> .panel-header > .back:not([hidden])) {
+  --header: var(--tap);
+}
+
+/* What passes beneath the handle and the header sinks into the sheet little by little, from well under the header up to
+   the panel's top: the first layer tints it and softens it a touch, and the second blurs it more toward the top, so
+   nothing is seen both sharp and blurred where either starts */
+.panel::before,
+.panel::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  border-radius: inherit;
+  pointer-events: none;
+  mask: linear-gradient(to top, var(--fade));
+  opacity: 0;
+  transition: opacity 250ms;
+}
+
+.panel::before {
+  block-size: calc(var(--head) + 2rem);
+  background: color-mix(in oklch, var(--surface) 94%, transparent);
+  backdrop-filter: blur(0.125rem);
+}
+
+.panel::after {
+  block-size: calc(var(--head) + 0.5rem);
+  backdrop-filter: blur(0.5rem);
+}
+
+.panel.scrolled::before,
+.panel.scrolled::after {
+  opacity: 1;
+}
+
 .panel-body {
   flex: 1 1 auto;
   min-block-size: 0;
+  /* From the panel's top, behind the handle and the header, which its content, and what's brought into sight, is under */
+  margin-block-start: calc(-1 * var(--head));
+  padding-block-start: var(--head);
+  scroll-padding-block-start: var(--head);
   padding-inline: var(--inset);
   /* Its end clear of the keyboard, and whatever's brought into sight kept above it, as the box goes on behind it */
   padding-block-end: calc(max(var(--inset), env(safe-area-inset-bottom)) + var(--keyboard));
@@ -119,13 +167,12 @@ body {
   translate: 0 var(--sheet-shift);
 }
 
-/* Dragging the header moves the sheet, never the page; a hairline under it says the body has scrolled beneath. It
-   lies over the grabber, which takes what's beside Back. On the home, with no Back, it's only room for a
-   finger on the handle, as a drag starting on the search below is the field's */
+/* Dragging the header moves the sheet, never the page. It lies over the grabber, which takes what's beside Back. On
+   the home, with no Back, it's only room for a tap on the handle above the search */
 .panel-header {
   flex: none;
-  z-index: 1;
-  min-block-size: 0.875rem;
+  z-index: 2;
+  min-block-size: var(--header);
   padding-inline: var(--inset);
   pointer-events: none;
   touch-action: none;
@@ -133,10 +180,6 @@ body {
 
 .panel-header > * {
   pointer-events: auto;
-}
-
-.panel.scrolled .panel-header {
-  box-shadow: 0 1px 0 var(--border);
 }
 
 /* Dragged by its content, nothing in it is selected along the way */
@@ -188,17 +231,18 @@ body {
   visibility: hidden;
 }
 
-/* A handle to drag or tap the sheet down and back up by, a finger's height, drawn at the sheet's very top, so the
-   header and the search lie over the rest of it */
+/* A handle to drag or tap the sheet down and back up by, drawn at the sheet's very top and reaching down to where the
+   content starts, so the header lies over it and nothing passing beneath either is touched */
 .grabber {
   flex: none;
+  z-index: 2;
   display: grid;
   place-items: start center;
-  block-size: var(--tap);
-  margin-block-end: calc(0.5rem - var(--tap) - var(--gap));
+  block-size: var(--head);
+  margin-block-end: calc(0.5rem - var(--head) - var(--gap));
   padding: 0.5rem 0 0;
   border: none;
-  background: var(--surface);
+  background: none;
   touch-action: none;
 }
 
@@ -219,6 +263,8 @@ body {
 
 @container app (inline-size >= 48rem) {
   .panel {
+    --head: 0px;
+
     grid-area: 1 / 1;
     align-self: start;
     justify-self: start;
@@ -232,7 +278,13 @@ body {
   }
 
   .panel:has(> .shell) {
-    min-block-size: auto;
+    min-block-size: 0;
+  }
+
+  /* Under the header here, so only its end is at the panel's corners */
+  .panel-body,
+  .panel > .shell {
+    clip-path: inset(0 round 0 0 var(--radius-l) var(--radius-l));
   }
 
   .panel-content {
@@ -247,9 +299,19 @@ body {
     display: none;
   }
 
+  .panel::before,
+  .panel::after {
+    display: none;
+  }
+
   .panel-header {
     min-block-size: 0;
     touch-action: auto;
+  }
+
+  /* The panel stands still, its header over nothing, so a line says the body has scrolled out from under it */
+  .panel.scrolled .panel-header:has(> .back:not([hidden])) {
+    box-shadow: 0 1px 0 var(--border);
   }
 
   /* With no Back in it, it leaves no gap either */
@@ -349,8 +411,10 @@ body {
   color: var(--muted);
 }
 
+/* Drawn within the field, as beside the map, where the body starts at it, a ring around it would be clipped */
 .search-field:focus-within {
   outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 /* At least 16px so iOS doesn't zoom in on focus */

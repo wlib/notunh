@@ -151,7 +151,9 @@ export const WeekView = () => {
     const head = document.getElementById(`${partOf(day)}-name`)
     if (!body || !head)
       return
-    const top = body.scrollTop + head.getBoundingClientRect().top - body.getBoundingClientRect().top - strip.offsetHeight
+    // Where the strip ends once it sticks, under the body's padding, which is the sheet's own header's
+    const under = parseFloat(getComputedStyle(body).paddingTop) + strip.offsetHeight
+    const top = body.scrollTop + head.getBoundingClientRect().top - body.getBoundingClientRect().top - under
     const isSmooth = isTapped && !matchMedia("(prefers-reduced-motion: reduce)").matches
     body.scrollTo({ top, behavior: isSmooth ? "smooth" : "auto" })
     inView.value = day

@@ -96,3 +96,16 @@ test("a link to a day no longer in the week, as one kept from days ago, opens th
   await expect(page.locator(".week-strip [aria-current]")).toHaveText("Today")
   await expect(page.locator(`#week-${today}`).getByRole("heading")).toBeInViewport()
 })
+
+test("a row that scrolls sideways scrolls no other way", async ({ page, fixture }) => {
+  for (const path of ["/map/ahead", "/map/explore"]) {
+    await open(page, fixture.origin, path)
+    const rows = page.locator(".view .sideways").filter({ visible: true })
+    await expect(rows.first()).toBeVisible()
+    for (const row of await rows.all())
+      expect(await row.evaluate(row => {
+        row.scrollTop = 100
+        return { class: row.className, scrolled: row.scrollTop, over: getComputedStyle(row).overflowX === "auto" ? row.scrollHeight - row.clientHeight : 0 }
+      })).toMatchObject({ scrolled: 0, over: 0 })
+  }
+})

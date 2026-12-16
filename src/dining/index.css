@@ -129,14 +129,6 @@
   color: var(--accent);
 }
 
-/* Days scroll sideways rather than wrapping */
-.days {
-  display: flex;
-  gap: 0.375rem;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
 .days button {
   display: grid;
   flex: none;

@@ -167,7 +167,7 @@ export const DayChips = ({ day, last, name, onpick }: { day: Write<CalendarDay>,
     onpick?.()
   }
   return (
-    <div class="chips days" role="group" aria-label="Day">
+    <div class="sideways days" role="group" aria-label="Day"><div>
       {[today, tomorrow].map(shown =>
         <button type="button" class="chip" aria-pressed={r(() => day.value === shown ? "true" : "false")} onclick={() => pick(shown)}>
           <DayName day={shown} />
@@ -185,7 +185,7 @@ export const DayChips = ({ day, last, name, onpick }: { day: Write<CalendarDay>,
       >
         {() => day.value > tomorrow ? <DayName day={day.value} /> : "Other day"}
       </PickChip>
-    </div>
+    </div></div>
   )
 }
 

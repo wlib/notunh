@@ -160,10 +160,10 @@ export const AheadView = () => {
     const months = groupBy(items, ({ day }) => day.slice(0, 7))
     return <>
       <Head kind="This term" title="Plan ahead" />
-      <div class="chips standing" role="group" aria-label="Your class standing">
+      <div class="sideways standing" role="group" aria-label="Your class standing"><div>
         <button type="button" class="chip" aria-pressed={standing === null ? "true" : "false"} onclick={() => void state.standing.edit(() => null)}>All windows</button>
         {STANDINGS.map(one => <button type="button" class="chip" aria-pressed={standing === one ? "true" : "false"} onclick={() => void state.standing.edit(() => one)}>{STANDING[one]}</button>)}
-      </div>
+      </div></div>
       <p class="view-facts muted">{standing ? `Registration windows for ${STANDING[standing].toLowerCase()}. ` : "Every registration window. "}Shared across your linked devices.</p>
       {[...months].map(([month, rows]) => <>
         <h2 class="eyebrow"><Day of={`${month}-01`} month="long" /></h2>

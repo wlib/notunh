@@ -61,7 +61,7 @@ const SearchInput = () => {
 }
 
 const Days = () =>
-  <div class="days" role="group" aria-label="Day">
+  <div class="sideways days" role="group" aria-label="Day"><div>
     {() => days.value.map(each =>
       <button
         type="button"
@@ -75,7 +75,7 @@ const Days = () =>
         <span class="muted"><Day of={each} month="short" day="numeric" /></span>
       </button>
     )}
-  </div>
+  </div></div>
 
 const FilterChips = ({ kind, items }: { kind: keyof Filters, items: string[] }) =>
   <div class="chips">

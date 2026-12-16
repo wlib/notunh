@@ -67,6 +67,7 @@ test("tomorrow's card and a later day's tile each open the week at that day, whi
   await expect(later.getByRole("heading")).toBeInViewport()
   await expect(later.locator(".row", { hasText: "Poetry Night" })).toBeInViewport()
   await expect(page.locator(".week-strip [aria-current]")).toHaveAttribute("href", `#week-${addDays(today, 3)}`)
+  await expect(page.locator(".week-strip [aria-current]")).toBeInViewport({ ratio: 1 })
   await shoot(page, "week-day")
 
   // The strip jumps back to today, lit, and the link says so
@@ -97,8 +98,70 @@ test("a link to a day no longer in the week, as one kept from days ago, opens th
   await expect(page.locator(`#week-${today}`).getByRole("heading")).toBeInViewport()
 })
 
+test("the strip lights the day being read in full and those after it less, always the one whose name is at the top, or a day tapped till the page is moved, and keeps still while the day's the same", async ({ page, fixture }) => {
+  const today = localDay(Date.now())
+  await page.route(/\/assets\/events-[\w-]+\.json$/, route => route.fulfill({ json: {
+    fetched: Date.now(),
+    events: [1, 2, 3].flatMap(away => [8, 10, 12, 14, 16, 18].map(hour =>
+      event(`test:${away}-${hour}`, `Talk ${hour} of day ${away}`, addDays(today, away), `${String(hour).padStart(2, "0")}:00`)))
+  } }))
+  await open(page, fixture.origin, "/map/week")
+  await expect(page.getByRole("heading", { name: "This week" })).toBeInViewport()
+  const strip = page.locator(".week-strip")
+  const body = page.locator(".panel-body")
+  const chips = strip.getByRole("link")
+  await expect(chips).toHaveCount(7)
+  const lights = () => chips.evaluateAll(chips => chips.map(chip => Number(getComputedStyle(chip).getPropertyValue("--light"))))
+  /** The day lit in full, of which there's one but as one gives way to the next */
+  const lit = async () => (await lights()).flatMap((light, day) => light === 1 ? [day] : [])
+  /** px from where the strip ends to where a day starts */
+  const gap = (away: number) => page.locator(`#week-${addDays(today, away)}`).evaluate(part =>
+    part.getBoundingClientRect().top - document.querySelector(".week-top")!.getBoundingClientRect().bottom)
+
+  /** Scrolls a day to so many px under the strip, twice over, as the strip moves with the page till it sticks */
+  const bring = async (away: number, under: number) => {
+    for (let i = 0; i < 2; i++)
+      await body.evaluate((body, by) => { body.scrollTop += by }, await gap(away) - under)
+  }
+
+  // At the top, today in full, and each day after it less, however many are in view
+  await expect.poll(lit).toEqual([0])
+  const [, next, after] = await lights()
+  expect(next).toBeLessThan(1)
+  expect(after).toBeLessThanOrEqual(next)
+
+  // A long day stays the one lit all through it, the strip still, till the next is nearly at the top
+  await bring(1, -2)
+  await expect.poll(lit).toEqual([1])
+  const left = () => strip.evaluate(strip => strip.scrollLeft)
+  await page.waitForTimeout(600)
+  const was = await left()
+  await body.evaluate(body => { body.scrollTop += 60.4 })
+  await expect.poll(lit).toEqual([1])
+  expect(await left()).toBe(was)
+  await bring(2, 20)
+  await expect.poll(lit).toEqual([2])
+
+  // At the foot, the day whose name is at the top is still the one lit
+  await body.evaluate(body => { body.scrollTop = body.scrollHeight })
+  await expect.poll(async () => {
+    const [day] = await lit()
+    // To within a name's height, over which one gives way to the next
+    return await gap(day) < 40 && (day === 6 || await gap(day + 1) > 0)
+  }).toBe(true)
+
+  // One of those tapped is the one lit, though the page can't go there
+  await chips.nth(5).click()
+  await expect.poll(lit).toEqual([5])
+
+  // Back up to a day whose name was stuck at its end, to its start
+  await chips.nth(1).evaluate(chip => (chip as HTMLElement).click())
+  await expect(strip.locator("[aria-current]")).toHaveText("Tomorrow")
+  await expect.poll(async () => Math.abs(await gap(1))).toBeLessThanOrEqual(1)
+})
+
 test("a row that scrolls sideways scrolls no other way", async ({ page, fixture }) => {
-  for (const path of ["/map/ahead", "/map/explore"]) {
+  for (const path of ["/map/ahead", "/map/explore", "/map/week"]) {
     await open(page, fixture.origin, path)
     const rows = page.locator(".view .sideways").filter({ visible: true })
     await expect(rows.first()).toBeVisible()

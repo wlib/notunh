@@ -65,6 +65,8 @@ const SLOP = 6
 const MAP_LEFT = 4
 // How long a scroll position asked for waits for the content to grow long enough to reach it
 const REACH_MS = 3000
+// ms after the browser's own scroll last moved the content that it may be coasting still, slow as it is by its end
+const COAST_MS = 500
 // What a flung scroll keeps of its speed each ms, as a phone's own lists slow
 const DECAY = 0.998
 // px/ms, slower than which a flung scroll has stopped
@@ -288,8 +290,19 @@ export const makeSheet = (panel: HTMLElement, grabber: HTMLElement, header: HTML
     if (target !== grabber)
       raise()
   })
-  // The header blurs the body once it has scrolled beneath it
-  body.addEventListener("scroll", () => panel.classList.toggle("scrolled", body.scrollTop > 0), { passive: true })
+  /**
+   * When the browser's own scroll last moved the content, from a touch left to it on through its coasting after, or
+   * nothing once the sheet has moved it since. iOS goes on reporting where that scroll was for a while after another
+   * touch stops it, so a drag moving the content then would be thrown back and forth by the two
+   */
+  let coasted: number | undefined
+  const isCoasting = () => coasted !== undefined && body.scrollTop > 0 && performance.now() - coasted < COAST_MS
+  body.addEventListener("scroll", () => {
+    // The header blurs the body once it has scrolled beneath it
+    panel.classList.toggle("scrolled", body.scrollTop > 0)
+    if (coasted !== undefined)
+      coasted = performance.now()
+  }, { passive: true })
 
   // Dragged to any height between lowered and tall, and on into scrolling the body, by the grabber or the header, or
   // by the content when its first move makes the touch the sheet's. Tapping the grabber or the header toggles it,
@@ -298,7 +311,10 @@ export const makeSheet = (panel: HTMLElement, grabber: HTMLElement, header: HTML
   // drag from there moves: from the handle, the grabber or the header, the sheet alone; from the home's search, its
   // buttons too, the sheet alone as well, though a tap there is the search's; from the rest of the content, the sheet
   // and on into scrolling
-  let touched: { x: number, y: number, at: number, from: "handle" | "search" | "content", canGoBack: boolean, owner?: Owner } | undefined
+  let touched: {
+    x: number, y: number, at: number, from: "handle" | "search" | "content",
+    canGoBack: boolean, isCoasting: boolean, owner?: Owner
+  } | undefined
   /**
    * A drag in hand: the finger's last y and when, how fast its travel is changing, and the sheet as the drag found
    * it, laid out in a box as tall as tall, with its travel from there and its furthest (travelOf in detents.mts)
@@ -331,6 +347,7 @@ export const makeSheet = (panel: HTMLElement, grabber: HTMLElement, header: HTML
     const { half, tall } = caps()
     const extent = extentNow()
     const scrolled = body.scrollTop - translated(content)
+    coasted = undefined
     panel.classList.remove("moving")
     // A mouse dragging by the content would select text along the way
     panel.classList.add("dragging")
@@ -389,8 +406,13 @@ export const makeSheet = (panel: HTMLElement, grabber: HTMLElement, header: HTML
     const isTall = extentNow() >= caps().tall - 1
     const canScroll = touched.from === "content" && body.scrollTop < maxScroll() - 1
     const whose = owner({ isTall, canScroll, canGoBack: touched.canGoBack, dx, dy })
-    if (whose === "content")
+    // A pull down on content still coasting is the browser's too, as any list's is, till it has settled or is at its top.
+    // Only at tall, where alone the browser scrolls it: below, a touch just left to the content for a sideways move
+    // would otherwise give the next pull to the browser as well, scrolling what the sheet should move with
+    if (whose === "content" || whose === "sheet" && isTall && touched.isCoasting) {
       touched = undefined
+      coasted = performance.now()
+    }
     else
       touched.owner = whose
   }
@@ -417,7 +439,10 @@ export const makeSheet = (panel: HTMLElement, grabber: HTMLElement, header: HTML
     const isHandle = target.closest(".grabber, .panel-header") !== null && !target.closest("a, button:not(.grabber)")
     const from = isHandle ? "handle" : target.closest(".search-row") ? "search" : "content"
     const canGoBack = from === "content" && !field && !swipe && canSwipeBack({ hasPage: pages.hasPage(), x: event.clientX, inScroller: inScroller(target) })
-    touched = { x: event.clientX, y: event.clientY, at: event.timeStamp, from, canGoBack, owner: isHandle ? "sheet" : undefined }
+    touched = {
+      x: event.clientX, y: event.clientY, at: event.timeStamp, from,
+      canGoBack, isCoasting: from === "content" && isCoasting(), owner: isHandle ? "sheet" : undefined
+    }
     // A handle holds the pointer from the start, so a drag up off the sheet still moves it; anything else only once
     // it's a drag, as a click goes to whatever holds the pointer when it's let go
     if (isHandle)

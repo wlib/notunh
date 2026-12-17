@@ -550,6 +550,32 @@ test("a pull up from half moves the sheet to tall and runs on into scrolling the
   await holds(page, half)
 })
 
+test("a pull down on content still coasting from the browser's own scroll is the browser's too, and once it has settled, the sheet's", async ({ page, fixture }) => {
+  test.skip(test.info().project.name === "webkit", "WebKit makes no touches from script, and a mouse scrolls nothing by dragging")
+  await withWeeks(page, Date.now())
+  await open(page, fixture.origin, "/map/place/Huddleston+Hall")
+  await expect(page.locator(".view .row").first()).toBeVisible()
+  const half = await sheetHeight(page)
+  const isDragging = () => page.locator(".panel").evaluate(panel => panel.classList.contains("dragging"))
+  await finger(page, 195, 650, -500)
+  const tall = await sheetHeight(page)
+  expect(tall).toBeGreaterThan(half + 100)
+
+  // Scrolled by the browser at tall, then pulled back down at once
+  await finger(page, 195, 650, -250, { rest: 0 })
+  const was = await scrollOf(page)
+  expect(was).toBeGreaterThan(100)
+  const dragged: boolean[] = []
+  await finger(page, 195, 300, 80, { onStep: async () => dragged.push(await isDragging()) })
+  expect(dragged).not.toContain(true)
+  expect(await scrollOf(page)).toBeLessThan(was)
+  await holds(page, tall)
+
+  // Settled, a pull down takes it to its top, and the sheet down after
+  await page.waitForTimeout(700)
+  await finger(page, 195, 150, 60, { onStep: async step => step === 5 && expect(await isDragging()).toBe(true) })
+})
+
 test("a flick down on the content at its top lowers the sheet, and at tall a pull up is the content's own scroll", async ({ page, fixture }) => {
   test.slow()
   await withWeeks(page, Date.now())
@@ -585,7 +611,7 @@ test("a flick down on the content at its top lowers the sheet, and at tall a pul
   // WebKit makes no Touch from script, so Chromium alone checks
   if (test.info().project.name !== "chromium")
     return
-  const prevented = (dx: number, dy: number) => page.evaluate(({ x, y, dx, dy }) => {
+  const prevented = (dx: number, dy: number, y = 500) => page.evaluate(({ x, y, dx, dy }) => {
     const target = document.elementFromPoint(x, y)!
     const touch = (clientX: number, clientY: number) => new Touch({ identifier: 1, target, clientX, clientY })
     const fire = (type: string, clientX: number, clientY: number) => {
@@ -599,8 +625,11 @@ test("a flick down on the content at its top lowers the sheet, and at tall a pul
     target.dispatchEvent(new PointerEvent("pointercancel", { pointerId: 9, pointerType: "touch", bubbles: true }))
     fire("touchend", x + dx, y + dy)
     return isPrevented
-  }, { x, y: 500, dx, dy })
+  }, { x, y, dx, dy })
   expect(await prevented(0, -3)).toBe(false)
+  // Right after one, the content may be coasting still, so a pull down isn't kept either till it's settled
+  expect(await prevented(0, 3)).toBe(false)
+  await page.waitForTimeout(700)
   expect(await prevented(0, 3)).toBe(true)
   // A move to the right on a page is its swipe back's, never the content's scroll
   expect(await prevented(8, 3)).toBe(true)
@@ -611,6 +640,15 @@ test("a flick down on the content at its top lowers the sheet, and at tall a pul
   await holds(page, half)
   expect(await prevented(0, -3)).toBe(true)
   expect(await prevented(0, 3)).toBe(true)
+  await holds(page, half)
+  // Scrolled there too, and right after a sideways move left to the content, which coasting at tall alone would be;
+  // lower down, as the handle and the header are where the touches above were
+  await page.locator(".panel-body").evaluate(element => element.scrollTop = 300)
+  await framesOn(page)
+  expect(await prevented(-8, 1, 700)).toBe(false)
+  expect(await prevented(0, 3, 700)).toBe(true)
+  expect(await prevented(-8, 1, 700)).toBe(false)
+  expect(await prevented(0, -3, 700)).toBe(true)
   await holds(page, half)
 })
 

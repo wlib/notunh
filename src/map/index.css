@@ -269,8 +269,9 @@ body {
 }
 
 @container app (inline-size >= 48rem) {
+  /* No handle here: the body's content starts under the panel's padding, the header, and a gap */
   .panel {
-    --head: 0px;
+    --head: calc(var(--inset) + var(--header) + var(--gap));
 
     grid-area: 1 / 1;
     align-self: start;
@@ -288,8 +289,12 @@ body {
     min-block-size: 0;
   }
 
-  /* Under the header here, so only its end is at the panel's corners */
-  .panel-body,
+  /* All of the panel's corners are its own here */
+  .panel-body {
+    clip-path: inset(0 round var(--radius-l));
+  }
+
+  /* The page's own panel's body starts under the header, so only its end is at the panel's corners */
   .panel > .shell {
     clip-path: inset(0 round 0 0 var(--radius-l) var(--radius-l));
   }
@@ -306,24 +311,18 @@ body {
     display: none;
   }
 
-  .panel::before,
-  .panel::after {
-    display: none;
-  }
-
   .panel-header {
     min-block-size: 0;
     touch-action: auto;
   }
 
-  /* The panel stands still, its header over nothing, so a line says the body has scrolled out from under it */
-  .panel.scrolled .panel-header:has(> .back:not([hidden])) {
-    box-shadow: 0 1px 0 var(--border);
-  }
-
-  /* With no Back in it, it leaves no gap either */
+  /* With no Back in it, it leaves no gap either, so the body's content starts under the panel's padding alone */
   .panel-header:has(> h1) {
     margin-block-end: calc(-1 * var(--gap));
+  }
+
+  .panel:has(> .panel-header > h1) {
+    --head: var(--inset);
   }
 
   .map .maplibregl-ctrl-bottom-right {

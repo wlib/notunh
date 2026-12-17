@@ -1,7 +1,7 @@
 import { test, expect } from "vitest"
 import fc from "fast-check"
 import { ColorSpace, contrastWCAG21, parse, sRGB } from "colorjs.io/fn"
-import { type Correction, type Row, CORRECTIONS, convert, interpolateTimes, parseTable, readableText, smoothShape } from "../../scripts/map/convert.mts"
+import { type Correction, type DateCorrection, type Row, CORRECTIONS, convert, interpolateTimes, parseTable, readableText, smoothShape } from "../../scripts/map/convert.mts"
 import { alongSegment } from "../../src/geo/lines.mts"
 import { type Coordinates, ruler } from "../../src/geo/projection.mts"
 
@@ -130,18 +130,18 @@ test("smoothShape keeps straight streets straight, rounding off only their corne
 )
 
 /** A GTFS feed of one trip of a route along stops, with whatever each stop time says besides its times */
-const tables = (stopTimes: Row[], { route = "R", stops = ["a", "b", "c"], corrections }: { route?: string, stops?: string[], corrections?: Correction[] } = {}) => {
+const tables = (stopTimes: Row[], { route = "R", stops = ["a", "b", "c"], corrections, dates = [], exceptions = [] }: { route?: string, stops?: string[], corrections?: Correction[], dates?: DateCorrection[], exceptions?: Row[] } = {}) => {
   const rows: Record<string, Row[]> = {
     "feed_info.txt":      [{ feed_version: "v", feed_start_date: "20260901", feed_end_date: "20261231" }],
     "routes.txt":         [{ route_id: route, route_short_name: route, route_long_name: "Route", route_color: "", route_text_color: "" }],
     "calendar.txt":       [{ service_id: "S", monday: "1", tuesday: "1", wednesday: "1", thursday: "1", friday: "1", saturday: "0", sunday: "0", start_date: "20260901", end_date: "20261231" }],
-    "calendar_dates.txt": [],
+    "calendar_dates.txt": exceptions,
     "stops.txt":          stops.map((id, i) => ({ stop_id: id, stop_name: `Stop ${id}`, stop_lat: `${43.13 + i / 100}`, stop_lon: "-70.93" })),
     "trips.txt":          [{ trip_id: "T", route_id: route, service_id: "S", trip_headsign: "Town", shape_id: "" }],
     "stop_times.txt":     stopTimes.map((stopTime, i) => ({ trip_id: "T", stop_id: stops[i], stop_sequence: `${i}`, ...stopTime })),
     "shapes.txt":         []
   }
-  return convert(name => rows[name], corrections)
+  return convert(name => rows[name], corrections, dates)
 }
 
 test("each stop time's own pickup and drop-off rules, and arrival before departure, come through to the trip", () => {
@@ -200,4 +200,15 @@ test.each(["Evening", "Weekend"])("the %s Connector's loops due at West Edge aft
   const earlier = loop(["23:55:00", "23:57:00", "23:58:00", "23:59:00"])
   expect(earlier).not.toHaveProperty("noPickup")
   expect(earlier).not.toHaveProperty("noDropOff")
+})
+
+test("a service's dates are corrected only in the timetable version the correction is for", () => {
+  const exceptions = [{ service_id: "S", date: "20261225", exception_type: "1" }, { service_id: "S", date: "20261218", exception_type: "2" }]
+  const correction: DateCorrection = { version: "v", service: "S", end: "2027-01-05", added: ["2026-12-18"], removed: ["2026-12-25"] }
+  const corrected = (dates: DateCorrection[]) =>
+    tables([{ arrival_time: "08:00:00", departure_time: "08:00:00" }, { arrival_time: "08:10:00", departure_time: "08:10:00" }], { exceptions, dates }).services.S
+  expect(corrected([correction])).toMatchObject({ end: "2027-01-05", added: ["2026-12-18"], removed: ["2026-12-25"] })
+  // An end may come sooner too, and what it doesn't name is left
+  expect(corrected([{ version: "v", service: "S", end: "2026-12-20" }])).toMatchObject({ end: "2026-12-20", added: ["2026-12-25"], removed: ["2026-12-18"] })
+  expect(corrected([{ ...correction, version: "older" }])).toMatchObject({ end: "2026-12-31", added: ["2026-12-25"], removed: ["2026-12-18"] })
 })

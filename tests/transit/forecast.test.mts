@@ -314,3 +314,24 @@ test("a bus with no trip tagged, or one the timetable hasn't, is on the run it's
     expect(runOf(runs, { id: "W", tripTag }, now)).toBeUndefined()
   }))
 )
+
+test("a service the timetable has off for a day runs all of it once a bus is seen on one of its trips that day, or predicted on one", () => {
+  const feed = lineFeed([{ times: hours(10, 10.1, 10.2) }, { times: hours(14, 14.1, 14.2) }, { times: hours(23.5, 24.2, 24.5) }])
+  const off = [addDays(TODAY, -1), TODAY, addDays(TODAY, 1)]
+  feed.services.daily = { ...feed.services.daily, removed: off }
+  // The trips run on each of the three days, yesterday's first
+  const ran = (runs: Run[]) => off.map(day => runs.filter(run => run.base === serviceDayStart(day) / 1000).map(run => run.trip.id))
+  const predicted = (tripId: string, time: number) => ({ ...NO_FORECAST, observations: [{ tripId, stopId: "1", time, vehicleId: "V", isLive: true }] })
+  const sighted = (tripId: string, at: number) => buildRuns(feed, TODAY, NO_FORECAST, emptyModel(), [seen("1", at, true, { tripId })])
+  const all = ["T0", "T1", "T2"]
+
+  expect(ran(buildRuns(feed, TODAY))).toEqual([[], [], []])
+  expect(ran(buildRuns(feed, TODAY, predicted("T0", BASE + 10.1 * 3600)))).toEqual([[], all, []])
+  expect(ran(sighted("T1", BASE + 14.1 * 3600))).toEqual([[], all, []])
+  // A bus past midnight on last night's last trip is out on yesterday's service, and one predicted on tomorrow's first
+  // trip on tomorrow's
+  expect(ran(sighted("T2", BASE + 0.2 * 3600))).toEqual([all, [], []])
+  expect(ran(buildRuns(feed, TODAY, predicted("T0", BASE + 34 * 3600)))).toEqual([[], [], all])
+  // Still tagged with a trip hours after it, it's on none
+  expect(ran(sighted("T0", BASE + 14.1 * 3600))).toEqual([[], [], []])
+})

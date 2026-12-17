@@ -5,6 +5,7 @@ import { ColorSpace, contrastWCAG21, parse, sRGB } from "colorjs.io/fn"
 import { simplify } from "../../src/geo/lines.mts"
 import { type Coordinates, type Meters, angleBetween, distance, frame } from "../../src/geo/projection.mts"
 import type { FeedData, Route, Service, Stop, Trip } from "../../src/transit/feed.mts"
+import type { Day } from "../../src/shared/time.mts"
 
 ColorSpace.register(sRGB)
 
@@ -130,13 +131,30 @@ export const CORRECTIONS: Correction[] = ["Evening", "Weekend"].flatMap(route =>
   { route, stop: "181", from: 24 * 3600, dropOff: false }
 ] satisfies Correction[])
 
+/**
+ * Where the calendar of one version of the timetable has a service running on other days than UNH says it does: the
+ * service's last day, and days it runs or doesn't whatever the rest says
+ */
+export type DateCorrection = { version: string, service: string, end?: Day, added?: Day[], removed?: Day[] }
+
+// UNH's service dates for 2026-2027 (unh.edu/transportation/buses-shuttles/wildcat-transit-routes-stops/
+// service-date-exceptions and campus-connector-routes-stops/service-date-exceptions, read Dec 17, 2026) have the fall
+// semester's full service to Dec 22, reduced service on Dec 23, and no service from Dec 24 to Jan 1. The timetable's
+// calendar (feed version fall_winter_26) ends the full service on Dec 15 and the Sunday service on Dec 13, has no
+// service on Dec 23, and has the reduced service on Christmas Day instead
+export const DATE_CORRECTIONS: DateCorrection[] = [
+  { version: "fall_winter_26", service: "Full Service", end: "2026-12-22" },
+  { version: "fall_winter_26", service: "Sunday Service", end: "2026-12-20" },
+  { version: "fall_winter_26", service: "Reduced Service", added: ["2026-12-23"], removed: ["2026-12-25"] }
+]
+
 const DAY_COLUMNS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 
 /** GTFS's YYYYMMDD as a Day, or "" for none */
 const dayOf = (date = "") =>
   date.replace(/^(\d{4})(\d\d)(\d\d)$/, "$1-$2-$3")
 
-export const convert = (table: (name: string) => Row[], corrections = CORRECTIONS): FeedData => {
+export const convert = (table: (name: string) => Row[], corrections = CORRECTIONS, dates = DATE_CORRECTIONS): FeedData => {
   const [feedInfo] = table("feed_info.txt")
 
   const routes: Route[] = table("routes.txt").map(route => {
@@ -165,6 +183,15 @@ export const convert = (table: (name: string) => Row[], corrections = CORRECTION
       service.added.push(dayOf(exception.date))
     else
       service.removed.push(dayOf(exception.date))
+  }
+  // Only in the version of the timetable each was made for, so one UNH has since fixed or replaced is left as it is
+  for (const { version, service: id, end, added = [], removed = [] } of dates) {
+    const service = services[id]
+    if (version !== feedInfo?.feed_version || !service)
+      continue
+    service.end = end ?? service.end
+    service.added   = [...new Set(service.added).difference(new Set(removed)).union(new Set(added))]
+    service.removed = [...new Set(service.removed).difference(new Set(added)).union(new Set(removed))]
   }
 
   const stopTimesByTrip = Map.groupBy(table("stop_times.txt"), stopTime => stopTime.trip_id)

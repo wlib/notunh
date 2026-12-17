@@ -20,7 +20,7 @@ import { bandScale, holdChances, isLikely, offsetEstimate } from "./estimates.mt
 import { probit } from "../../shared/normal.mts"
 import { type Pace, type Trajectory, type Waypoint, type Whereabouts, course } from "./movement.mts"
 import { type Day, addDays } from "../../shared/time.mts"
-import { groupBy } from "../../shared/group.mts"
+import { getOrCreate, groupBy } from "../../shared/group.mts"
 import { MAX_EARLY } from "../inference/events.mts"
 
 /**
@@ -344,13 +344,39 @@ const applySightings = (feed: Feed, model: Model, sightings: readonly Sighting[]
   return tracked
 }
 
-/** Every trip running yesterday (past midnight), today, or tomorrow (late night planning), as forecast */
+// A bus is on a service day's run of a trip from this long before the trip's times that day to this long after, so
+// one past midnight on last night's trip isn't taken for today's
+const SEEN_MARGIN = 3600 // s
+
+/**
+ * The services buses are out on, on the service day counted from a base, by the trips the map follows them on and the
+ * live source has them on, which the timetable's calendar may not have running: UNH's has left days of service out, as
+ * it did the week before the winter break of 2026. Only whether a service runs is taken from these, and when its
+ * buses come is as forecast
+ */
+const servicesSeen = (feed: Feed, { observations }: Forecast, sightings: readonly Sighting[]) => {
+  const times = new Map<string, number[]>()
+  for (const { tripId, time } of observations)
+    getOrCreate(times, tripId, () => []).push(time)
+  for (const { tripId, at } of sightings)
+    getOrCreate(times, tripId, () => []).push(at)
+  const isOn = (trip: Trip, base: number) =>
+    times.get(trip.id)?.some(time => trip.times[0] - SEEN_MARGIN <= time - base && time - base <= trip.times.at(-1)! + SEEN_MARGIN)
+  return (base: number) => new Set(feed.trips.filter(trip => isOn(trip, base)).map(trip => trip.service))
+}
+
+/**
+ * Every trip running yesterday (past midnight), today, or tomorrow (late night planning), as forecast: each day's by
+ * the timetable's calendar, and by any service a bus is out on that day
+ */
 export const buildRuns = (feed: Feed, today: Day, forecast = NO_FORECAST, model = EMPTY, sightings: readonly Sighting[] = []) => {
   const runs: Run[] = []
+  const seenOn = servicesSeen(feed, forecast, sightings)
   for (const day of [addDays(today, -1), today, addDays(today, 1)]) {
     const base = serviceDayStart(day) / 1000
+    const seen = seenOn(base)
     for (const trip of feed.trips)
-      if (isServiceActive(feed.services[trip.service], day)) {
+      if (isServiceActive(feed.services[trip.service], day) || seen.has(trip.service)) {
         const offset = offsetEstimate(model, trip.route, dayType(day))
         const late = offset?.mean ?? 0
         runs.push({

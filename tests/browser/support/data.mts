@@ -22,6 +22,7 @@ import type { FeedData } from "../../../src/transit/feed.mts"
 import type { ParkingData } from "../../../src/parking/sources.mts"
 import type { EventsData, Event } from "../../../src/social/event.mts"
 import { seriesOf } from "../../../src/social/series.mts"
+import { isPractice } from "../../../src/social/sport.mts"
 import { type CoursesIndex, type TermFile, courseOf } from "../../../src/courses/course.mts"
 import { emptyCalendar } from "../../../src/courses/calendar.mts"
 import type { PrereqsIndex } from "../../../src/programs/prereqs.mts"
@@ -188,8 +189,11 @@ export const routeEvents = (target: Page | BrowserContext, now: number, given?: 
 export const routeAllEvents = (page: Page) =>
   routeEvents(page, Date.now(), events?.events)
 
-/** The build's first placed event that's no game, as of now, which the map's home lists once its events are of today */
-export const listedEvent = shiftedEvents(Date.now()).events.find(({ place, game }) => place && !game)
+/**
+ * The build's first placed event that's no game or practice, as of now, which the map's home lists once its events are
+ * of today, on a row of its own rather than among a club's practices
+ */
+export const listedEvent = shiftedEvents(Date.now()).events.find(event => event.place && !event.game && !isPractice(event))
 
 /** Where a shifted term's file is served, which no build's is */
 const TERM_FILE = "/data/courses/shifted.json"
